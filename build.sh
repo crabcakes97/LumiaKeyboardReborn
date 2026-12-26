@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# Lumia Keyboard Reborn build. No Gradle. Two editions, shared source:
+#   ./build.sh modern   Android 8+  Whisper small/base/tiny bundled,
+#                       inline autofill, image paste, Material You,
+#                       2,000,000-word dictionary, 100k language packs
+#   ./build.sh legacy   Android 4.0+ lightweight, no model/native,
+#                       25k dictionary, ASCII faces, languages
+#   ./build.sh all      both (default)
+# Needs JDK 21, Android SDK build-tools 34 + platform android-34,
+# kotlinc. Override with ANDROID_SDK / KOTLINC env vars.
+# Native Whisper libs: native/build-native.sh (Modern only).
+# libs/autofill-1.1.0-classes.jar is AndroidX Autofill 1.1.0
+# (Apache 2.0) from Google Maven; its res/ files live in res/.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+SDK="${ANDROID_SDK:-$HOME/workspace/toolchain/android-sdk}"
+BT="$SDK/build-tools/34.0.0"
+ANDROID_JAR="$SDK/platforms/android-34/android.jar"
+KOTLINC="${KOTLINC:-$HOME/workspace/toolchain/kotlinc/bin/kotlinc}"
+export JAVA_HOME="${JAVA_HOME:-$HOME/workspace/toolchain/jdk21}"
+export PATH="$JAVA_HOME/bin:$PATH"
+KOTLIN_STDLIB="$(dirname "$KOTLINC")/../lib/kotlin-stdlib.jar"
+
+mkdir -p build/tmp
+# /tmp fills up on this VM and JVM builds silently break. Keep tmp local.
+export JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$PWD/build/tmp"
+
+build_edition() {
+    local ed="$1" pkg label minsdk outfile
+    if [ "$ed" = modern ]; then
+        pkg="com.cronch.wpkeyboard"; label="Lumia Keyboard Reborn"
+        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.12.apk"
+    else
+        pkg="com.cronch.wpkeyboard.legacy"
+        label="Lumia Keyboard Reborn Legacy"
+        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.12.apk"
+    fi
+    echo "== $ed edition ($pkg, minSdk $minsdk) =="
+    local B="build/$ed"
+    rm -rf "$B" && mkdir -p "$B/src" "$B/gen" "$B/classes"
+
+    # Shared source copy with per-edition Edition flag.
+    cp -r src/com "$B/src/"
+    local SRC="$B/src/com/cronch/wpkeyboard"
+    if [ "$ed" = legacy ]; then
+        cat > "$SRC/Edition.kt" <<'EOF'
+package com.cronch.wpkeyboard
+object Edition {
+    const val MODERN = false
+    const val LEGACY = true
+    const val NAME = "Legacy"
+    const val PACKAGE = "com.cronch.wpkeyboard.legacy"
+    const val MIN_SDK = 14
+}
+EOF
+        # No inline autofill code or AndroidX classes in Legacy.
+        rm "$SRC/InlineAutofill.kt"
+        python3 - "$SRC/WpKeyboardService.kt" <<'PYEOF'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+a = s.index("    // INLINE-BEGIN"); b = s.index("    // INLINE-END")
+b = s.index("\n", b) + 1
+s = s[:a] + s[b:]
+s = s.replace("import android.view.inputmethod.InlineSuggestionsRequest\n", "")
+s = s.replace("import android.view.inputmethod.InlineSuggestionsResponse\n", "")
+p.write_text(s)
+PYEOF
+    fi
+
+    # Resources copy; Legacy drops autofill res + modern method attrs.
+    cp -r res "$B/res"
+    if [ "$ed" = legacy ]; then
+        rm -rf "$B/res/layout" "$B/res/drawable-v29" \
+            "$B/res/values/autofill_values.xml"
+        sed -i \
+            -e "s/com.cronch.wpkeyboard.SettingsActivity/$pkg.SettingsActivity/" \
+            -e 's/.*supportsInlineSuggestions.*/>/' \
+            -e '/supportsSwitchingToNextInputMethod/d' \
+            "$B/res/xml/method.xml"
+    fi
+
+    # Assets: Modern bundles Whisper models + dictionary. The
+    # 2M English list ships as frequency head (25,025 lines) +
+    # prebuilt sorted extended blob, so process start skips
+    # sorting/encoding ~2M words (1.1.11). Legacy gets the 25k
+    # frequency tier + language packs, no model.
+    local ASSETS="assets"
+    if [ "$ed" = modern ]; then
+        ASSETS="$B/assets"; mkdir -p "$ASSETS"
+        cp -r assets/. "$ASSETS/"
+        head -n 25025 assets/words.txt > "$ASSETS/words.txt"
+        python3 tools/build-extended-blob.py assets/words.txt \
+            "$ASSETS/extended_blob.bin" "$ASSETS/extended_offsets.bin"
+    fi
+    if [ "$ed" = legacy ]; then
+        ASSETS="$B/assets"; mkdir -p "$ASSETS"
+        head -n 25025 assets/words.txt > "$ASSETS/words.txt"
+        # Legacy language packs capped at 50k each (Modern 100k).
+        for f in assets/words_*.txt; do
+            head -n 50000 "$f" > "$ASSETS/$(basename "$f")"
+        done
+    fi
+
+    # Manifest per edition.
+    local MANIFEST="AndroidManifest.xml"
+    if [ "$ed" = legacy ]; then
+        MANIFEST="$B/AndroidManifest.xml"
+        sed \
+            -e "s/package=\"com.cronch.wpkeyboard\"/package=\"$pkg\"/" \
+            -e "s/android:minSdkVersion=\"26\"/android:minSdkVersion=\"14\"/" \
+            -e "s/Lumia Keyboard Reborn\"/$label\"/g" \
+            -e "s/com.cronch.wpkeyboard.clipimages/$pkg.clipimages/" \
+            -e '/android.permission.INTERNET/d' \
+            AndroidManifest.xml > "$MANIFEST"
+    fi
+
+    echo "-- resources"
+    "$BT/aapt2" compile --dir "$B/res" -o "$B/res.zip"
+    local EXTRA=()
+    if [ "$ed" = modern ]; then
+        EXTRA=(--extra-packages androidx.autofill)
+    fi
+    "$BT/aapt2" link \
+        -o "$B/unsigned.apk" \
+        -I "$ANDROID_JAR" \
+        --manifest "$MANIFEST" \
+        --java "$B/gen" \
+        "${EXTRA[@]}" \
+        -A "$ASSETS" \
+        "$B/res.zip"
+
+    echo "-- kotlin"
+    local CP="$ANDROID_JAR"
+    if [ "$ed" = modern ]; then CP="$CP:libs/autofill-1.1.0-classes.jar"; fi
+    "$KOTLINC" -classpath "$CP" -d "$B/classes" "$SRC"/*.kt
+    # Generated R classes (app + androidx.autofill on Modern).
+    if find "$B/gen" -name '*.java' | grep -q .; then
+        find "$B/gen" -name '*.java' > "$B/gen-sources.txt"
+        javac --release 8 -cp "$ANDROID_JAR" -d "$B/classes" @"$B/gen-sources.txt"
+    fi
+
+    echo "-- dex (min-api $minsdk)"
+    (cd "$B/classes" && zip -qr ../classes.jar .)
+    local DEX_INPUTS=("$B/classes.jar" "$KOTLIN_STDLIB")
+    if [ "$ed" = modern ]; then
+        DEX_INPUTS+=("libs/autofill-1.1.0-classes.jar")
+    fi
+    "$BT/d8" --lib "$ANDROID_JAR" --min-api "$minsdk" \
+        --output "$B" "${DEX_INPUTS[@]}"
+    python3 - "$B/classes.dex" <<'PYEOF'
+import struct, sys
+d = open(sys.argv[1], 'rb').read(112)
+methods = struct.unpack('<I', d[88:92])[0]
+print(f"   dex method refs: {methods} (limit 65536)")
+assert methods < 65536, "method limit exceeded, multidex needed"
+PYEOF
+
+    echo "-- package"
+    cp "$B/unsigned.apk" "$B/with-dex.apk"
+    (cd "$B" && zip -q with-dex.apk classes.dex)
+    if [ "$ed" = modern ]; then
+        # Native Whisper libs, stored uncompressed.
+        zip -q -0 "$B/with-dex.apk" \
+            lib/arm64-v8a/libcronchwhisper.so \
+            lib/armeabi-v7a/libcronchwhisper.so
+    fi
+    "$BT/zipalign" -f -p 4 "$B/with-dex.apk" "$B/aligned.apk"
+
+    : "${LUMIA_SIGNING_PASSWORD:?Set LUMIA_SIGNING_PASSWORD locally for the dev keystore}"
+    export LUMIA_SIGNING_PASSWORD
+    if [ ! -f wpkeyboard.keystore ]; then
+        echo "-- new dev keystore"
+        keytool -genkeypair -keystore wpkeyboard.keystore -alias wpkeyboard \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass:env LUMIA_SIGNING_PASSWORD -keypass:env LUMIA_SIGNING_PASSWORD \
+            -dname "CN=WP Keyboard Dev, O=crabcakes97" >/dev/null 2>&1
+    fi
+    "$BT/apksigner" sign \
+        --ks wpkeyboard.keystore --ks-pass env:LUMIA_SIGNING_PASSWORD \
+        --key-pass env:LUMIA_SIGNING_PASSWORD \
+        --out "$outfile" "$B/aligned.apk"
+    rm -f "$outfile.idsig"
+
+    echo "-- verify $outfile"
+    "$BT/apksigner" verify --print-certs "$outfile" > "$B/certs.txt"
+    head -3 "$B/certs.txt"
+    "$BT/aapt2" dump badging "$outfile" > "$B/badging.txt"
+    grep -E "^package|sdkVersion|targetSdkVersion|application-label:" \
+        "$B/badging.txt" || head -8 "$B/badging.txt"
+    ls -l "$outfile"
+    sha256sum "$outfile"
+}
+
+case "${1:-all}" in
+    modern) build_edition modern ;;
+    legacy) build_edition legacy ;;
+    all) build_edition modern; build_edition legacy
+         cp -f LumiaKeyboardReborn-Modern-1.1.12.apk \
+             LumiaKeyboardReborn-1.1.12.apk ;;
+    *) echo "usage: $0 [modern|legacy|all]"; exit 1 ;;
+esac
