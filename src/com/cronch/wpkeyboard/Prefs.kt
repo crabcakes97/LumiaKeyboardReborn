@@ -139,13 +139,12 @@ object Prefs {
      * Turning it back on restores access, never forces a theme.
      */
     fun setCronchMode(p: SharedPreferences, on: Boolean): KbTheme? {
-        p.edit().putBoolean(CRONCH_MODE, on).apply()
-        if (on) return null
+        val e = p.edit().putBoolean(CRONCH_MODE, on)
         val stored = KbTheme.fromId(p.getString(THEME, KbTheme.BLUE.id))
-        val next = themeAfterCronchMode(stored, false, lastNormalTheme(p))
-        if (next == stored) return null
-        setTheme(p, next)
-        return next
+        val next = themeAfterCronchMode(stored, on, lastNormalTheme(p))
+        if (next != stored) e.putString(THEME, next.id).putString(LAST_NORMAL_THEME, next.id)
+        e.apply()
+        return next.takeIf { it != stored }
     }
 
     fun dark(p: SharedPreferences) = theme(p) != KbTheme.LIGHT

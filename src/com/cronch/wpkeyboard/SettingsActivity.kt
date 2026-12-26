@@ -69,6 +69,8 @@ class SettingsActivity : Activity() {
     private val accentSquares = ArrayList<Pair<Int, FrameLayout>>()
     private val segmentedUpdaters = ArrayList<() -> Unit>()
     private val radioUpdaters = ArrayList<() -> Unit>()
+    private val themeRadioUpdaters = ArrayList<() -> Unit>()
+    private var themePicker: LinearLayout? = null
     private val sliders = ArrayList<SeekBar>()
     private val sliderValues = ArrayList<TextView>()
     private var tile: View? = null
@@ -374,7 +376,8 @@ class SettingsActivity : Activity() {
             styleTestField(this)
             textSize = 17f
             typeface = regular
-            minLines = 2
+            minLines = 4
+            maxLines = 4
             gravity = Gravity.TOP
             setPadding(dp(10), dp(10), dp(10), dp(10))
         }
@@ -566,18 +569,9 @@ class SettingsActivity : Activity() {
             "Language: swipe space sideways to switch language. " +
             "Flat W10M uses language swipe with multiple languages."))
         root.addView(section("Theme"))
-        val themeOptions = themesForMode(Prefs.cronchMode(prefs),
-            Edition.MODERN).map { it to themeLabel(it) }
-        root.addView(radioList(themeOptions.map { it.second },
-            themeOptions.indexOfFirst { it.first == theme }.coerceAtLeast(0)) { i ->
-            theme = themeOptions[i].first
-            Prefs.setTheme(prefs, theme)
-            recreateWithPage(1)
-        })
-        if (!Prefs.cronchMode(prefs)) {
-            root.addView(bodyText(
-                "CRONCH themes are hidden while CRONCH Mode is off."))
-        }
+        themePicker = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(themePicker)
+        refreshThemePicker()
         if (Edition.MODERN && Build.VERSION.SDK_INT < 31) {
             root.addView(bodyText("Material You needs Android 12 or newer. Using WP Blue."))
         }
@@ -1158,7 +1152,9 @@ class SettingsActivity : Activity() {
                     "the theme list."
                 else -> "CRONCH Mode off. CRONCH themes are hidden."
             }
-            if (fallback != null) theme = fallback
+            if (fallback != null) {
+                theme = fallback; recreateWithPage(3)
+            } else { refreshThemePicker(); refreshPreview() }
         })
         root.addView(cronchStatus)
         root.addView(labelText("Auto-correct"))
@@ -1375,7 +1371,7 @@ class SettingsActivity : Activity() {
             includeFontPadding = true
         })
         root.addView(bodyText(
-            "Lumia Keyboard Reborn 1.1.19 · " + Edition.NAME + " Edition"))
+            "Lumia Keyboard Reborn 1.1.20 · " + Edition.NAME + " Edition"))
         root.addView(bodyText(if (Edition.MODERN)
             "Android 8 or newer. Whisper voice, inline autofill, " +
             "image paste, Material You, big dictionary."
@@ -1745,8 +1741,24 @@ class SettingsActivity : Activity() {
     }
 
     /** WP radio list: accent ring + filled dot on the selected row. */
+    private fun refreshThemePicker() {
+        val holder = themePicker ?: return
+        holder.removeAllViews()
+        themeRadioUpdaters.clear()
+        val options = themesForMode(Prefs.cronchMode(prefs), Edition.MODERN)
+        holder.addView(radioList(options.map { themeLabel(it) },
+            options.indexOf(theme).coerceAtLeast(0), themeRadioUpdaters) { i ->
+            theme = options[i]
+            Prefs.setTheme(prefs, theme)
+            recreateWithPage(1)
+        })
+        if (!Prefs.cronchMode(prefs))
+            holder.addView(bodyText("CRONCH themes are hidden while CRONCH Mode is off."))
+    }
+
     private fun radioList(
-        options: List<String>, selected: Int, onPick: (Int) -> Unit
+        options: List<String>, selected: Int,
+        updaterList: MutableList<() -> Unit> = radioUpdaters, onPick: (Int) -> Unit
     ): LinearLayout {
         var current = selected
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1758,7 +1770,7 @@ class SettingsActivity : Activity() {
                 setPadding(0, dp(7), 0, dp(7))
                 setOnClickListener {
                     current = i; onPick(i)
-                    radioUpdaters.forEach { it() }
+                    updaterList.toList().forEach { it() }
                 }
             }
             val ring = object : View(this) {
@@ -1798,7 +1810,7 @@ class SettingsActivity : Activity() {
                 ring.invalidate()
             }
         }
-        radioUpdaters.add(update); update()
+        updaterList.add(update); update()
         return col
     }
 
@@ -1877,6 +1889,7 @@ class SettingsActivity : Activity() {
         }
         segmentedUpdaters.forEach { it() }
         radioUpdaters.forEach { it() }
+        themeRadioUpdaters.forEach { it() }
         if (::testField.isInitialized) styleTestField(testField)
         if (::enableBtn.isInitialized) refreshSetup()
         refreshPreview()

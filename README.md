@@ -13,6 +13,8 @@ No account. No cloud typing. Your words stay on your phone.
 
 Latest release: [v1.1.19](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.19)
 
+**1.1.20 — Everyday polish:** Cursor nub arrows follow all four directions; batched touch input uses the original sample timestamps, bounded cursor steps, unaccelerated vertical travel, and slower edge-repeat. The setup test field keeps a stable height. Themes and CRONCH theme availability refresh live, switching styles clears stale touch state, and selected emoji matches appear near the front of the suggestion strip. English names and keywords now cover all 1,864 non-ASCII emoji glyphs in the panel. Screenshot pickup restores the simple MediaStore compatibility query and keeps its suggestion toggle independent from regular clipboard suggestions. The swipe decoder is unchanged; physical-device verification remains separate.
+
 **1.1.19 — Metro polish:** The Lumia cursor nub uses the same reference ring, anchor and grab geometry across Flat, Material and Modern 2026; arrows illuminate in the active drag direction, including ordinary swipes before reaching an edge. Emoji panel touch routing now follows the actual grid and category-tab bounds in Flat, Material and Modern 2026, restoring right-edge scrubbing and direct emoji taps. Shows an actual two-color gradient across resting key faces and selected suggestion accents in all styles. Improves screenshot pickup with delayed MediaStore retries, storage-volume-specific image URIs, capture-time fallback, and clear Android 14 full vs selected photo-access status. The existing swipe decoder is unchanged.
 
 **1.1.18 — Poultry Prediction:** Poultry Prediction swipe decoder reranks the existing shortlist using human-like rounded-corner gesture templates, absolute location and bounded thumb-offset compensation. Adds local previous-word and context-based ranking for ambiguous swipes without new data collection or network access. Includes a deterministic synthetic swipe benchmark. All 927 tests passed; first-choice accuracy improved from 62.0% to 79.2% across 2,000 synthetic English words. Physical Word Flow comparison remains unverified.
@@ -119,3 +121,5 @@ Bug reports
 -----------
 
 Found a bug? Open an issue in [GitHub Issues](https://github.com/crabcakes97/LumiaKeyboardReborn/issues/new). Include your device model, Android version, edition (Modern or Legacy), app version, and steps to reproduce the problem. Attach a relevant screenshot or crash log if available, after removing personal information. Never include typed text, clipboard contents, passwords, or voice recordings.
+
+Emoji names and keywords are based on Unicode CLDR release 47 English annotations (Unicode License V3, see docs/UNICODE-CLDR-LICENSE.txt and the bundled APK notice).

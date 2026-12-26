@@ -230,6 +230,19 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     override fun onEvaluateFullscreenMode(): Boolean = false
 
+    private val livePrefsRefresh = Runnable {
+        applyPrefs(); view?.invalidate(); updateSuggestions(); updateClipChipUi()
+    }
+    private val livePrefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key in setOf(Prefs.THEME, Prefs.STYLE, Prefs.UI_MODE, Prefs.ACCENT,
+            Prefs.ACCENT_CUSTOM, Prefs.GRADIENT_ACCENT, Prefs.GRADIENT_PAIR,
+            Prefs.CRONCH_MODE, Prefs.ONE_HAND, Prefs.SWIPE_TYPING,
+            Prefs.CLIP_SUGGESTIONS, Prefs.SCREENSHOT_CHIP)) {
+            mainHandler.removeCallbacks(livePrefsRefresh)
+            mainHandler.post(livePrefsRefresh)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         Diag.installCrashHandler(this)
@@ -268,6 +281,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         } catch (_: Exception) { /* signal only, never fatal */ }
         // Load enabled language dictionaries in background. Old/low
         // memory phones get a capped English tier (see Logic).
+        p.registerOnSharedPreferenceChangeListener(livePrefsListener)
         for (lang in Prefs.enabledLanguages(p)) loadDictionary(lang)
         if (activeLang !in Prefs.enabledLanguages(p)) loadDictionary(activeLang)
     }
@@ -679,6 +693,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onDestroy() {
+        Prefs.get(this).unregisterOnSharedPreferenceChangeListener(livePrefsListener)
+        mainHandler.removeCallbacks(livePrefsRefresh)
         try { soundPool?.release() } catch (_: Exception) { }
         soundPool = null; soundsReady = false
         Diag.log(this, "IME", "service destroy pid=" +
@@ -790,6 +806,23 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 val now = System.currentTimeMillis()
                 val recent = ArrayList<ScreenshotCandidate>()
                 val cutoff = now - 60_000L
+                val basicCols = arrayOf(MediaStore.Images.Media._ID,
+                    MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.MIME_TYPE,
+                    MediaStore.Images.Media.DISPLAY_NAME,
+                    if (Build.VERSION.SDK_INT >= 29) MediaStore.Images.Media.RELATIVE_PATH
+                    else MediaStore.Images.Media.DATA)
+                // Muse's original compatibility path, without vendor-sensitive query filters.
+                try {
+                    contentResolver.query(uri, basicCols, null, null,
+                        MediaStore.Images.Media.DATE_ADDED + " DESC")?.use { c ->
+                        while (recent.size < 64 && c.moveToNext()) {
+                            recent.add(ScreenshotCandidate(c.getLong(0), c.getLong(1),
+                                c.getString(2) ?: "image/png", c.getString(3), c.getString(4)))
+                        }
+                    }
+                } catch (_: Exception) { }
+                if (newestScreenshotCandidate(recent, now, lastScreenshotChipId, lastScreenshotVolume) == null) {
+                    recent.clear()
                 contentResolver.query(uri, cols,
                     "(" + MediaStore.Images.Media.DATE_ADDED + " >= ? OR " +
                     MediaStore.Images.Media.DATE_TAKEN + " >= ?)",
@@ -800,6 +833,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                             c.getString(2) ?: "image/png", c.getString(3), c.getString(5),
                             c.getLong(4), if (Build.VERSION.SDK_INT >= 29) c.getString(6) else null))
                     } }
+                }
                 val candidate = newestScreenshotCandidate(recent, now, lastScreenshotChipId, lastScreenshotVolume)
                     ?: return@Thread
                 if (!screenshotEnabled()) return@Thread
@@ -820,7 +854,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 lastScreenshotChipId = candidate.id
                 mainHandler.post {
                     if (screenshotEnabled() && view != null) {
-                        showClipChipImage(privateUri, entry.mime)
+                        showClipChipImage(privateUri, entry.mime, screenshot = true)
                         refreshClipboardUi()
                         Diag.log(this, "CLIPBOARD", "screenshot chip shown mime=" + entry.mime)
                     }
@@ -842,9 +876,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         updateClipChipUi()
     }
 
-    private fun showClipChipImage(uri: Uri, mime: String) {
+    private fun showClipChipImage(uri: Uri, mime: String, screenshot: Boolean = false) {
         view?.clipChipThumb = null // a different screenshot must not show the old thumbnail
-        clipChip.onCopyImage(uri.toString(), mime, System.currentTimeMillis())
+        clipChip.onCopyImage(uri.toString(), mime, System.currentTimeMillis(), screenshot)
         mainHandler.removeCallbacks(chipExpiry)
         mainHandler.postDelayed(chipExpiry, 20_500L)
         updateClipChipUi()
@@ -854,7 +888,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val v = view ?: return
         val p = Prefs.get(this)
         val show = clipChip.visible(System.currentTimeMillis(),
-            Prefs.clipSuggestions(p), Prefs.clipHistoryOn(p), passwordField) &&
+            if (clipChip.fromScreenshot) Prefs.screenshotChip(p) else Prefs.clipSuggestions(p),
+            Prefs.clipHistoryOn(p), passwordField) &&
             stripOwner(v.autofillActive, true, credentialField) ==
                 StripOwner.CLIP_CHIP
         if (show) {
@@ -1392,7 +1427,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
      * Corrections first, then completions. Manual choose preserved:
      * space keeps the typed word exactly, tap a suggestion to take it.
      */
+    private var emojiMatch: EmojiKeywords.Match? = null
     private fun updateSuggestions() {
+        emojiMatch = null
         guardStaleComposing("suggestions")
         val p = Prefs.get(this)
         val v = view ?: return
@@ -1468,10 +1505,12 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val asciiFace = AsciiKeywords.face(word)
         val emojis = when {
             cronchEmoji != null -> listOf(cronchEmoji)
-            else -> EmojiKeywords.suggestions(word, Prefs.emojiSuggestions(p) &&
-                (!Archaeology.active(Prefs.uiMode(p), Prefs.style(p)) ||
-                    Archaeology.contextualEmoji(Prefs.uiMode(p))))
-                .ifEmpty { listOfNotNull(asciiFace) }
+            else -> {
+                emojiMatch = EmojiKeywords.match(before, word, Prefs.emojiSuggestions(p) &&
+                    (!Archaeology.active(Prefs.uiMode(p), Prefs.style(p)) ||
+                        Archaeology.contextualEmoji(Prefs.uiMode(p))))
+                listOfNotNull(emojiMatch?.emoji ?: asciiFace)
+            }
         }
         v.emojiSuggestions = emojis
         var normal = stripSuggestionsUnfiltered(corrections,
@@ -1641,7 +1680,14 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     override fun onEmojiSuggestion(emoji: String) {
         feedback(emoji)
         val ic = currentInputConnection ?: return
-        if (composingText.isNotEmpty()) {
+        val phrase = emojiMatch?.takeIf { it.emoji == emoji && it.replaceText.any(Char::isWhitespace) }?.replaceText
+        if (phrase != null) {
+            finishComposing("emoji phrase")
+            // Recheck live suffix after finishing composing; never delete a stale phrase.
+            if (textBefore(phrase.length) != phrase) return
+            ic.deleteSurroundingText(phrase.length, 0)
+            ic.commitText("$emoji ", 1)
+        } else if (composingText.isNotEmpty()) {
             composingText = ""; ic.commitText("$emoji ", 1)
         } else {
             val cur = currentWord(textBefore())

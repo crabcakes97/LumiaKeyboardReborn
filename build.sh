@@ -30,11 +30,11 @@ build_edition() {
     local ed="$1" pkg label minsdk outfile
     if [ "$ed" = modern ]; then
         pkg="com.cronch.wpkeyboard"; label="Lumia Keyboard Reborn"
-        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.19.apk"
+        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.20.apk"
     else
         pkg="com.cronch.wpkeyboard.legacy"
         label="Lumia Keyboard Reborn Legacy"
-        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.19.apk"
+        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.20.apk"
     fi
     echo "== $ed edition ($pkg, minSdk $minsdk) =="
     local B="build/$ed"
@@ -100,6 +100,8 @@ PYEOF
             head -n 50000 "$f" > "$ASSETS/$(basename "$f")"
         done
     fi
+
+    cp docs/UNICODE-CLDR-LICENSE.txt "$ASSETS/unicode-cldr-license.txt"
 
     # Manifest per edition.
     local MANIFEST="AndroidManifest.xml"
@@ -196,7 +198,7 @@ case "${1:-all}" in
     modern) build_edition modern ;;
     legacy) build_edition legacy ;;
     all) build_edition modern; build_edition legacy
-         cp -f LumiaKeyboardReborn-Modern-1.1.19.apk \
-             LumiaKeyboardReborn-1.1.19.apk ;;
+         cp -f LumiaKeyboardReborn-Modern-1.1.20.apk \
+             LumiaKeyboardReborn-1.1.20.apk ;;
     *) echo "usage: $0 [modern|legacy|all]"; exit 1 ;;
 esac

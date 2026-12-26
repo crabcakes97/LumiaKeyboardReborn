@@ -106,7 +106,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     var theme: KbTheme = KbTheme.BLUE
         set(v) { field = v; invalidate() }
     var style: KbStyle = KbStyle.WP
-        set(v) { field = v; requestLayout(); invalidate() }
+        set(v) { if (field != v) { cancelLayoutGesture(); field = v; requestLayout(); invalidate() } }
     var accent: Int = Accents.default
         set(v) { field = v; invalidate() }
     var keyHeightDp: Int = 56
@@ -126,7 +126,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     var numberRowEnabled: Boolean = true
         set(v) { field = v; requestLayout(); invalidate() }
     var oneHand: Int = 0
-        set(v) { field = v; requestLayout(); invalidate() }
+        set(v) { if (field != v) { cancelLayoutGesture(); field = v; requestLayout(); invalidate() } }
     var pasteAvailable: Boolean = false
         set(v) { field = v; invalidate() }
     /** Active language pack; layout + ENG label + spacebar name. */
@@ -135,6 +135,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
     /** Keyboard UI mode (Lumia default; WP7/WP8/Win8/PC no nub). */
     var uiMode: KbUiMode = KbUiMode.LUMIA
         set(v) {
+            if (field == v) return
+            cancelLayoutGesture()
             field = v
             // Typography approximation, no Segoe bundled: Lumia/
             // Win8 light sans, WP7/WP8 regular system sans.
@@ -544,6 +546,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     // exit top y=-255..-321, then system hides the IME).
     private var edgeDir: EdgeDir = EdgeDir.NONE
     private var nubArrowDir: EdgeDir = EdgeDir.NONE
+    private var nubStepFeedbackRevision = 0
     private var cursorDownX = 0f
     private var cursorDownY = 0f
     private val edgeRepeatRunnable = object : Runnable {
@@ -559,11 +562,16 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 EdgeDir.DOWN -> listener?.onCursorLine(1)
                 EdgeDir.NONE -> Unit
             }
+            if (nubPotential) {
+                nubArrowDir = edgeDir
+                nubStepFeedbackRevision++
+                invalidate()
+            }
             buzz()
             val depth = edgeDepth01(lastTouchX, lastTouchY,
                 width.toFloat(), height.toFloat(), dp(40f), edgeDir)
             handler.postDelayed(this,
-                edgeRepeatIntervalMs(adjCursorSpeedPct, depth))
+                cursorEdgeDelayMs(adjCursorSpeedPct, depth, edgeDir))
         }
     }
     private fun updateEdgeRepeat(x: Float, y: Float) {
@@ -581,7 +589,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
             val depth = edgeDepth01(x, y, width.toFloat(),
                 height.toFloat(), dp(40f), dir)
             handler.postDelayed(edgeRepeatRunnable,
-                edgeRepeatIntervalMs(adjCursorSpeedPct, depth))
+                cursorEdgeDelayMs(adjCursorSpeedPct, depth, dir, initial = true))
         } else if (was != EdgeDir.NONE) {
             listener?.onDiag("cursor edge-repeat stop dir=$was")
         }
@@ -631,6 +639,20 @@ class KeyboardView(ctx: Context) : View(ctx) {
     // slide still reaches letters above.
     private var spaceCandidate = false
     private var nubDownMsForSpace = 0L
+    private fun cancelLayoutGesture() {
+        handler.removeCallbacks(longPressRunnable)
+        handler.removeCallbacks(stripLongRunnable)
+        pressed = null; pressedToolbar = null; pressedPanelBtn = null
+        alternates = emptyList(); stripDownEntry = null; stripLongAction = null
+        resetSwipe()
+        spaceCandidate = false
+        stopEdgeRepeat("layout-change")
+        handler.removeCallbacks(nubEngageRunnable)
+        cursor.reset()
+        nubPointerId = -1
+        nubArrowDir = EdgeDir.NONE
+        releaseTouch()
+    }
     private fun resetSwipe() {
         swipeCandidate = false; swiping = false
         swipePointerId = -1; swipePoints.clear(); swipeDistinctKeys.clear()
@@ -1208,21 +1230,30 @@ class KeyboardView(ctx: Context) : View(ctx) {
     }
 
     /** Strip entries: word suggestions, then emoji slot entries. */
-    private fun stripEntries(): List<String> = suggestions + emojiSuggestions
+    private fun stripEntries(): List<String> {
+        val emoji = emojiSuggestions.filterNot { it in suggestions }.distinct()
+        return if (suggestionArea().width() < dp(116f)) emoji + suggestions
+            else suggestions.take(1) + emoji + suggestions.drop(1)
+    }
 
     private var stripWidthsCache: List<Float> = emptyList()
     private var stripWidthsKey: List<String> = emptyList()
     private var stripWidthsDensity: Float = 0f
+    private var stripWidthsArea: Float = 0f
     private fun stripEntryWidths(entries: List<String>): List<Float> {
         // Cached (1.1.11): measureText per entry ran every draw
         // and every strip touch. Same entries + density, reuse.
-        if (entries == stripWidthsKey && density == stripWidthsDensity)
+        val areaWidth = suggestionArea().width()
+        if (entries == stripWidthsKey && density == stripWidthsDensity && areaWidth == stripWidthsArea)
             return stripWidthsCache
         textPaint.textSize = dp(16f)
         textPaint.typeface = Typeface.SANS_SERIF
-        val widths = entries.map { word ->
-            max(dp(58f), textPaint.measureText(word) + dp(30f))
+        val widths = entries.mapIndexed { index, word ->
+            val natural = max(dp(58f), textPaint.measureText(word) + dp(30f))
+            if (index == 0 && entries.getOrNull(1)?.let { it in emojiSuggestions } == true)
+                natural.coerceAtMost(max(dp(58f), areaWidth - dp(58f))) else natural
         }
+        stripWidthsArea = areaWidth
         stripWidthsKey = entries; stripWidthsDensity = density
         stripWidthsCache = widths
         return widths
@@ -1352,7 +1383,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         entries.forEachIndexed { i, word ->
             val w = widths[i]
             if (ex + w >= area.left && ex <= area.right) {
-                val isEmoji = word in emojiSuggestions && i >= suggestions.size
+                val isEmoji = word in emojiSuggestions && word !in suggestions
                 textPaint.textSize = if (isEmoji) dp(20f) else dp(16f)
                 textPaint.color = when {
                     i == 0 && word.startsWith("CRONCH") -> effectiveAccent()
@@ -1807,7 +1838,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
             val a = if (historicalNub) contentW / GRID_UNITS * 0.105f else dp(6f)
             fun arrow(cx: Float, cy: Float, dx: Float, dy: Float,
                       dir: EdgeDir) {
-                val hot = (if (edgeDir != EdgeDir.NONE) edgeDir else nubArrowDir) == dir
+                val hot = nubArrowDir == dir
                 paint.color = if (hot) palette().text else effectiveAccent()
                 val aa = if (hot) a * 1.5f else a
                 val path = Path().apply {
@@ -3065,36 +3096,48 @@ class KeyboardView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
+    private fun emitCursorSteps(sx: Int, sy: Int) {
+        if (nubPotential && (sx != 0 || sy != 0)) {
+            nubArrowDir = nubArrowFromSteps(sx, sy, nubArrowDir)
+            nubStepFeedbackRevision++
+        }
+        if (sx != 0) listener?.onCursorMove(sx)
+        if (sy != 0) listener?.onCursorLine(sy)
+        if (sx != 0 || sy != 0) buzz()
+    }
+
     private fun feedCursorTo(x: Float, y: Float): Pair<Int, Int> {
         val (sx, sy) = cursor.move(x, y, System.currentTimeMillis(),
             width.toFloat(), height.toFloat())
-        if (sx != 0) listener?.onCursorMove(sx)
-        if (sy != 0) listener?.onCursorLine(sy)
-        if (sx != 0 || sy != 0) buzz() // haptic tick per step
-        return sx to sy
+        val steps = cursorBatchSteps(sx, sy)
+        emitCursorSteps(steps.first, steps.second)
+        return steps
     }
 
-    /**
-     * Feed every coalesced historical point, then the current
-     * one, so fast drags are not frame-lagged by event batching.
-     * Returns total steps; caller redraws only on step/engage.
-     */
+    /** Integrate sample history using event timestamps; dispatch a single bounded
+     * editor update per frame. This cannot fire several immediate line jumps. */
     private fun feedCursorEvent(event: MotionEvent,
                                 pointerIndex: Int): Pair<Int, Int> {
         var tx = 0; var ty = 0
+        val now = System.currentTimeMillis()
         for (h in 0 until event.historySize) {
-            val (sx, sy) = feedCursorTo(
+            val (sx, sy) = cursor.move(
                 event.getHistoricalX(pointerIndex, h),
-                event.getHistoricalY(pointerIndex, h))
+                event.getHistoricalY(pointerIndex, h),
+                now - (event.eventTime - event.getHistoricalEventTime(h)),
+                width.toFloat(), height.toFloat())
             tx += sx; ty += sy
         }
-        val (sx, sy) = feedCursorTo(event.getX(pointerIndex),
-            event.getY(pointerIndex))
-        return (tx + sx) to (ty + sy)
+        val (sx, sy) = cursor.move(event.getX(pointerIndex),
+            event.getY(pointerIndex), now, width.toFloat(), height.toFloat())
+        val steps = cursorBatchSteps(tx + sx, ty + sy)
+        emitCursorSteps(steps.first, steps.second)
+        return steps
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val x = event.x; val y = event.y
+        val previousTouchX = lastTouchX; val previousTouchY = lastTouchY
         lastPointerCount = event.pointerCount
         if (event.actionMasked == MotionEvent.ACTION_MOVE ||
             event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -3411,10 +3454,11 @@ class KeyboardView(ctx: Context) : View(ctx) {
                             // never types crossed keys. Historical
                             // points fed so batching adds no lag.
                             val wasEngaged = cursor.engaged
-                            val (stepX, stepY) = feedCursorEvent(event, idx)
                             val beforeArrow = nubArrowDir
-                            if (cursor.engaged) {
-                                nubArrowDir = nubArrowDirection(rawX-lastTouchX, rawY-lastTouchY,
+                            val feedbackBefore = nubStepFeedbackRevision
+                            val (stepX, stepY) = feedCursorEvent(event, idx)
+                            if (cursor.engaged && feedbackBefore == nubStepFeedbackRevision) {
+                                nubArrowDir = nubArrowDirection(rawX-previousTouchX, rawY-previousTouchY,
                                     dp(1.5f), nubArrowDir)
                             }
                             lastTouchX = rawX; lastTouchY = rawY

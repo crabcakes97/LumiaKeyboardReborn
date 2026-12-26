@@ -10,6 +10,39 @@ fun check(name: String, cond: Boolean) {
 }
 
 private fun screenshotGradientRegression() {
+    check("cursor event batch cannot skip multiple lines",
+        cursorBatchSteps(0, -8) == (0 to -1) &&
+        cursorBatchSteps(0, 8) == (0 to 1) &&
+        cursorBatchSteps(12, 1) == (3 to 0))
+    check("vertical nub movement is unaccelerated",
+        CursorPad(27f, 48f).feed(0f, 48f, 60f) == (0 to 1))
+    check("vertical edge repeat has deliberate delay",
+        cursorEdgeDelayMs(200, 1f, EdgeDir.UP, true) >= 320L &&
+        cursorEdgeDelayMs(200, 1f, EdgeDir.DOWN) >= 220L)
+    check("CLDR covers every non-ASCII emoji in keyboard",
+        EmojiData.categories.filter { it.id != "ascii" }.flatMap { it.emojis }
+            .all { it in EmojiAnnotations.namesByGlyph })
+    check("CLDR exact aliases map every glyph",
+        EmojiAnnotations.namesByGlyph.all { (glyph, name) ->
+            EmojiKeywords.map["emoji " + name] == glyph
+        })
+    check("pizza and multiword emoji are local",
+        EmojiKeywords.suggestions("pizza", true) == listOf("🍕") &&
+        EmojiKeywords.match("a red heart", "heart", true)?.replaceText == "red heart" &&
+        EmojiKeywords.match("red. heart", "heart", true)?.replaceText == "heart")
+    check("screenshot source is independent from ordinary clipboard",
+        ClipChipState().apply { onCopyImage("private", "image/png", 100L, true) }.fromScreenshot)
+    check("screenshot basic query does not replay known ID",
+        newestScreenshotCandidate(listOf(ScreenshotCandidate(42, 1030, "image/png", "Screenshot_3.png", null)),
+            1031000, 42L, "external_primary") == null)
+    check("nub arrow follows signed negative cursor steps even after opposite direction",
+        nubArrowFromSteps(-1,0,EdgeDir.RIGHT) == EdgeDir.LEFT &&
+        nubArrowFromSteps(0,-1,EdgeDir.DOWN) == EdgeDir.UP)
+    check("nub arrow follows signed positive cursor steps and retains on no step",
+        nubArrowFromSteps(2,0,EdgeDir.LEFT) == EdgeDir.RIGHT &&
+        nubArrowFromSteps(0,2,EdgeDir.UP) == EdgeDir.DOWN &&
+        nubArrowFromSteps(0,0,EdgeDir.UP) == EdgeDir.UP)
+
     check("nub arrow follows all four drag directions",
         nubArrowDirection(-5f, 1f, 2f) == EdgeDir.LEFT &&
         nubArrowDirection(5f, 1f, 2f) == EdgeDir.RIGHT &&

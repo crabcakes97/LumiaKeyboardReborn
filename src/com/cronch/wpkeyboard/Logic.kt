@@ -1694,7 +1694,8 @@ class CursorPad(private val stepXPx: Float, private val stepYPx: Float) {
         accX += dx; accY += dy
         val scale = cursorStepScale(stepsPerSec)
         val effX = stepXPx * scale
-        val effY = stepYPx * scale
+        // Vertical travel is deliberately unaccelerated: a line is much larger than a character.
+        val effY = stepYPx
         val sx = dragSteps(accX, effX)
         val sy = dragSteps(accY, effY)
         accX -= sx * effX
@@ -2875,7 +2876,7 @@ object EmojiKeywords {
         parts.drop(1).asSequence().map { it to parts[0] }
     }.toMap()
 
-    val map: Map<String, String> = expanded + original
+    val map: Map<String, String> by lazy { EmojiAnnotations.aliases + expanded + original }
 
     // Precompute only unambiguous prefixes. Synonyms sharing a single
     // emoji count as one result; conflicting prefixes remain silent.
@@ -2883,6 +2884,7 @@ object EmojiKeywords {
         val candidates = HashMap<String, String>()
         val ambiguous = HashSet<String>()
         for ((keyword, emoji) in map) {
+            if (keyword.contains(' ') || keyword.length > 24) continue
             for (length in 3 until keyword.length) {
                 val prefix = keyword.substring(0, length)
                 if (prefix in ambiguous) continue
@@ -2894,6 +2896,22 @@ object EmojiKeywords {
             }
         }
         candidates
+    }
+
+    data class Match(val emoji: String, val replaceText: String)
+    fun match(before: String, word: String, enabled: Boolean): Match? {
+        if (!enabled || word.isBlank()) return null
+        // Match complete adjacent input words; never cross a punctuation/newline boundary.
+        val tail = Regex("[\\p{L}\\p{N}]+(?:[ \t]+[\\p{L}\\p{N}]+)*$").find(before)?.value.orEmpty()
+        val tokens = tail.split(Regex("[ \t]+"))
+        for (count in minOf(8, tokens.size) downTo 2) {
+            val phrase = tokens.takeLast(count).joinToString(" ").lowercase()
+            val hit = map[phrase] ?: continue
+            val suffix = Regex(tokens.takeLast(count).joinToString("[ \t]+") { Regex.escape(it) } + "$").find(before)?.value ?: continue
+            return Match(hit, suffix)
+        }
+        val hit = suggestions(word, enabled).firstOrNull() ?: return null
+        return Match(hit, word)
     }
 
     /** Emoji for a typed word, or empty. Toggle/field checks are caller's. */
@@ -4091,7 +4109,7 @@ fun newestScreenshotCandidate(rows: List<ScreenshotCandidate>, nowMs: Long,
     rows.asSequence().filter { it.id > 0L && (isScreenshotPath(it.name) || isScreenshotPath(it.path)) }
         .mapNotNull { row -> row.recentTime(nowMs)?.let { row to it } }
         .maxWithOrNull(compareBy<Pair<ScreenshotCandidate, Long>> { it.second }.thenBy { it.first.id })
-        ?.first?.takeIf { it.id != lastShownId || (lastShownVolume != null && it.volume != lastShownVolume) }
+        ?.first?.takeIf { it.id != lastShownId || (lastShownVolume != null && it.volume != null && it.volume != lastShownVolume) }
 
 /** Avoid unbounded reads of unusually large clipboard images. */
 fun readBoundedImage(input: java.io.InputStream, maxBytes: Int): ByteArray? {
@@ -4135,10 +4153,12 @@ class ClipChipState(private val ttlMs: Long = 20_000L) {
 
     fun onCopyText(value: String, nowMs: Long) {
         if (value.isBlank()) return
-        text = value; imageUri = null; imageMime = null; shownAtMs = nowMs
+        text = value; imageUri = null; imageMime = null; shownAtMs = nowMs; fromScreenshot = false
     }
-    fun onCopyImage(uri: String, mime: String, nowMs: Long) {
-        text = null; imageUri = uri; imageMime = mime; shownAtMs = nowMs
+    var fromScreenshot: Boolean = false
+        private set
+    fun onCopyImage(uri: String, mime: String, nowMs: Long, screenshot: Boolean = false) {
+        text = null; imageUri = uri; imageMime = mime; shownAtMs = nowMs; fromScreenshot = screenshot
     }
     fun visible(nowMs: Long, chipOn: Boolean, historyOn: Boolean,
                 password: Boolean): Boolean =
@@ -4146,7 +4166,7 @@ class ClipChipState(private val ttlMs: Long = 20_000L) {
             nowMs - shownAtMs in 0 until ttlMs
     fun expired(nowMs: Long): Boolean =
         hasContent && nowMs - shownAtMs >= ttlMs
-    fun dismiss() { text = null; imageUri = null; imageMime = null }
+    fun dismiss() { text = null; imageUri = null; imageMime = null; fromScreenshot = false }
     /** Typing a word kills the chip; returns true if it was showing. */
     fun onTyping(): Boolean {
         val was = hasContent; dismiss(); return was
@@ -4969,16 +4989,18 @@ class CursorControl(
         val dx = cx - fromX; val dy = cy - fromY
         // Intent-engage delta spans the whole touch so far, so
         // velocity uses elapsed-since-down, not the last interval.
-        val dtMs = maxOf(1L,
+        val dtMs = maxOf(12L,
             if (justEngagedByIntent) atMs - downAtMs
             else atMs - lastMoveMs)
         val speedPxPerMs = kotlin.math.hypot(dx, dy) / dtMs
         val stepsPerSec = if (stepXPx > 0f)
             speedPxPerMs / stepXPx * 1000f else 0f
-        val (sx, sy) = pad.feed(dx, dy, stepsPerSec)
+        // One dominant axis per sample. A shallow diagonal cannot bank a hidden line.
+        val horizontal = kotlin.math.abs(dx) >= kotlin.math.abs(dy)
+        val (sx, sy) = pad.feed(if (horizontal) dx else 0f,
+            if (horizontal) 0f else dy, stepsPerSec.coerceAtMost(26f))
         lastX = cx; lastY = cy; lastMoveMs = atMs
-        return if (kotlin.math.abs(sx) >= kotlin.math.abs(sy))
-            sx to 0 else 0 to sy
+        return if (horizontal) sx to 0 else 0 to sy
     }
 
     /** End touch. Returns hide-keyboard: always false. */
@@ -5945,6 +5967,12 @@ fun nubArrowDirection(dx: Float, dy: Float, deadZonePx: Float, previous: EdgeDir
 }
 
 
+/** Feedback reflects the signed direction actually emitted by the cursor. */
+fun nubArrowFromSteps(horizontalSteps: Int, verticalSteps: Int, previous: EdgeDir): EdgeDir {
+    if (horizontalSteps == 0 && verticalSteps == 0) return previous
+    return nubArrowDirection(horizontalSteps.toFloat(), verticalSteps.toFloat(), 1f, previous)
+}
+
 /**
  * Edge direction for a finger at (x,y) in a w x h keyboard.
  * Requires real travel from the touch-down point in that
@@ -5980,6 +6008,18 @@ fun edgeRepeatIntervalMs(speedPct: Int, depth01: Float): Long {
 }
 
 /** Depth 0..1 of finger into an edge zone (1 = at/past edge). */
+fun cursorBatchSteps(dx: Int, dy: Int): Pair<Int, Int> =
+    if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) dx.coerceIn(-3, 3) to 0
+    else 0 to dy.coerceIn(-1, 1)
+
+fun cursorEdgeDelayMs(speedPct: Int, depth01: Float, dir: EdgeDir,
+                      initial: Boolean = false): Long {
+    val ordinary = edgeRepeatIntervalMs(speedPct, depth01)
+    val vertical = dir == EdgeDir.UP || dir == EdgeDir.DOWN
+    return if (vertical) maxOf(ordinary, if (initial) 320L else 220L)
+        else maxOf(ordinary, if (initial) 250L else 90L)
+}
+
 fun edgeDepth01(x: Float, y: Float, w: Float, h: Float,
                 zonePx: Float, dir: EdgeDir): Float {
     if (zonePx <= 0f) return 0f
