@@ -1396,6 +1396,16 @@ object Accents {
     )
 }
 
+/** Single-color glyphs/labels use the representative color of the active gradient. */
+fun gradientRepresentative(pair: Pair<Int, Int>): Int {
+    fun channel(shift: Int): Int = ((pair.first ushr shift and 255) + (pair.second ushr shift and 255) + 1) / 2
+    return (channel(24) shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+}
+fun gradientKeyFace(enabled: Boolean, pressed: Boolean, shift: Boolean, spaceCursor: Boolean, enter: Boolean): Boolean =
+    enabled && (pressed || shift || spaceCursor || enter)
+fun gradientRowSelection(index: Int, start: Int, length: Int): Int =
+    if (index in start until start + length) index - start else -1
+
 /** Parse #RRGGBB / RRGGBB / #AARRGGBB custom accent. Null if bad. */
 fun parseHexColor(text: String): Int? {
     val t = text.trim().removePrefix("#")
@@ -3405,7 +3415,41 @@ enum class KbLanguage(
  */
 fun isScreenshotPath(pathOrName: String?): Boolean {
     val s = pathOrName?.lowercase() ?: return false
-    return "screenshot" in s
+    return listOf("screenshot", "screen_shot", "screen shot", "截屏", "截图", "截圖", "屏幕快照").any { it in s }
+}
+
+data class ScreenshotCandidate(val id: Long, val addedSec: Long,
+    val mime: String, val name: String?, val path: String?)
+
+/** Newest recent screenshot, independent of newer camera/download images.
+ * When the newest screenshot has already been shown, never cycle to an older one. */
+fun newestScreenshotCandidate(rows: List<ScreenshotCandidate>, nowMs: Long,
+                              lastShownId: Long): ScreenshotCandidate? =
+    rows.asSequence().filter { (isScreenshotPath(it.name) || isScreenshotPath(it.path)) &&
+        screenshotChipWanted(it.id, it.addedSec, nowMs, -1L) }
+        .maxWithOrNull(compareBy<ScreenshotCandidate> { it.addedSec }.thenBy { it.id })
+        ?.takeIf { it.id != lastShownId }
+
+/** Avoid unbounded reads of unusually large clipboard images. */
+fun readBoundedImage(input: java.io.InputStream, maxBytes: Int): ByteArray? {
+    require(maxBytes > 0)
+    val out = java.io.ByteArrayOutputStream(minOf(32 * 1024, maxBytes))
+    val buf = ByteArray(8192)
+    while (true) {
+        val n = input.read(buf, 0, minOf(buf.size, maxBytes - out.size() + 1))
+        if (n < 0) return out.toByteArray().takeIf { it.isNotEmpty() }
+        if (n == 0) continue
+        if (n > maxBytes - out.size()) return null
+        out.write(buf, 0, n)
+    }
+}
+
+/** For a resized WebP/HEIF/etc., the actual stored bytes are JPEG, not the original extension. */
+fun storedClipImageMime(mime: String, bytes: Int): String {
+    val m = mime.lowercase()
+    return if (m == "image/gif" || m == "image/png" ||
+        (m in setOf("image/jpeg", "image/webp") && bytes <= 2 * 1024 * 1024)) m
+    else "image/jpeg"
 }
 
 fun screenshotChipWanted(id: Long, dateAddedSec: Long, nowMs: Long,

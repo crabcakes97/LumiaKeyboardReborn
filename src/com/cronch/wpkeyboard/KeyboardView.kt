@@ -169,7 +169,9 @@ class KeyboardView(ctx: Context) : View(ctx) {
     var translateTargetLabel: String = "Español"
     var unicodeRecents: List<String> = emptyList()
     var gradientAccent: Boolean = false
+        set(v) { field = v; invalidate() }
     var gradientPair: Pair<Int, Int> = Accents.gradientPairs[0].second
+        set(v) { field = v; invalidate() }
     /** Live partial transcript while recording (tiny model). */
     var voicePartial: String = ""
         set(v) { field = v; if (page == Page.VOICE) invalidate() }
@@ -415,9 +417,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
         )
     }
 
-    /** Effective accent: Material You uses the system dynamic accent. */
+    /** Gradient glyphs share a representative color; otherwise Material You uses the system accent. */
     fun effectiveAccent(): Int =
-        if (Edition.MODERN && resolveTheme(theme, Build.VERSION.SDK_INT) == KbTheme.MATERIAL) {
+        if (gradientAccent) gradientRepresentative(gradientPair)
+        else if (Edition.MODERN && resolveTheme(theme, Build.VERSION.SDK_INT) == KbTheme.MATERIAL) {
             val night = (resources.configuration.uiMode and
                 Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             if (night) sysColor(android.R.color.system_accent1_200, accent)
@@ -1408,8 +1411,12 @@ class KeyboardView(ctx: Context) : View(ctx) {
             val thumbW = max(dp(28f), trackW * area.width() / totalW)
             val thumbX = area.left + dp(8f) +
                 (trackW - thumbW) * (stripScroll / maxScroll)
+            if (gradientAccent) paint.shader = android.graphics.LinearGradient(
+                thumbX, 0f, thumbX + thumbW, 0f, gradientPair.first, gradientPair.second,
+                android.graphics.Shader.TileMode.CLAMP)
             canvas.drawRect(thumbX, stripHeight - dp(3f),
                 thumbX + thumbW, stripHeight - dp(1f), paint)
+            paint.shader = null
         }
         textPaint.typeface = lightTypeface
     }
@@ -1631,8 +1638,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 kr.rect.right - kr.rect.width() * 0.03f,
                 kr.rect.bottom - kr.rect.height() * 0.04f)
             else kr.rect
-            if (gradientAccent && style != KbStyle.WP &&
-                (enterPrimary || isPressed)) {
+            if (gradientKeyFace(gradientAccent, isPressed, shiftActive,
+                    spaceCursorMode && def.code == Layouts.SPACE, enterPrimary)) {
                 paint.shader = android.graphics.LinearGradient(
                     face.left, face.top, face.right, face.bottom,
                     gradientPair.first, gradientPair.second,
@@ -1723,8 +1730,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
             canvas.drawCircle(nubCx, nubCy, g.outer, paint)
             paint.color = pal.key; paint.alpha = nubAlpha
             canvas.drawCircle(nubCx, nubCy, g.inner, paint)
-            paint.color = effectiveAccent(); paint.alpha = nubAlpha
-            canvas.drawCircle(nubCx, nubCy, g.core, paint)
+            drawAccentNubCore(canvas, g.core, nubAlpha)
         } else {
         // Dark ring around the small accent dot, like the stock pics.
         paint.color = Color.BLACK
@@ -1745,8 +1751,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
             canvas.drawCircle(nubCx, nubCy, r + dp(6f), strokePaint)
         }
         // Accent dot.
-        paint.color = effectiveAccent(); paint.alpha = nubAlpha
-        canvas.drawCircle(nubCx, nubCy, r, paint)
+        drawAccentNubCore(canvas, r, nubAlpha)
         }
         paint.alpha = 255; strokePaint.alpha = 255
         // Edge glow while edge-repeat is running.
@@ -1789,6 +1794,15 @@ class KeyboardView(ctx: Context) : View(ctx) {
             arrow(nubCx, nubCy - d, 0f, -1f, EdgeDir.UP)
             arrow(nubCx, nubCy + d, 0f, 1f, EdgeDir.DOWN)
         }
+    }
+
+    private fun drawAccentNubCore(canvas: Canvas, radius: Float, alpha: Int) {
+        paint.color = effectiveAccent(); paint.alpha = alpha
+        if (gradientAccent) paint.shader = android.graphics.LinearGradient(
+            nubCx - radius, nubCy, nubCx + radius, nubCy,
+            gradientPair.first, gradientPair.second, android.graphics.Shader.TileMode.CLAMP)
+        canvas.drawCircle(nubCx, nubCy, radius, paint)
+        paint.shader = null
     }
 
     private fun drawOneHandSide(canvas: Canvas, pal: Palette) {

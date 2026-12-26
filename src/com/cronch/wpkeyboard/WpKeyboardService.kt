@@ -577,6 +577,16 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             (view?.page ?: pendingPage).name))
         updateClipChipUi()
         updateSuggestions()
+        // Some OEMs grant the focused IME clipboard access only after window show.
+        // Retry once after focus, with the same normal permission checks.
+        val editor = currentEditorKey
+        mainHandler.postDelayed({
+            if (visibilityGuard.visible && editor == currentEditorKey && !passwordField && view != null) {
+                captureCurrentClip(showChipIfNew = true)
+                refreshClipboardUi()
+                checkRecentScreenshot()
+            }
+        }, 180L)
     }
 
     override fun onUnbindInput() {
@@ -719,10 +729,20 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
      * paste through the same provider/MIME path. Password
      * fields never show it. No permission, no query.
      */
-    private fun checkRecentScreenshot() {
+    private val screenshotCheckInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val screenshotCheckPending = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun screenshotEnabled(): Boolean {
         val p = Prefs.get(this)
-        if (!Prefs.screenshotChip(p) || !Prefs.clipHistoryOn(p) ||
-            passwordField || !screenshotPermissionGranted()) return
+        return Prefs.screenshotChip(p) && Prefs.clipHistoryOn(p) &&
+            !passwordField && screenshotPermissionGranted()
+    }
+
+    private fun checkRecentScreenshot() {
+        if (!screenshotEnabled() || view == null) return
+        if (!screenshotCheckInFlight.compareAndSet(false, true)) {
+            screenshotCheckPending.set(true); return
+        }
         Thread {
             try {
                 val uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
@@ -733,39 +753,40 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                     if (Build.VERSION.SDK_INT >= 29)
                         arrayOf(MediaStore.Images.Media.RELATIVE_PATH)
                     else arrayOf(MediaStore.Images.Media.DATA)
-                contentResolver.query(uri, cols, null, null,
-                    MediaStore.Images.Media.DATE_ADDED + " DESC")
-                    ?.use { c ->
-                        if (!c.moveToFirst()) return@use
-                        val id = c.getLong(0)
-                        val added = c.getLong(1)
-                        val mime = c.getString(2) ?: "image/png"
-                        val name = c.getString(3)
-                        val path = c.getString(4)
-                        if (!isScreenshotPath(path) &&
-                            !isScreenshotPath(name)) return@use
-                        if (!screenshotChipWanted(id, added,
-                                System.currentTimeMillis(),
-                                lastScreenshotChipId)) return@use
-                        lastScreenshotChipId = id
-                        val imgUri = android.content.ContentUris
-                            .withAppendedId(uri, id)
-                        val storedId = storeImageCopy(imgUri, mime)
-                            ?: return@use
-                        val entry = imageHistory.find(storedId)
-                            ?: return@use
-                        val privateUri = ClipImageProvider
-                            .uriFor(imageFileFor(entry).name)
-                        Diag.log(this, "CLIPBOARD",
-                            "screenshot chip shown mime=" + entry.mime)
-                        view?.post {
-                            if (!passwordField) {
-                                showClipChipImage(privateUri, entry.mime)
-                                refreshClipboardUi()
-                            }
-                        }
+                val now = System.currentTimeMillis()
+                val recent = ArrayList<ScreenshotCandidate>()
+                contentResolver.query(uri, cols, MediaStore.Images.Media.DATE_ADDED + " >= ?",
+                    arrayOf(((now - 60_000L) / 1000L).toString()),
+                    MediaStore.Images.Media.DATE_ADDED + " DESC, " + MediaStore.Images.Media._ID + " DESC")
+                    ?.use { c -> while (recent.size < 64 && c.moveToNext()) {
+                        recent.add(ScreenshotCandidate(c.getLong(0), c.getLong(1),
+                            c.getString(2) ?: "image/png", c.getString(3), c.getString(4)))
+                    } }
+                val candidate = newestScreenshotCandidate(recent, now, lastScreenshotChipId)
+                    ?: return@Thread
+                if (!screenshotEnabled()) return@Thread
+                val imgUri = android.content.ContentUris.withAppendedId(uri, candidate.id)
+                val storedId = storeImageCopy(imgUri, candidate.mime) ?: return@Thread
+                val entry = imageHistory.find(storedId) ?: return@Thread
+                val file = imageFileFor(entry)
+                if (!file.isFile || file.length() == 0L) return@Thread
+                val privateUri = ClipImageProvider.uriFor(file.name)
+                // Only mark a screenshot after a good private copy exists. A temporary
+                // provider/permission failure leaves it eligible on the next check.
+                lastScreenshotChipId = candidate.id
+                mainHandler.post {
+                    if (screenshotEnabled() && view != null) {
+                        showClipChipImage(privateUri, entry.mime)
+                        refreshClipboardUi()
+                        Diag.log(this, "CLIPBOARD", "screenshot chip shown mime=" + entry.mime)
                     }
-            } catch (_: Exception) { /* no permission, no chip */ }
+                }
+            } catch (_: Exception) { /* no permission, no chip; never read outside granted access */ }
+            finally {
+                screenshotCheckInFlight.set(false)
+                if (screenshotCheckPending.getAndSet(false))
+                    mainHandler.postDelayed({ checkRecentScreenshot() }, 150L)
+            }
         }.start()
     }
 
@@ -778,6 +799,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun showClipChipImage(uri: Uri, mime: String) {
+        view?.clipChipThumb = null // a different screenshot must not show the old thumbnail
         clipChip.onCopyImage(uri.toString(), mime, System.currentTimeMillis())
         mainHandler.removeCallbacks(chipExpiry)
         mainHandler.postDelayed(chipExpiry, 20_500L)
@@ -803,7 +825,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                         }
                     } catch (_: Exception) { null }
                     view?.post {
-                        if (clipChip.isImage) {
+                        if (clipChip.isImage && clipChip.imageUri == uri.toString()) {
                             view?.clipChipThumb = bmp
                             view?.invalidate()
                         }
@@ -858,11 +880,15 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         Diag.log(this, event)
     }
 
+    private fun safePrimaryClip(): android.content.ClipData? =
+        try { clipboard?.primaryClip } catch (_: SecurityException) { null }
+        catch (_: RuntimeException) { null }
+
     private fun currentClipText(): String? {
         // No coerceToText (1.1.11): it resolves URI/intent clips
         // through the content resolver on the main thread. URI
         // items take the image path; text is capped in Logic.
-        val clip = clipboard?.primaryClip ?: return null
+        val clip = safePrimaryClip() ?: return null
         if (clip.itemCount == 0) return null
         val item = clip.getItemAt(0)
         return clipItemText(item.text?.toString(), item.htmlText,
@@ -870,7 +896,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun currentClipImageUri(): Pair<Uri, String>? {
-        val clip = clipboard?.primaryClip ?: return null
+        val clip = safePrimaryClip() ?: return null
         val desc = clip.description ?: return null
         for (i in 0 until desc.mimeTypeCount) {
             val mime = desc.getMimeType(i)
@@ -887,8 +913,20 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val p = Prefs.get(this)
         if (!Prefs.clipHistoryOn(p) || passwordField) return
         currentClipImageUri()?.let { (uri, mime) ->
-            Thread { storeImageCopy(uri, mime) }.start()
             if (showChipIfNew) showClipChipImage(uri, mime)
+            Thread {
+                val id = storeImageCopy(uri, mime) ?: return@Thread
+                val entry = imageHistory.find(id) ?: return@Thread
+                val file = imageFileFor(entry)
+                if (!file.isFile || file.length() == 0L) return@Thread
+                mainHandler.post {
+                    // Replace a still-live URI chip with the durable private provider copy.
+                    // Do not revive a dismissed chip or overwrite a newer clipboard copy.
+                    if (!passwordField && clipChip.imageUri == uri.toString() &&
+                        Prefs.clipHistoryOn(Prefs.get(this)))
+                        showClipChipImage(ClipImageProvider.uriFor(file.name), entry.mime)
+                }
+            }.start()
             return
         }
         currentClipText()?.let { text ->
@@ -928,28 +966,30 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
      * Downscales big stills to max 1280px, caps stored size, dedupes by
      * content hash, caps history at 12. Returns entry id or null.
      */
+    @Synchronized
     private fun storeImageCopy(uri: Uri, mimeHint: String?): String? {
         return try {
-            val mime = mimeHint ?: contentResolver.getType(uri) ?: "image/jpeg"
+            val mime = (mimeHint ?: contentResolver.getType(uri) ?: "image/jpeg").lowercase()
             if (!mime.startsWith("image/")) return null
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            val limit = (if (Edition.MODERN) 24 else 12) * 1024 * 1024
+            val bytes = contentResolver.openInputStream(uri)?.use { readBoundedImage(it, limit) }
                 ?: return null
-            if (bytes.isEmpty() || bytes.size > 12 * 1024 * 1024) return null
             val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
                 .joinToString("") { "%02x".format(it) }.take(24)
             val existing = imageHistory.find(hash)
-            if (existing != null) {
+            if (existing != null && imageFileFor(existing).isFile && imageFileFor(existing).length() > 0L) {
                 imageHistory.add(existing.copy(ts = System.currentTimeMillis()))
                 saveImageHistory()
                 view?.post { refreshClipboardUi() }
                 return hash
             }
-            val ext = extForMime(mime)
+            if (existing != null) imageHistory.delete(hash)
+            val storedMime = storedClipImageMime(mime, bytes.size)
+            val ext = extForMime(storedMime)
             val file = File(clipImageDir(), "$hash.$ext")
-            val storedMime: String
-            if (mime == "image/gif" || bytes.size <= 2 * 1024 * 1024) {
+            val keepOriginal = mime == "image/gif" || (storedMime == mime && bytes.size <= 2 * 1024 * 1024)
+            if (keepOriginal) {
                 file.writeBytes(bytes)
-                storedMime = mime
             } else {
                 val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                     ?: return null
@@ -958,13 +998,14 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 val out = if (scale < 1f) Bitmap.createScaledBitmap(
                     bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true)
                 else bmp
-                FileOutputStream(file).use { fos ->
+                val ok = FileOutputStream(file).use { fos ->
                     out.compress(
                         if (ext == "png") Bitmap.CompressFormat.PNG
                         else Bitmap.CompressFormat.JPEG, 88, fos)
                 }
-                storedMime = if (ext == "png") "image/png" else "image/jpeg"
+                if (!ok) { file.delete(); return null }
             }
+            if (file.length() == 0L) { file.delete(); return null }
             thumbFailures.clear(hash)
             val evicted = imageHistory.add(ClipImageEntry(
                 hash, storedMime, System.currentTimeMillis(), file.length()))
@@ -1109,12 +1150,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun commitImage(uri: Uri, mime: String) {
         val ic = currentInputConnection ?: return
-        val info = InputContentInfo(uri,
-            ClipDescription("image", arrayOf(mime)), null)
-        val flags =
-            InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION
         val ok = try {
-            ic.commitContent(info, flags, null)
+            val info = InputContentInfo(uri, ClipDescription("image", arrayOf(mime)), null)
+            ic.commitContent(info, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)
         } catch (_: Exception) { false }
         Diag.log(this, "CLIPBOARD", "photo paste mime=" + mime +
             " result=" + if (ok) "committed" else "rejected")
@@ -1123,14 +1161,14 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun copyImageUriFallback(uri: Uri, mime: String) {
-        try {
-            clipboard?.setPrimaryClip(
-                android.content.ClipData.newUri(
-                    contentResolver, "image", uri))
-        } catch (_: Exception) { }
+        val copied = try {
+            val cb = clipboard ?: return toast("Clipboard is unavailable.")
+            cb.setPrimaryClip(android.content.ClipData.newUri(contentResolver, "image", uri))
+            true
+        } catch (_: Exception) { false }
         Diag.log(this, "CLIPBOARD", "photo paste mime=" + mime +
-            " result=copy-fallback")
-        toast("Copied. Long-press to paste.")
+            " result=" + if (copied) "copy-fallback" else "copy-rejected")
+        toast(if (copied) "Copied. Long-press to paste." else "This app could not receive the image.")
     }
 
     /** HEIC/HEIF/WebP/PNG to app-private JPEG (max 2048px). */
@@ -1734,7 +1772,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private var lastKnownSelStart = -1
-    private var lastScreenshotChipId = -1L
+    @Volatile private var lastScreenshotChipId = -1L
 
     /** Word/home/end jumps, same selection-math path. */
     private fun jumpCursor(kind: String) {
@@ -1780,6 +1818,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 captureCurrentClip()
                 refreshClipboardUi()
                 view?.page = Page.CLIPBOARD
+                checkRecentScreenshot()
                 Diag.log(this, "CLIPBOARD", "panel open ms=" +
                     (System.currentTimeMillis() - t0) +
                     " entries=" + clipHistory.size +

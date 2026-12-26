@@ -109,7 +109,8 @@ class SettingsActivity : Activity() {
     private val subColor: Int
         get() = if (isLightChrome) 0xFF555555.toInt() else 0xFFAAAAAA.toInt()
     private val effectiveAccent: Int
-        get() = accentForTheme(theme, Build.VERSION.SDK_INT, accentColor,
+        get() = if (Prefs.gradientAccent(prefs)) gradientRepresentative(Prefs.gradientPair(prefs))
+        else accentForTheme(theme, Build.VERSION.SDK_INT, accentColor,
             sysColor(android.R.color.system_accent1_600, accentColor),
             sysColor(android.R.color.system_accent1_200, accentColor),
             isLightChrome)
@@ -576,19 +577,23 @@ class SettingsActivity : Activity() {
             "your wallpaper colors on Android 12 and newer. " +
             "Modern 2026 floats with rounded keys and pills."))
         root.addView(settingRow("Gradient accent",
-            "Two-color enter key and highlights in Material " +
-            "and Modern styles", Prefs.GRADIENT_ACCENT, false))
+            "Two-color pressed keys, cursor nub and suggestion highlights in all styles. " +
+            "Turn off to use a solid accent.", Prefs.GRADIENT_ACCENT, false) {
+            applyAccent(); refreshPreview()
+        })
         root.addView(labelText("Gradient pair"))
+        fun selectedGradient(start: Int) = gradientRowSelection(prefs.getInt(Prefs.GRADIENT_PAIR, 0), start, 4)
         root.addView(segmented(
-            Accents.gradientPairs.take(4).map { it.first },
-            prefs.getInt(Prefs.GRADIENT_PAIR, 0).coerceIn(0, 3)) { i ->
+            Accents.gradientPairs.take(4).map { it.first }, selectedGradient(0),
+            sync = { selectedGradient(0) }) { i ->
             prefs.edit().putInt(Prefs.GRADIENT_PAIR, i).apply()
+            applyAccent(); refreshPreview()
         })
         root.addView(segmented(
-            Accents.gradientPairs.drop(4).map { it.first },
-            (prefs.getInt(Prefs.GRADIENT_PAIR, 0) - 4)
-                .coerceIn(0, 3)) { i ->
+            Accents.gradientPairs.drop(4).map { it.first }, selectedGradient(4),
+            sync = { selectedGradient(4) }) { i ->
             prefs.edit().putInt(Prefs.GRADIENT_PAIR, i + 4).apply()
+            applyAccent(); refreshPreview()
         })
         root.addView(section("Accent"))
         root.addView(accentGrid())
@@ -775,6 +780,8 @@ class SettingsActivity : Activity() {
         pv.theme = theme
         pv.style = Prefs.style(prefs)
         pv.accent = accentColor
+        pv.gradientAccent = Prefs.gradientAccent(prefs)
+        pv.gradientPair = Prefs.gradientPair(prefs)
         pv.keyHeightDp = Prefs.keyHeightDp(prefs)
         pv.numberRowEnabled = Prefs.numberRow(prefs)
         pv.nubEnabled = Prefs.cursorNub(prefs)

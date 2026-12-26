@@ -635,6 +635,28 @@ fun main(args: Array<String>) {
     check("colored theme custom suggestion label matches custom accent", themedSuggestionColor(KbTheme.STRAWBERRY, purple, 0xFF999999.toInt()) == purple)
     check("neutral stock suggestion label stays neutral", themedSuggestionColor(KbTheme.LIGHT, purple, 123) == 123)
 
+    check("localized screenshot names", isScreenshotPath("截图_2026.png") && isScreenshotPath("DCIM/截屏/a.png") && isScreenshotPath("screen_shot_1.png") && !isScreenshotPath("DCIM/Camera/IMG_9.jpg"))
+    val shots = listOf(ScreenshotCandidate(10, 1030, "image/jpeg", "IMG_1.jpg", "DCIM/Camera/"),
+        ScreenshotCandidate(9, 1029, "image/png", "Screenshot.png", "Pictures/Screenshots/"),
+        ScreenshotCandidate(8, 1028, "image/png", "Screenshot_old.png", "Pictures/Screenshots/"))
+    check("scan finds newest screenshot behind camera image", newestScreenshotCandidate(shots, 1031000, -1)?.id == 9L)
+    check("scan never replays an older screenshot if newest seen", newestScreenshotCandidate(shots, 1031000, 9) == null)
+    check("failed copy remains eligible for retry", newestScreenshotCandidate(shots, 1031000, -1)?.id == 9L && newestScreenshotCandidate(shots, 1031000, -1)?.id == 9L)
+    check("scan rejects stale screenshots", newestScreenshotCandidate(shots, 1100000, -1) == null)
+    check("scan breaks equal timestamp by highest id", newestScreenshotCandidate(listOf(shots[1], shots[1].copy(id = 11)),1031000,-1)?.id == 11L)
+    check("bounded image read at exact cap", readBoundedImage(java.io.ByteArrayInputStream(byteArrayOf(1,2,3)),3)?.contentEquals(byteArrayOf(1,2,3)) == true)
+    check("bounded image read rejects oversized", readBoundedImage(java.io.ByteArrayInputStream(byteArrayOf(1,2,3,4)),3) == null)
+    check("bounded image read rejects empty", readBoundedImage(java.io.ByteArrayInputStream(byteArrayOf()),3) == null)
+    check("large WebP converts to real jpeg metadata", storedClipImageMime("image/webp", 3*1024*1024) == "image/jpeg" && storedClipImageMime("image/webp", 100) == "image/webp")
+    check("PNG and GIF keep compatible mime", storedClipImageMime("image/png", 3*1024*1024) == "image/png" && storedClipImageMime("image/gif", 3*1024*1024) == "image/gif")
+    check("HEIF converted to compatible mime", storedClipImageMime("image/heif", 100) == "image/jpeg")
+
+    check("gradient midpoint matches selected pair", gradientRepresentative(0xFF000000.toInt() to 0xFFFFFFFF.toInt()) == 0xFF808080.toInt())
+    check("gradient pressed key works independent of style", gradientKeyFace(true, true, false, false, false))
+    check("gradient key face includes accent states", gradientKeyFace(true, false, true, false, false) && gradientKeyFace(true, false, false, true, false) && gradientKeyFace(true, false, false, false, true))
+    check("gradient inactive faces stay flat palette", !gradientKeyFace(true, false, false, false, false) && !gradientKeyFace(false, true, true, true, true))
+    check("only selected gradient row highlights", gradientRowSelection(1, 0, 4) == 1 && gradientRowSelection(1, 4, 4) == -1 && gradientRowSelection(6, 0, 4) == -1 && gradientRowSelection(6, 4, 4) == 2)
+
     // ---- 1.1.1: live key-letter case (Kyle: proper capitalization) ----
     check("key label lowercase normally",
         keyLabelCase("q", "q", ShiftMode.OFF) == "q")
