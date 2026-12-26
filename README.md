@@ -9,11 +9,13 @@ It brings back the clean, flat, fast typing feel people loved, then adds the too
 
 No account. No cloud typing. Your words stay on your phone.
 
-Latest release: [v1.1.14](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.14)
+Latest release: [v1.1.15](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.15)
 
-**Main development version: 1.1.15.** The Windows Phone archaeology profiles are now automatic in Flat phone modes: four-row era-specific layouts, symbol and language placement, tap or swipe behavior by generation, refined theme-matched cursor nub, independent contextual predictions and Metro click sound. CRONCH toolbars and features remain intact. The original modern and desktop styles are unchanged. 884/884 regression checks passed, and both editions compile against Android SDK 34. Physical-device verification is still pending. The new production APKs require the existing release signing key; the latest downloadable release remains 1.1.14 until they are published.
+**1.1.15 — Project Lumia Archaeology.** The Windows Phone archaeology profiles are now automatic in Flat phone modes: four-row era-specific layouts, symbol and language placement, tap or swipe behavior by generation, refined theme-matched cursor nub, independent contextual predictions and Metro click sound. CRONCH toolbars and features remain intact. The original modern and desktop styles are unchanged. 884/884 regression checks passed, and both editions compile against Android SDK 34. Physical-device verification is still pending. Both production APKs are signed and verified.
 
-Number pad now has an abc return key and no longer persists into text fields. The optional unfiltered dictionary appears in the suggestion strip when enabled. Key sound volume is adjustable from 0–100% (default 50%) with preview, and duplicate per-keystroke correction scanning was removed. 848/848 tests passed according to the supplied build report; on-device verification remains pending.
+**Important:** 1.1.15 uses a new release signing key. Android cannot install it over v1.1.14 or earlier. Uninstall the old edition before installing the matching 1.1.15 APK; this can erase local keyboard settings, learned words, and clipboard history. Keep the older version if you need to preserve that data. See the [complete changelog](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.15).
+
+Features retained from 1.1.14: Number pad now has an abc return key and no longer persists into text fields. The optional unfiltered dictionary appears in the suggestion strip when enabled. Key sound volume is adjustable from 0–100% (default 50%) with preview, and duplicate per-keystroke correction scanning was removed. 848/848 tests passed according to the supplied build report; on-device verification remains pending.
 
 Editions
 --------
