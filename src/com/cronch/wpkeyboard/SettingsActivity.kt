@@ -346,20 +346,12 @@ class SettingsActivity : Activity() {
         root.addView(section("Test"))
         testField = EditText(this).apply {
             hint = "Tap here and type"
-            // Themed box (1.1.7): dark chrome gets a dark box with
-            // white text, not a harsh white slab; light stays white.
-            val (boxBg, boxFg) = testBoxColors(isLightChrome)
-            setHintTextColor(subColor)
-            setTextColor(boxFg)
+            styleTestField(this)
             textSize = 17f
             typeface = regular
             minLines = 2
             gravity = Gravity.TOP
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = GradientDrawable().apply {
-                setColor(boxBg)
-                setStroke(dp(2), effectiveAccent)
-            }
         }
         root.addView(testField)
         root.addView(section("Tips"))
@@ -1822,6 +1814,25 @@ class SettingsActivity : Activity() {
         return row
     }
 
+    // Use the same foreground/background pair at creation and on every
+    // accent update. A white-only background refresh made dark-theme text invisible.
+    private fun styleTestField(field: EditText) {
+        val (boxBg, boxFg) = testBoxColors(isLightChrome)
+        field.setTextColor(boxFg)
+        field.setHintTextColor(subColor)
+        field.background = GradientDrawable().apply {
+            setColor(boxBg)
+            setStroke(dp(2), effectiveAccent)
+        }
+        field.highlightColor = (effectiveAccent and 0x00FFFFFF) or 0x55000000
+        if (Build.VERSION.SDK_INT >= 29) {
+            field.textCursorDrawable?.mutate()?.let {
+                it.setTint(boxFg)
+                field.textCursorDrawable = it
+            }
+        }
+    }
+
     private fun applyAccent() {
         window.decorView.findViewWithTag<TextView>("footerLink")
             ?.setTextColor(effectiveAccent)
@@ -1842,12 +1853,7 @@ class SettingsActivity : Activity() {
         }
         segmentedUpdaters.forEach { it() }
         radioUpdaters.forEach { it() }
-        if (::testField.isInitialized) {
-            testField.background = GradientDrawable().apply {
-                setColor(Color.WHITE)
-                setStroke(dp(2), effectiveAccent)
-            }
-        }
+        if (::testField.isInitialized) styleTestField(testField)
         if (::enableBtn.isInitialized) refreshSetup()
         refreshPreview()
         showPage(pageIndex, animate = false)

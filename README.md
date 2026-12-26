@@ -11,7 +11,7 @@ No account. No cloud typing. Your words stay on your phone.
 
 Latest release: [v1.1.15](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.15)
 
-**1.1.17 development:** Removes the duplicate ABC category tab, keeps the Favorites clock first and bottom ABC return key, and adds a dedicated Animals and Nature category with a paw icon in every keyboard mode and both editions. Expands offline emoji suggestions with 1,496 keywords and aliases, preserves CRONCH mappings, and avoids ambiguous partial-word suggestions. Includes the 1.1.16 improvements below.
+**1.1.17 development:** Removes the duplicate ABC category tab, keeps the Favorites clock first and bottom ABC return key, and adds a dedicated Animals and Nature category with a paw icon in every keyboard mode and both editions. Expands offline emoji suggestions with 1,496 keywords and aliases, preserves CRONCH mappings, and avoids ambiguous partial-word suggestions. Fixes invisible setup test-box text after an accent change by applying matching foreground/background colors on every refresh. Includes the 1.1.16 improvements below.
 
 **1.1.16:** Theme-aware accent resolution fixes mismatched blue cursor nubs and suggestion accents on colored themes. Custom accent selections remain available; Use theme accent restores the coordinated palette. Optional gradients now render on accent surfaces in Flat mode as well, with synchronized pair selection and preview. Screenshot detection scans recent images, retries failed copies, supports common localized screenshot names, and uses durable private image copies for clipboard paste. No new permissions.
 
