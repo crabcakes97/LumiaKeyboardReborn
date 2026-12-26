@@ -96,3 +96,8 @@ Requires JDK 21, Android SDK 34 (build-tools and platform), and kotlinc. Set `LU
 ```
 
 [Detailed v1.1.12 documentation, build instructions, and third-party licenses](docs/DETAILED_README.md)
+
+Bug reports
+-----------
+
+Found a bug? Open an issue in [GitHub Issues](https://github.com/crabcakes97/LumiaKeyboardReborn/issues/new). Include your device model, Android version, edition (Modern or Legacy), app version, and steps to reproduce the problem. Attach a relevant screenshot or crash log if available, after removing personal information. Never include typed text, clipboard contents, passwords, or voice recordings.
