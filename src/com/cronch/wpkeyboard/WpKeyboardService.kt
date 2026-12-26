@@ -131,7 +131,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                     "media image change (possible screenshot)")
                 if (!visibilityGuard.visible) scheduleRestoreChecks()
             }
-            checkRecentScreenshot()
+            if (visibilityGuard.inputActive &&
+                (visibilityGuard.visible || visibilityGuard.hiddenForMs(now) in 0..8_000L)) {
+                scheduleScreenshotChecks()
+            }
         }
     }
     private val restoreCheck = Runnable { runRestoreCheck() }
@@ -254,6 +257,14 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 true, mediaObserver)
             mediaObserverRegistered = true
+            if (Build.VERSION.SDK_INT >= 29) {
+                for (volume in MediaStore.getExternalVolumeNames(this)) {
+                    try {
+                        contentResolver.registerContentObserver(MediaStore.Images.Media.getContentUri(volume),
+                            true, mediaObserver)
+                    } catch (_: Exception) { }
+                }
+            }
         } catch (_: Exception) { /* signal only, never fatal */ }
         // Load enabled language dictionaries in background. Old/low
         // memory phones get a capped English tier (see Logic).
@@ -515,6 +526,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         if (finishingInput) {
             visibilityGuard.onInputFinished()
             cancelRestoreChecks()
+            cancelScreenshotChecks()
             unregisterClipListener()
             clearInlineSuggestions()
             clipChip.dismiss(); view?.clipChipPreview = null
@@ -562,6 +574,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         Diag.log(this, "onFinishInput")
         visibilityGuard.onInputFinished()
         cancelRestoreChecks()
+        cancelScreenshotChecks()
         unregisterClipListener()
         super.onFinishInput()
     }
@@ -584,7 +597,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             if (visibilityGuard.visible && editor == currentEditorKey && !passwordField && view != null) {
                 captureCurrentClip(showChipIfNew = true)
                 refreshClipboardUi()
-                checkRecentScreenshot()
+                scheduleScreenshotChecks()
             }
         }, 180L)
     }
@@ -671,6 +684,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         Diag.log(this, "IME", "service destroy pid=" +
             android.os.Process.myPid() + " page=" + view?.page)
         cancelRestoreChecks()
+        cancelScreenshotChecks()
         unregisterClipListener()
         if (mediaObserverRegistered) {
             try { contentResolver.unregisterContentObserver(mediaObserver) }
@@ -731,6 +745,25 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
      */
     private val screenshotCheckInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
     private val screenshotCheckPending = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val screenshotRetries = ArrayList<Runnable>()
+    private fun cancelScreenshotChecks() {
+        screenshotRetries.forEach { mainHandler.removeCallbacks(it) }
+        screenshotRetries.clear()
+    }
+    private fun scheduleScreenshotChecks() {
+        cancelScreenshotChecks()
+        if (!screenshotEnabled()) return
+        val editor = currentEditorKey
+        for (delay in listOf(0L, 350L, 1200L, 2500L)) {
+            val task = Runnable {
+                if (editor == currentEditorKey && visibilityGuard.inputActive &&
+                    (visibilityGuard.visible || visibilityGuard.hiddenForMs(System.currentTimeMillis()) in 0..8_000L))
+                    checkRecentScreenshot()
+            }
+            screenshotRetries.add(task)
+            mainHandler.postDelayed(task, delay)
+        }
+    }
 
     private fun screenshotEnabled(): Boolean {
         val p = Prefs.get(this)
@@ -749,30 +782,41 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 val cols = arrayOf(MediaStore.Images.Media._ID,
                     MediaStore.Images.Media.DATE_ADDED,
                     MediaStore.Images.Media.MIME_TYPE,
-                    MediaStore.Images.Media.DISPLAY_NAME) +
+                    MediaStore.Images.Media.DISPLAY_NAME,
+                    MediaStore.Images.Media.DATE_TAKEN) +
                     if (Build.VERSION.SDK_INT >= 29)
-                        arrayOf(MediaStore.Images.Media.RELATIVE_PATH)
+                        arrayOf(MediaStore.Images.Media.RELATIVE_PATH, MediaStore.Images.Media.VOLUME_NAME)
                     else arrayOf(MediaStore.Images.Media.DATA)
                 val now = System.currentTimeMillis()
                 val recent = ArrayList<ScreenshotCandidate>()
-                contentResolver.query(uri, cols, MediaStore.Images.Media.DATE_ADDED + " >= ?",
-                    arrayOf(((now - 60_000L) / 1000L).toString()),
+                val cutoff = now - 60_000L
+                contentResolver.query(uri, cols,
+                    "(" + MediaStore.Images.Media.DATE_ADDED + " >= ? OR " +
+                    MediaStore.Images.Media.DATE_TAKEN + " >= ?)",
+                    arrayOf((cutoff / 1000L).toString(), cutoff.toString()),
                     MediaStore.Images.Media.DATE_ADDED + " DESC, " + MediaStore.Images.Media._ID + " DESC")
                     ?.use { c -> while (recent.size < 64 && c.moveToNext()) {
                         recent.add(ScreenshotCandidate(c.getLong(0), c.getLong(1),
-                            c.getString(2) ?: "image/png", c.getString(3), c.getString(4)))
+                            c.getString(2) ?: "image/png", c.getString(3), c.getString(5),
+                            c.getLong(4), if (Build.VERSION.SDK_INT >= 29) c.getString(6) else null))
                     } }
-                val candidate = newestScreenshotCandidate(recent, now, lastScreenshotChipId)
+                val candidate = newestScreenshotCandidate(recent, now, lastScreenshotChipId, lastScreenshotVolume)
                     ?: return@Thread
                 if (!screenshotEnabled()) return@Thread
-                val imgUri = android.content.ContentUris.withAppendedId(uri, candidate.id)
-                val storedId = storeImageCopy(imgUri, candidate.mime) ?: return@Thread
+                val volumeUri = if (Build.VERSION.SDK_INT >= 29 && !candidate.volume.isNullOrBlank())
+                    MediaStore.Images.Media.getContentUri(candidate.volume) else uri
+                val imgUri = android.content.ContentUris.withAppendedId(volumeUri, candidate.id)
+                val storedId = storeImageCopy(imgUri, candidate.mime)
+                    ?: (if (volumeUri != uri) storeImageCopy(
+                        android.content.ContentUris.withAppendedId(uri, candidate.id), candidate.mime) else null)
+                    ?: return@Thread
                 val entry = imageHistory.find(storedId) ?: return@Thread
                 val file = imageFileFor(entry)
                 if (!file.isFile || file.length() == 0L) return@Thread
                 val privateUri = ClipImageProvider.uriFor(file.name)
                 // Only mark a screenshot after a good private copy exists. A temporary
                 // provider/permission failure leaves it eligible on the next check.
+                lastScreenshotVolume = candidate.volume
                 lastScreenshotChipId = candidate.id
                 mainHandler.post {
                     if (screenshotEnabled() && view != null) {
@@ -1779,6 +1823,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private var lastKnownSelStart = -1
     @Volatile private var lastScreenshotChipId = -1L
+    @Volatile private var lastScreenshotVolume: String? = null
 
     /** Word/home/end jumps, same selection-math path. */
     private fun jumpCursor(kind: String) {
@@ -1824,7 +1869,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 captureCurrentClip()
                 refreshClipboardUi()
                 view?.page = Page.CLIPBOARD
-                checkRecentScreenshot()
+                scheduleScreenshotChecks()
                 Diag.log(this, "CLIPBOARD", "panel open ms=" +
                     (System.currentTimeMillis() - t0) +
                     " entries=" + clipHistory.size +

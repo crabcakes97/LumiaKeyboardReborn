@@ -1373,10 +1373,23 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         strokePaint.color = effectiveAccent()
                         strokePaint.strokeWidth = dp(1.5f)
                         strokePaint.style = Paint.Style.STROKE
+                        if (gradientAccent) strokePaint.shader = android.graphics.LinearGradient(
+                            pill.left, 0f, pill.right, 0f, gradientPair.first,
+                            gradientPair.second, android.graphics.Shader.TileMode.CLAMP)
                         drawRoundRectCompat(canvas, pill,
                             pill.height() / 2, pill.height() / 2,
                             strokePaint)
+                        strokePaint.shader = null
                     }
+                }
+                if (gradientAccent && isWpReplica() && i == 0 && w > dp(8f)) {
+                    paint.alpha = 255
+                    paint.shader = android.graphics.LinearGradient(ex + dp(4f), 0f,
+                        ex + w - dp(4f), 0f, gradientPair.first, gradientPair.second,
+                        android.graphics.Shader.TileMode.CLAMP)
+                    canvas.drawRect(ex + dp(4f), stripHeight - dp(5f),
+                        ex + w - dp(4f), stripHeight - dp(2f), paint)
+                    paint.shader = null
                 }
                 canvas.drawText(ellipsize(word, w - dp(10f)), ex + w / 2, cy, textPaint)
                 if (i > 0 && !isWpReplica()) {
@@ -1616,6 +1629,16 @@ class KeyboardView(ctx: Context) : View(ctx) {
         ellipsizeToWidth(text, maxWidth) { textPaint.measureText(it) }
 
     private fun drawKeys(canvas: Canvas, pal: Palette) {
+        // Shared horizontal shaders cover the visible board rather than
+        // reducing the selected pair to one average hue at rest.
+        fun restingShader(base: Int): android.graphics.Shader? {
+            if (!gradientAccent || contentW <= 0f) return null
+            val tint = gradientRestingPair(base, gradientPair, pal.text)
+            return android.graphics.LinearGradient(contentX, 0f, contentX+contentW, 0f,
+                tint.first, tint.second, android.graphics.Shader.TileMode.CLAMP)
+        }
+        val letterShader = restingShader(pal.key)
+        val functionShader = restingShader(pal.func)
         for (kr in keyRects) {
             val def = kr.def
             val isPressed = kr == pressed
@@ -1646,7 +1669,11 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     android.graphics.Shader.TileMode.CLAMP)
                 drawStyledRect(canvas, face)
                 paint.shader = null
-            } else drawStyledRect(canvas, face)
+            } else {
+                paint.shader = if (isFunc(def.code)) functionShader else letterShader
+                drawStyledRect(canvas, face)
+                paint.shader = null
+            }
             if (editorMode && def.code == selectedKeyCode) {
                 strokePaint.color = effectiveAccent()
                 strokePaint.strokeWidth = dp(2.5f)

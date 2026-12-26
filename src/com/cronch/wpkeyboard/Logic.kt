@@ -1403,6 +1403,21 @@ fun gradientRepresentative(pair: Pair<Int, Int>): Int {
 }
 fun gradientKeyFace(enabled: Boolean, pressed: Boolean, shift: Boolean, spaceCursor: Boolean, enter: Boolean): Boolean =
     enabled && (pressed || shift || spaceCursor || enter)
+/** A visible two-color wash across resting key faces, tempered against
+ * each palette's original base so the labels retain strong contrast. */
+fun gradientRestingPair(base: Int, pair: Pair<Int, Int>, text: Int): Pair<Int, Int> {
+    fun blend(color: Int, weight: Int): Int {
+        fun ch(s: Int): Int = (((base ushr s and 255) * (100-weight) +
+            (color ushr s and 255) * weight + 50) / 100)
+        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+    for (strength in listOf(48, 40, 32, 24, 16, 8, 0)) {
+        val a = blend(pair.first, strength); val b = blend(pair.second, strength)
+        if (contrastRatio(text, a) >= 4.5 && contrastRatio(text, b) >= 4.5)
+            return a to b
+    }
+    return base to base
+}
 fun gradientRowSelection(index: Int, start: Int, length: Int): Int =
     if (index in start until start + length) index - start else -1
 
@@ -4060,16 +4075,23 @@ fun isScreenshotPath(pathOrName: String?): Boolean {
 }
 
 data class ScreenshotCandidate(val id: Long, val addedSec: Long,
-    val mime: String, val name: String?, val path: String?)
+    val mime: String, val name: String?, val path: String?,
+    val takenMs: Long = 0L, val volume: String? = null) {
+    private fun addedMs(): Long = if (addedSec > 100_000_000_000L) addedSec else addedSec * 1000L
+    fun recentTime(nowMs: Long, ttlMs: Long = 60_000L): Long? =
+        listOf(addedMs(), takenMs).filter { it > 0L && nowMs - it in -5_000L..ttlMs }
+            .maxOrNull()
+}
 
-/** Newest recent screenshot, independent of newer camera/download images.
- * When the newest screenshot has already been shown, never cycle to an older one. */
+/** Select the latest actual screenshot; tolerate OEM delayed indexing
+ * and millisecond DATE_ADDED values. Don't replay older screenshots. */
 fun newestScreenshotCandidate(rows: List<ScreenshotCandidate>, nowMs: Long,
-                              lastShownId: Long): ScreenshotCandidate? =
-    rows.asSequence().filter { (isScreenshotPath(it.name) || isScreenshotPath(it.path)) &&
-        screenshotChipWanted(it.id, it.addedSec, nowMs, -1L) }
-        .maxWithOrNull(compareBy<ScreenshotCandidate> { it.addedSec }.thenBy { it.id })
-        ?.takeIf { it.id != lastShownId }
+                              lastShownId: Long,
+                              lastShownVolume: String? = null): ScreenshotCandidate? =
+    rows.asSequence().filter { it.id > 0L && (isScreenshotPath(it.name) || isScreenshotPath(it.path)) }
+        .mapNotNull { row -> row.recentTime(nowMs)?.let { row to it } }
+        .maxWithOrNull(compareBy<Pair<ScreenshotCandidate, Long>> { it.second }.thenBy { it.first.id })
+        ?.first?.takeIf { it.id != lastShownId || (lastShownVolume != null && it.volume != lastShownVolume) }
 
 /** Avoid unbounded reads of unusually large clipboard images. */
 fun readBoundedImage(input: java.io.InputStream, maxBytes: Int): ByteArray? {

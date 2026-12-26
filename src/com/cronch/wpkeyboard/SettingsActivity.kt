@@ -232,9 +232,34 @@ class SettingsActivity : Activity() {
         outState.putInt("page", pageIndex)
     }
 
+    private var screenshotAccessStatus: TextView? = null
+    private var screenshotAccessButton: TextView? = null
+    private fun refreshScreenshotPermission() {
+        val full = Build.VERSION.SDK_INT < 23 || checkSelfPermission(
+            if (Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_IMAGES
+            else android.Manifest.permission.READ_EXTERNAL_STORAGE
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val selected = Build.VERSION.SDK_INT >= 34 && checkSelfPermission(
+            android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        screenshotAccessStatus?.text = when {
+            full -> "Photo access: all photos. Screenshot detection stays on-device."
+            selected -> "Photo access: selected photos only. New screenshots cannot be detected automatically."
+            else -> "Photo access is off. Enable it for automatic screenshot paste."
+        }
+        screenshotAccessButton?.visibility = if (full) View.GONE else View.VISIBLE
+    }
+
     override fun onResume() {
         super.onResume()
         if (::enableBtn.isInitialized) refreshSetup()
+        refreshScreenshotPermission()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>,
+                                            grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 41) refreshScreenshotPermission()
     }
 
     private fun scrollPage(content: LinearLayout): ScrollView {
@@ -569,7 +594,7 @@ class SettingsActivity : Activity() {
             "your wallpaper colors on Android 12 and newer. " +
             "Modern 2026 floats with rounded keys and pills."))
         root.addView(settingRow("Gradient accent",
-            "Two-color pressed keys, cursor nub and suggestion highlights in all styles. " +
+            "Visible two-color key faces, pressed keys, cursor nub and suggestion highlights in all styles. " +
             "Turn off to use a solid accent.", Prefs.GRADIENT_ACCENT, false) {
             applyAccent(); refreshPreview()
         })
@@ -1178,17 +1203,16 @@ class SettingsActivity : Activity() {
         val shotPerm = if (Build.VERSION.SDK_INT >= 33)
             android.Manifest.permission.READ_MEDIA_IMAGES
         else android.Manifest.permission.READ_EXTERNAL_STORAGE
-        val shotGranted = Build.VERSION.SDK_INT < 23 ||
-            checkSelfPermission(shotPerm) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (!shotGranted) {
-            root.addView(bodyText(
-                "Screenshot paste needs photo access to see new " +
-                "screenshots. Nothing is uploaded."))
-            root.addView(flatButton("Allow photo access") {
-                requestPermissions(arrayOf(shotPerm), 41)
-            })
+        screenshotAccessStatus = bodyText("")
+        screenshotAccessButton = flatButton("Allow photo access") {
+            val permissions = if (Build.VERSION.SDK_INT >= 34)
+                arrayOf(shotPerm, android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            else arrayOf(shotPerm)
+            if (Build.VERSION.SDK_INT >= 23) requestPermissions(permissions, 41)
         }
+        root.addView(screenshotAccessStatus)
+        root.addView(screenshotAccessButton)
+        refreshScreenshotPermission()
         if (Edition.MODERN) {
             root.addView(settingRow("Autofill suggestions",
                 "From your autofill provider. Android 11 or newer.",
@@ -1351,7 +1375,7 @@ class SettingsActivity : Activity() {
             includeFontPadding = true
         })
         root.addView(bodyText(
-            "Lumia Keyboard Reborn 1.1.18 · " + Edition.NAME + " Edition"))
+            "Lumia Keyboard Reborn 1.1.19 · " + Edition.NAME + " Edition"))
         root.addView(bodyText(if (Edition.MODERN)
             "Android 8 or newer. Whisper voice, inline autofill, " +
             "image paste, Material You, big dictionary."

@@ -11,6 +11,8 @@ No account. No cloud typing. Your words stay on your phone.
 
 Latest release: [v1.1.18](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.18)
 
+**1.1.19 development:** Shows an actual two-color gradient across resting key faces and selected suggestion accents in all styles. Improves screenshot pickup with delayed MediaStore retries, storage-volume-specific image URIs, capture-time fallback, and clear Android 14 full vs selected photo-access status. The existing swipe decoder is unchanged.
+
 **1.1.18 — Poultry Prediction:** Poultry Prediction swipe decoder reranks the existing shortlist using human-like rounded-corner gesture templates, absolute location and bounded thumb-offset compensation. Adds local previous-word and context-based ranking for ambiguous swipes without new data collection or network access. Includes a deterministic synthetic swipe benchmark. All 927 tests passed; first-choice accuracy improved from 62.0% to 79.2% across 2,000 synthetic English words. Physical Word Flow comparison remains unverified.
 
 **1.1.17:** Removes the duplicate ABC category tab, keeps the Favorites clock first and bottom ABC return key, and adds a dedicated Animals and Nature category with a paw icon in every keyboard mode and both editions. Expands offline emoji suggestions with 1,496 keywords and aliases, preserves CRONCH mappings, and avoids ambiguous partial-word suggestions. Fixes invisible setup test-box text after an accent change by applying matching foreground/background colors on every refresh. Includes the 1.1.16 improvements below.
