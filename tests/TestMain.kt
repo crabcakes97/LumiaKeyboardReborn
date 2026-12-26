@@ -10,6 +10,16 @@ fun check(name: String, cond: Boolean) {
 }
 
 private fun screenshotGradientRegression() {
+    check("emoji Flat grid and lower tabs receive touch",
+        emojiPanelTouch(120f, 300f, 344f, 70f, 300f) == EmojiPanelTouch.GRID &&
+        emojiPanelTouch(320f, 300f, 344f, 70f, 300f) == EmojiPanelTouch.TABS)
+    check("emoji Material and Modern grid below upper tabs receives touch",
+        emojiPanelTouch(220f, 70f, 112f, 112f, 344f) == EmojiPanelTouch.GRID &&
+        emojiPanelTouch(90f, 70f, 112f, 112f, 344f) == EmojiPanelTouch.TABS)
+    check("emoji panel leaves bottom row and toolbar to normal controls",
+        emojiPanelTouch(350f, 70f, 112f, 112f, 344f) == EmojiPanelTouch.NONE &&
+        emojiPanelTouch(50f, 70f, 112f, 112f, 344f) == EmojiPanelTouch.NONE)
+
     check("screenshot capture timestamp handles delayed index", newestScreenshotCandidate(
         listOf(ScreenshotCandidate(21, 900, "image/png", "Screenshot_1.png", "Pictures/Screenshots/", 1030000, "external_primary")), 1031000, -1)?.id == 21L)
     check("screenshot accepts OEM milliseconds only if recent", newestScreenshotCandidate(

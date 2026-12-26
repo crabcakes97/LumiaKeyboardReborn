@@ -4488,6 +4488,15 @@ data class EmojiSectionSpec(val count: Int, val cols: Int)
  * only touches visible rows and the bottom bar can highlight the
  * section under the scroll position.
  */
+/** Route touch by the drawn panel bounds, independent of top/bottom tab placement. */
+enum class EmojiPanelTouch { NONE, TABS, GRID }
+fun emojiPanelTouch(y: Float, tabsTop: Float, tabsBottom: Float,
+                    gridTop: Float, gridBottom: Float): EmojiPanelTouch = when {
+    y >= tabsTop && y < tabsBottom -> EmojiPanelTouch.TABS
+    y >= gridTop && y < gridBottom -> EmojiPanelTouch.GRID
+    else -> EmojiPanelTouch.NONE
+}
+
 class EmojiScrollModel(
     val sections: List<EmojiSectionSpec>,
     val headerH: Float,

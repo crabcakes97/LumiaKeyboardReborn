@@ -677,6 +677,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var emojiLastMoveY = 0f
     private var emojiLastMoveMs = 0L
     private var emojiThumbDragging = false
+    private var emojiGridTouchActive = false
     private var emojiScrollActiveUntil = 0L
     private var panelDownSection = -1
     private var panelDownIndex = -1
@@ -3111,6 +3112,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 cursor.reset()
                 nubDragDx = 0f; nubDragDy = 0f
                 panelMoved = false; panelDownY = y; panelDownItem = null
+                emojiGridTouchActive = false; emojiThumbDragging = false
 
                 if (toolbarMenuOpen) {
                     val menu = toolbarMenuRect()
@@ -3222,9 +3224,14 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 if (page == Page.VOICE && y < voicePanelRect().bottom) {
                     handleVoiceDown(x, y); return true
                 }
-                if (page == Page.EMOJI && y < emojiTabsRect().bottom &&
-                    (y < emojiGridRect().bottom || isWpReplica())) {
-                    handleEmojiDown(x, y); return true
+                if (page == Page.EMOJI && x >= contentX && x < contentX + contentW) {
+                    val tabs = emojiTabsRect()
+                    val grid = emojiGridRect()
+                    val hit = emojiPanelTouch(y, tabs.top, tabs.bottom, grid.top, grid.bottom)
+                    if (hit != EmojiPanelTouch.NONE) {
+                        emojiGridTouchActive = hit == EmojiPanelTouch.GRID
+                        handleEmojiDown(x, y); return true
+                    }
                 }
                 if (page == Page.CLIPBOARD && y < clipListRect().bottom) {
                     handleClipDown(x, y, event.eventTime); return true
@@ -3506,9 +3513,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                             .coerceIn(0, alternates.size - 1)
                         if (idx != alternateSel) { alternateSel = idx; invalidate() }
                     }
-                    page == Page.EMOJI && (emojiThumbDragging ||
-                        (y >= emojiGridRect().top &&
-                            y < emojiGridRect().bottom)) -> {
+                    page == Page.EMOJI && emojiGridTouchActive -> {
                         val grid = emojiGridRect()
                         val model = emojiScrollModel()
                         if (emojiThumbDragging) {
@@ -3661,6 +3666,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 }
                 clipDragActive = false
                 emojiThumbDragging = false
+                emojiGridTouchActive = false
                 // Drag end/cancel never hides the keyboard. No hide
                 // call exists in any cursor path (grep-audited).
                 val wasNub = nubPotential
