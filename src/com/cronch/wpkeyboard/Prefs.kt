@@ -10,6 +10,7 @@ object Prefs {
     const val BLUE_MIGRATED = "blue_migrated_110"
     const val ACCENT = "accent"
     const val SOUND = "sound"
+    const val SOUND_VOLUME = "sound_volume" // percent 0-100
     const val VIBRATE = "vibrate"
     const val SUGGESTIONS = "suggestions"
     const val AUTOCAP = "autocap"
@@ -148,6 +149,11 @@ object Prefs {
     fun dark(p: SharedPreferences) = theme(p) != KbTheme.LIGHT
     fun accent(p: SharedPreferences) = p.getInt(ACCENT, Accents.default)
     fun sound(p: SharedPreferences) = p.getBoolean(SOUND, true)
+    fun soundVolume(p: SharedPreferences): Int =
+        clampSoundVolume(p.getInt(SOUND_VOLUME, SOUND_VOLUME_DEFAULT))
+    fun setSoundVolume(p: SharedPreferences, pct: Int) {
+        p.edit().putInt(SOUND_VOLUME, clampSoundVolume(pct)).apply()
+    }
     fun vibrate(p: SharedPreferences) = p.getBoolean(VIBRATE, true)
     fun suggestions(p: SharedPreferences) = p.getBoolean(SUGGESTIONS, true)
     fun autocap(p: SharedPreferences) = p.getBoolean(AUTOCAP, true)

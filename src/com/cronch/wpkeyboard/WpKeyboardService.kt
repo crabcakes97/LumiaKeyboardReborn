@@ -434,15 +434,18 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val editorKey = (info?.packageName ?: "?") + "/" +
             (info?.fieldId ?: -1) + "/" + inputType
         val sameEditorAsHide = editorKey == editorKeyAtHide
+        val sameEditor = restarting || sameEditorAsHide ||
+            editorKey == currentEditorKey
         currentEditorKey = editorKey
-        pendingPage = when (cls) {
-            InputType.TYPE_CLASS_NUMBER, InputType.TYPE_CLASS_PHONE,
-            InputType.TYPE_CLASS_DATETIME -> Page.NUMBER
-            // Preserve panel across a transient hide (screenshot):
-            // emoji/clipboard/edit/symbol survive, voice falls back.
-            else -> Page.valueOf(preservedPanelName(
+        // Same field restart / transient hide: keep the page the
+        // user picked (letters from a numeric pad included). New
+        // field: numeric classes open the pad, text never
+        // inherits a leftover pad (1.1.14 trap fix).
+        pendingPage = Page.valueOf(
+            if (sameEditor) pageForRestart(
+                (view?.page ?: pendingPage).name)
+            else pageForNewInput(cls,
                 (view?.page ?: pendingPage).name))
-        }
         view?.page = pendingPage
         // System returned to the field after a transient hide but
         // did not re-show us: ask, if the guard still says restore.
@@ -1175,9 +1178,12 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private fun feedback(code: String) {
         val p = Prefs.get(this)
         val now = System.currentTimeMillis()
-        if (Prefs.sound(p) && feedbackDue(now, lastSoundMs, 35L)) {
+        val pack = Prefs.soundPack(p)
+        val volume = Prefs.soundVolume(p)
+        if (keySoundAudible(Prefs.sound(p), pack, volume) &&
+            feedbackDue(now, lastSoundMs, 35L)) {
             lastSoundMs = now
-            playSoundPack(Prefs.soundPack(p))
+            playSoundPack(pack, volume)
         }
     }
 
@@ -1320,10 +1326,12 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         val list = activeWordList()
         val english = activeLang == KbLanguage.EN
-        val allowOffensive = english && Prefs.allowOffensive(p)
-        val allowSlurs = english && Prefs.racialSlurPredictions(p)
-        val learnedSet = if (Prefs.learn(p)) learned.learned().toSet() else emptySet()
+        // Unfiltered dictionary works in every language (1.1.14);
+        // slang/tech lists stay English-only.
+        val allowOffensive = Prefs.allowOffensive(p)
+        val allowSlurs = Prefs.racialSlurPredictions(p)
         val learnedOrdered = if (Prefs.learn(p)) learned.learned() else emptyList()
+        val learnedSet = learnedOrdered.toSet()
         val mode = Prefs.autocorrectMode(p)
         val slangOn = english && Prefs.slangDict(p)
         val techOn = english && Prefs.techDict(p)
@@ -1332,7 +1340,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 slangOn, techOn, allowSlurs)
         val completions = if (list == null) emptyList()
             else list.suggest(word, learnedSet, learnedOrdered, 10,
-                allowOffensive, slangOn, techOn, allowSlurs)
+                allowOffensive, slangOn, techOn, allowSlurs,
+                includeCorrections = false)
                 // Keep canonical-case exact forms (twrp -> TWRP).
                 .filter { it != word }
                 .map { c ->
@@ -1340,7 +1349,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                         c == c.lowercase())
                         c.replaceFirstChar { it.uppercaseChar() } else c
                 }
-        val phrases = if (english) phraseSuggestions(word, allowOffensive, slangOn, techOn, allowSlurs) else emptyList()
+        val phrases = phraseSuggestions(word, allowOffensive, slangOn, techOn, allowSlurs)
         // Poultry Prediction Engine: CRONCH first, then emoji/phrase,
         // then normal suggestions if space. Manual tap only.
         val prevWord = (if (before.endsWith(word))
@@ -1357,7 +1366,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 .ifEmpty { listOfNotNull(asciiFace) }
         }
         v.emojiSuggestions = emojis
-        var normal = stripSuggestions(corrections, completions, word, 10)
+        var normal = stripSuggestionsUnfiltered(corrections,
+            completions, word, 10, allowOffensive)
             .filter { n -> cronchText.none { it.equals(n, ignoreCase = true) } }
         // WP: corrected word tapped -> original shown first after it.
         // Manual mode: correction first, original second, swipe for more.
@@ -1392,8 +1402,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         if (' ' in word) return // phrases are not learned as one word
         if (!Prefs.learn(p) || !fieldAllowsSuggestions) return
         if (activeWordList()?.contains(word) == true) return
-        if (activeLang == KbLanguage.EN &&
-            !Profanity.predictionAllowed(word, Prefs.allowOffensive(p),
+        if (!Profanity.predictionAllowed(word, Prefs.allowOffensive(p),
                 Prefs.racialSlurPredictions(p))) return
         learned.observe(word)
         saveLearned()
@@ -1554,13 +1563,13 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             cronchMode = Prefs.cronchMode(p),
             allowOffensive = Prefs.allowOffensive(p),
             allowSlurs = Prefs.racialSlurPredictions(p),
-            allowSlang = Prefs.slangDict(p),
-            allowTech = Prefs.techDict(p),
+            allowSlang = english && Prefs.slangDict(p),
+            allowTech = english && Prefs.techDict(p),
             english = english,
             langCode = activeLang.code)
         val candidates = swipeEngine!!.decode(points, centers, unitPx,
             extras = extras,
-            allowed = { w -> !english || Profanity.predictionAllowed(
+            allowed = { w -> Profanity.predictionAllowed(
                 w, Prefs.allowOffensive(p),
                 Prefs.racialSlurPredictions(p)) },
             limit = 9,
@@ -1900,7 +1909,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                     val file = java.io.File(cacheDir,
                         "keysound-" + pack.id + ".wav")
                     if (!file.exists() || file.length() == 0L)
-                        file.writeBytes(synthWav(pack))
+                        file.writeBytes(KeySoundSynth.wav(pack))
                     soundIds[pack] = pool.load(file.absolutePath, 1)
                 }
                 soundPool = pool
@@ -1909,56 +1918,12 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }.start()
     }
 
-    private fun synthWav(pack: SoundPack): ByteArray {
-        val rate = 22050
-        val ms = when (pack) {
-            SoundPack.MECHANICAL -> 45
-            SoundPack.BUBBLE -> 75
-            else -> 32
-        }
-        val n = rate * ms / 1000
-        val pcm = ByteArray(n * 2)
-        var seed = 1234567
-        for (i in 0 until n) {
-            val t = i.toDouble() / rate
-            val decay = Math.exp(-t * when (pack) {
-                SoundPack.BUBBLE -> 28.0
-                SoundPack.MECHANICAL -> 90.0
-                else -> 110.0
-            })
-            val v = when (pack) {
-                SoundPack.BUBBLE -> Math.sin(2 * Math.PI *
-                    (600.0 + 700.0 * i / n) * t)
-                SoundPack.MECHANICAL -> {
-                    seed = seed * 1103515245 + 12345
-                    val noise = ((seed shr 16) and 0x7FFF) /
-                        16384.0 - 1.0
-                    noise * 0.7 + Math.sin(2 * Math.PI *
-                        950.0 * t) * 0.5
-                }
-                else -> Math.sin(2 * Math.PI * 1750.0 * t)
-            }
-            val smp = (v * decay * 9000).toInt()
-                .coerceIn(-32767, 32767)
-            pcm[i * 2] = (smp and 0xFF).toByte()
-            pcm[i * 2 + 1] = ((smp shr 8) and 0xFF).toByte()
-        }
-        // Minimal WAV header, PCM16 mono.
-        val out = java.io.ByteArrayOutputStream()
-        fun str(x: String) = out.write(x.toByteArray(Charsets.US_ASCII))
-        fun int32(x: Int) { for (k in 0..3) out.write(x shr (8 * k)) }
-        fun int16(x: Int) { for (k in 0..1) out.write(x shr (8 * k)) }
-        str("RIFF"); int32(36 + pcm.size); str("WAVEfmt ")
-        int32(16); int16(1); int16(1); int32(rate)
-        int32(rate * 2); int16(2); int16(16)
-        str("data"); int32(pcm.size); out.write(pcm)
-        return out.toByteArray()
-    }
-
-    private fun playSoundPack(pack: SoundPack) {
+    private fun playSoundPack(pack: SoundPack, volumePct: Int) {
         if (pack == SoundPack.NONE || !soundsReady) return
+        val vol = soundVolumeFraction(volumePct)
+        if (vol <= 0f) return
         val id = soundIds[pack] ?: return
-        try { soundPool?.play(id, 1f, 1f, 1, 0, 1f) }
+        try { soundPool?.play(id, vol, vol, 1, 0, 1f) }
         catch (_: Exception) { }
     }
 
@@ -2555,9 +2520,11 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 else ic.deleteSurroundingText(1, 0)
                 afterEdit()
             }
-            Layouts.SYM -> view?.page = Page.SYM
-            Layouts.SYM2 -> view?.page = Page.SYM2
-            Layouts.ABC -> view?.page = Page.ALPHA
+            Layouts.SYM, Layouts.SYM2, Layouts.ABC, Layouts.NUMPAD -> {
+                val next = Page.valueOf(pageAfterKey(
+                    (view?.page ?: pendingPage).name, code))
+                view?.page = next; pendingPage = next
+            }
             Layouts.EMOJI -> view?.page =
                 if (view?.page == Page.EMOJI) Page.ALPHA else Page.EMOJI
             Layouts.ENG -> {
@@ -2688,9 +2655,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val english = activeLang == KbLanguage.EN
         val fix = if (fieldAllowsSuggestions && word.isNotEmpty())
             activeWordList()?.confidentCorrection(word, learnedSet,
-                english && Prefs.allowOffensive(p),
+                Prefs.allowOffensive(p),
                 english && Prefs.slangDict(p), english && Prefs.techDict(p),
-                english && Prefs.racialSlurPredictions(p))
+                Prefs.racialSlurPredictions(p))
         else null
         if (spaceAction(mode, fix != null) == SpaceAction.APPLY_FIX && fix != null) {
             if (composingText.isNotEmpty()) composingText = ""

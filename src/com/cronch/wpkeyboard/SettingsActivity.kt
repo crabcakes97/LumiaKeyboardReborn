@@ -706,6 +706,11 @@ class SettingsActivity : Activity() {
             "is in Adjust. One hand is in Layout above."))
         root.addView(section("Sound and vibration"))
         root.addView(settingRow("Key sound", null, Prefs.SOUND, true))
+        root.addView(sliderRow("Key sound volume",
+            Prefs.SOUND_VOLUME, 0, 100, SOUND_VOLUME_DEFAULT, "%") {
+            previewKeySound()
+        })
+        root.addView(flatButton("Preview sound") { previewKeySound() })
         root.addView(labelText("Sound pack"))
         root.addView(segmented(
             listOf("None", "Soft", "Mechanical", "Bubble"),
@@ -776,7 +781,7 @@ class SettingsActivity : Activity() {
 
     private fun sliderRow(
         label: String, key: String, min: Int, max: Int, def: Int,
-        unit: String
+        unit: String, onStop: (() -> Unit)? = null
     ): LinearLayout {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -818,11 +823,54 @@ class SettingsActivity : Activity() {
                 }
             }
             override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {
+                onStop?.invoke()
+            }
         })
         sliders.add(bar); sliderValues.add(value)
         root.addView(bar)
         return root
+    }
+
+    // Key sound preview (1.1.14): same synth + SoundPool path as
+    // the keyboard, at the slider volume. Loads once, off thread.
+    private var previewPool: android.media.SoundPool? = null
+    private val previewIds = HashMap<SoundPack, Int>()
+    @Volatile private var previewReady = false
+    private fun previewKeySound() {
+        val pack = Prefs.soundPack(prefs)
+        val volume = Prefs.soundVolume(prefs)
+        if (!keySoundAudible(Prefs.sound(prefs), pack, volume)) return
+        if (previewReady) {
+            val vol = soundVolumeFraction(volume)
+            previewIds[pack]?.let {
+                try { previewPool?.play(it, vol, vol, 1, 0, 1f) }
+                catch (_: Exception) { }
+            }
+            return
+        }
+        Thread {
+            try {
+                @Suppress("DEPRECATION")
+                val pool = android.media.SoundPool(4,
+                    android.media.AudioManager.STREAM_SYSTEM, 0)
+                for (pk in SoundPack.values()) {
+                    if (pk == SoundPack.NONE) continue
+                    val file = File(cacheDir,
+                        "keysound-" + pk.id + ".wav")
+                    if (!file.exists() || file.length() == 0L)
+                        file.writeBytes(KeySoundSynth.wav(pk))
+                    previewIds[pk] = pool.load(file.absolutePath, 1)
+                }
+                previewPool = pool
+                pool.setOnLoadCompleteListener { _, _, status ->
+                    if (status == 0) {
+                        previewReady = true
+                        runOnUiThread { previewKeySound() }
+                    }
+                }
+            } catch (_: Exception) { }
+        }.start()
     }
 
     private fun keyDisplayName(code: String): String = when (code) {
@@ -1288,7 +1336,7 @@ class SettingsActivity : Activity() {
             includeFontPadding = true
         })
         root.addView(bodyText(
-            "Lumia Keyboard Reborn 1.1.13 · " + Edition.NAME + " Edition"))
+            "Lumia Keyboard Reborn 1.1.14 · " + Edition.NAME + " Edition"))
         root.addView(bodyText(if (Edition.MODERN)
             "Android 8 or newer. Whisper voice, inline autofill, " +
             "image paste, Material You, big dictionary."

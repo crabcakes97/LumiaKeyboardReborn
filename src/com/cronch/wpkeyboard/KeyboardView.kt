@@ -1011,7 +1011,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
         Layouts.ENG) || code.startsWith("PC_")
 
     private fun displayLabel(def: KeyDef): String = when (def.code) {
-        Layouts.SPACE -> if (spaceCursorMode) "Cursor" else (spaceLangLabel ?: "")
+        Layouts.SPACE -> if (page == Page.NUMBER) "space"
+            else if (spaceCursorMode) "Cursor" else (spaceLangLabel ?: "")
         Layouts.SHIFT, Layouts.BACK, Layouts.EMOJI, Layouts.ENTER -> ""
         else -> keyLabelCase(def.label, def.code, shiftMode,
             language, uiMode)
@@ -2906,6 +2907,11 @@ class KeyboardView(ctx: Context) : View(ctx) {
             }
             p.def.code == Layouts.ENG -> {
                 buzz(); listener?.onToolbar(TB_ENG_PICKER)
+            }
+            p.def.code == Layouts.SYM -> {
+                // Long-press &123: number pad (1.1.14). Tap still
+                // opens symbols; the pad's abc key returns.
+                buzz(); listener?.onKey(Layouts.NUMPAD)
             }
             p.def.code == Layouts.SPACE -> {
                 if (spaceDragEnabled &&

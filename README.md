@@ -9,9 +9,9 @@ It brings back the clean, flat, fast typing feel people loved, then adds the too
 
 No account. No cloud typing. Your words stay on your phone.
 
-Latest release: [v1.1.13](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.13)
+Latest release: [v1.1.14](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.14)
 
-Fixed duplicate spaces after swipe typing and improved punctuation spacing. 823/823 tests passed according to the supplied build report; on-device verification remains pending.
+Number pad now has an abc return key and no longer persists into text fields. The optional unfiltered dictionary appears in the suggestion strip when enabled. Key sound volume is adjustable from 0–100% (default 50%) with preview, and duplicate per-keystroke correction scanning was removed. 848/848 tests passed according to the supplied build report; on-device verification remains pending.
 
 Editions
 --------
@@ -99,7 +99,7 @@ Requires JDK 21, Android SDK 34 (build-tools and platform), and kotlinc. Set `LU
 ./build.sh legacy
 ```
 
-[Detailed v1.1.13 documentation, build instructions, and third-party licenses](docs/DETAILED_README.md)
+[Detailed v1.1.14 documentation, build instructions, and third-party licenses](docs/DETAILED_README.md)
 
 Bug reports
 -----------

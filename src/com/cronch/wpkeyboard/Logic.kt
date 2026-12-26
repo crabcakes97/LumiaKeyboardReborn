@@ -143,6 +143,16 @@ fun toolbarActionEnabled(action: String, pasteAvailable: Boolean,
     else -> true
 }
 
+/** Key sound volume (1.1.14, Reddit tester: sound too loud).
+ *  Percent 0-100, default 50: playback was full volume (1f). */
+const val SOUND_VOLUME_DEFAULT = 50
+fun clampSoundVolume(pct: Int): Int = pct.coerceIn(0, 100)
+fun soundVolumeFraction(pct: Int): Float =
+    clampSoundVolume(pct) / 100f
+fun keySoundAudible(enabled: Boolean, pack: SoundPack,
+                    pct: Int): Boolean =
+    enabled && pack != SoundPack.NONE && clampSoundVolume(pct) > 0
+
 /** Synthesized key sound packs (original, no copied sounds). */
 enum class SoundPack(val id: String) {
     NONE("none"), SOFT("soft"), MECHANICAL("mechanical"),
@@ -150,6 +160,55 @@ enum class SoundPack(val id: String) {
     companion object {
         fun fromId(id: String?): SoundPack =
             values().firstOrNull { it.id == id } ?: SOFT
+    }
+}
+
+/** Key sound WAV synthesis, shared by keyboard + settings
+ *  preview so both play the identical sound. Original PCM. */
+object KeySoundSynth {
+    fun wav(pack: SoundPack): ByteArray {
+        val rate = 22050
+        val ms = when (pack) {
+            SoundPack.MECHANICAL -> 45
+            SoundPack.BUBBLE -> 75
+            else -> 32
+        }
+        val n = rate * ms / 1000
+        val pcm = ByteArray(n * 2)
+        var seed = 1234567
+        for (i in 0 until n) {
+            val t = i.toDouble() / rate
+            val decay = Math.exp(-t * when (pack) {
+                SoundPack.BUBBLE -> 28.0
+                SoundPack.MECHANICAL -> 90.0
+                else -> 110.0
+            })
+            val v = when (pack) {
+                SoundPack.BUBBLE -> Math.sin(2 * Math.PI *
+                    (600.0 + 700.0 * i / n) * t)
+                SoundPack.MECHANICAL -> {
+                    seed = seed * 1103515245 + 12345
+                    val noise = ((seed shr 16) and 0x7FFF) /
+                        16384.0 - 1.0
+                    noise * 0.7 + Math.sin(2 * Math.PI *
+                        950.0 * t) * 0.5
+                }
+                else -> Math.sin(2 * Math.PI * 1750.0 * t)
+            }
+            val smp = (v * decay * 9000).toInt()
+                .coerceIn(-32767, 32767)
+            pcm[i * 2] = (smp and 0xFF).toByte()
+            pcm[i * 2 + 1] = ((smp shr 8) and 0xFF).toByte()
+        }
+        val out = java.io.ByteArrayOutputStream()
+        fun str(x: String) = out.write(x.toByteArray(Charsets.US_ASCII))
+        fun int32(x: Int) { for (k in 0..3) out.write(x shr (8 * k)) }
+        fun int16(x: Int) { for (k in 0..1) out.write(x shr (8 * k)) }
+        str("RIFF"); int32(36 + pcm.size); str("WAVEfmt ")
+        int32(16); int16(1); int16(1); int32(rate)
+        int32(rate * 2); int16(2); int16(16)
+        str("data"); int32(pcm.size); out.write(pcm)
+        return out.toByteArray()
     }
 }
 
@@ -298,6 +357,7 @@ object Layouts {
     const val SYM = "SYM"
     const val SYM2 = "SYM2"
     const val ABC = "ABC"
+    const val NUMPAD = "NUMPAD"
     const val EMOJI = "EMOJI"
     const val ENG = "ENG"
     const val DOTCOM = ".com"
@@ -545,11 +605,17 @@ object Layouts {
     val symbols2Flat: List<List<KeyDef>> =
         symbols2.dropLast(1) + listOf(bottomRow("abc", ABC))
 
+    // Number pad (1.1.14): visible abc return key. Before, the
+    // bottom row was , / 0 / space / enter with the space key
+    // labeled with the language name, so there was no way back
+    // to letters. abc sits beside comma; space and enter stay.
     val numberPad: List<List<KeyDef>> = listOf(
         listOf("1", "2", "3").map { KeyDef(it, it) } + KeyDef("⌫", BACK),
         listOf("4", "5", "6", "-").map { KeyDef(it, it) },
         listOf("7", "8", "9", ".").map { KeyDef(it, it) },
-        listOf(KeyDef(",", ","), KeyDef("0", "0"), KeyDef("space", SPACE), KeyDef("", ENTER))
+        listOf(KeyDef("abc", ABC, 1f), KeyDef(",", ",", 0.75f),
+            KeyDef("0", "0", 1f), KeyDef("space", SPACE, 0.75f),
+            KeyDef("", ENTER, 1f))
     )
 
     // Number row (on by default, 1.1.1): long-press gives symbols.
@@ -1166,7 +1232,8 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         allowOffensive: Boolean = true,
         allowSlang: Boolean = true,
         allowTech: Boolean = true,
-        allowSlurs: Boolean = false
+        allowSlurs: Boolean = false,
+        includeCorrections: Boolean = true
     ): List<String> {
         val prefix = prefixRaw.lowercase()
         if (prefix.isEmpty() || limit <= 0) return emptyList()
@@ -1186,14 +1253,18 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         if (allowTech) TechDict.aliases[prefix]?.let { add(it) }
         if (prefix in topSet && prefix.length >= 2) add(prefix)
         // Strong profanity/slang prefix matches rank before general
-        // completions (fuc -> fuck), capped so normal typing stays
-        // clean. Manual tap only, never forced.
-        if (allowOffensive && prefix.length >= 3) {
+        // completions (fu/fuc -> fuck), capped so normal typing
+        // stays clean. Manual tap only, never forced. From a
+        // 2-letter prefix (1.1.14): at 3+ the toggle looked dead
+        // while typing fu/sh/bi. Only successful adds count, so a
+        // gated entry never eats the cap.
+        if (allowOffensive && prefix.length >= 2) {
             var added = 0
             for (w in Profanity.singleWords) {
                 if (out.size >= limit || added >= if (limit <= 3) 1 else 2) break
                 if (w.length >= prefix.length && w.startsWith(prefix)) {
-                    add(w); added++
+                    val before = out.size; add(w)
+                    if (out.size > before) added++
                 }
             }
         }
@@ -1229,7 +1300,9 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
                     { it.length }, { it }))
             for (w in cands) { if (out.size >= limit) break; add(w) }
         }
-        if (out.size < limit) {
+        // Service already computed corrections for the strip;
+        // skip the duplicate scan there (1.1.14 delay audit).
+        if (includeCorrections && out.size < limit) {
             for (c in corrections(prefixRaw, learned, limit, allowOffensive,
                 allowSlang, allowTech, allowSlurs)) {
                 if (c.lowercase() != prefix) add(c)
@@ -1805,6 +1878,59 @@ fun stripSuggestions(corrections: List<String>, completions: List<String>,
         if (out.none { it.equals(w, ignoreCase = true) }) out.add(w)
     }
     return out
+}
+
+/**
+ * Strip merge with the Unfiltered dictionary on (1.1.14). Root
+ * cause of "turning it on does nothing": corrections filled the
+ * visible strip first (fuc -> fun/fix/bus), burying the profane
+ * completion the user was typing toward in 4th place, off the
+ * visible strip. When a profane completion matches the typed
+ * prefix and would land past the first three slots, it moves to
+ * the front. Everything else keeps correction-first order.
+ */
+fun stripSuggestionsUnfiltered(corrections: List<String>,
+                               completions: List<String>,
+                               typedWord: String,
+                               limit: Int = 10,
+                               unfiltered: Boolean): List<String> {
+    val merged = stripSuggestions(corrections, completions,
+        typedWord, limit).toMutableList()
+    if (!unfiltered || typedWord.length < 2) return merged
+    val prefix = typedWord.lowercase()
+    val idx = merged.indexOfFirst {
+        it.lowercase().startsWith(prefix) &&
+            Profanity.isProfaneVariant(it)
+    }
+    if (idx >= 3) merged.add(0, merged.removeAt(idx))
+    return merged
+}
+
+/**
+ * Left/width fractions for a non-grid key row (number pad),
+ * mirroring KeyboardView.addRow weight math including the
+ * wide-space adjustment. Pure so ABC hit bounds are testable:
+ * the abc key owns [left, left+width) of the content width.
+ */
+fun keyRowFractions(row: List<KeyDef>,
+                    adjSpaceWide: Boolean = false):
+        List<Pair<Float, Float>> {
+    fun wOf(def: KeyDef): Float = if (!adjSpaceWide) def.weight
+        else when (def.code) {
+            Layouts.SPACE -> def.weight + 1.6f
+            ",", "." -> maxOf(0.55f, def.weight - 0.25f)
+            else -> def.weight
+        }
+    val weights = row.map { wOf(it) }
+    val sum = weights.sum()
+    if (sum <= 0f) return row.map { 0f to 0f }
+    var x = 0f
+    return weights.map { w ->
+        val frac = w / sum
+        val span = x to frac
+        x += frac
+        span
+    }
 }
 
 /** One-handed layout math: content width + left offset for a mode. */
@@ -4505,9 +4631,17 @@ fun swipeExtras(learned: List<String>, cronchMode: Boolean,
     if (!english) {
         // Everyday words corpus frequency ranks bury (danke,
         // bonjour): curated common set, near-common rank.
+        // Unfiltered dictionary extras ride along in every
+        // language (1.1.14), gated the same as English.
         val common = languageCommonWords[langCode].orEmpty()
             .mapIndexed { i, w -> w to 120 + i }
-        return learned.mapIndexed { i, w -> w to 30 + i } + common
+        val profane = if (allowOffensive)
+            Profanity.singleWords.mapIndexedNotNull { i, w ->
+                if (Profanity.predictionAllowed(w, true, allowSlurs))
+                    w to 1800 + i * 2 else null
+            } else emptyList()
+        return learned.mapIndexed { i, w -> w to 30 + i } +
+            common + profane
     }
     val out = ArrayList<Pair<String, Int>>()
     if (cronchMode) out.add("CRONCH" to 5)
@@ -4942,6 +5076,42 @@ fun preservedPanelName(saved: String?): String = when (saved) {
     "ALPHA", "SYM", "SYM2", "NUMBER", "EMOJI", "CLIPBOARD", "EDIT" -> saved
     else -> "ALPHA"
 }
+
+/**
+ * Page transitions for the page-switch keys (1.1.14). abc always
+ * returns to letters, &123 opens symbols, long-press &123 opens
+ * the number pad, so letters -> number pad -> letters works in
+ * any field. Other keys leave the page alone.
+ */
+fun pageAfterKey(current: String, code: String): String = when (code) {
+    Layouts.ABC -> "ALPHA"
+    Layouts.SYM -> "SYM"
+    Layouts.SYM2 -> "SYM2"
+    Layouts.NUMPAD -> "NUMBER"
+    else -> current
+}
+
+/**
+ * Page for a NEW input field (1.1.14). inputClass is the Android
+ * InputType class (text=1, number=2, phone=3, datetime=4).
+ * Numeric fields open the number pad. Text fields never inherit
+ * a leftover number pad from the previous field: that was the
+ * trap in Kyle's screenshot, a Messenger text field stuck on
+ * the pad with no abc key. Other panels keep the existing
+ * transient-hide preservation.
+ */
+fun pageForNewInput(inputClass: Int, saved: String?): String = when {
+    inputClass == 2 || inputClass == 3 || inputClass == 4 -> "NUMBER"
+    saved == "NUMBER" -> "ALPHA"
+    else -> preservedPanelName(saved)
+}
+
+/**
+ * Page when the SAME field restarts or the keyboard re-shows
+ * after a transient hide: keep what the user picked, including
+ * letters chosen from a numeric field's pad or the pad itself.
+ */
+fun pageForRestart(saved: String?): String = preservedPanelName(saved)
 
 // ---------- Cursor edge auto-repeat (1.1.6) ----------
 

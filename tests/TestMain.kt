@@ -34,6 +34,61 @@ fun main(args: Array<String>) {
     check("symbols back to abc", Layouts.symbols[3].first().code == Layouts.ABC)
     check("symbols2 reachable", Layouts.symbols[2].first().code == Layouts.SYM2)
     check("number pad has digits", Layouts.numberPad.flatten().count { it.code.length == 1 && it.code[0].isDigit() } == 10)
+    // Number pad return key (1.1.14, Kyle screenshot: pad in a
+    // text field with no way back to letters).
+    check("number pad has abc return key",
+        Layouts.numberPad.last().first().code == Layouts.ABC &&
+        Layouts.numberPad.last().first().label == "abc")
+    check("number pad bottom row keeps comma zero space enter",
+        Layouts.numberPad.last().map { it.code } ==
+            listOf(Layouts.ABC, ",", "0", Layouts.SPACE, Layouts.ENTER))
+    check("abc returns number pad to letters",
+        pageAfterKey("NUMBER", Layouts.ABC) == "ALPHA")
+    check("letters to number pad and back",
+        pageAfterKey(pageAfterKey("ALPHA", Layouts.NUMPAD),
+            Layouts.ABC) == "ALPHA")
+    check("symbols keys still switch pages",
+        pageAfterKey("ALPHA", Layouts.SYM) == "SYM" &&
+        pageAfterKey("SYM", Layouts.SYM2) == "SYM2" &&
+        pageAfterKey("SYM2", Layouts.ABC) == "ALPHA")
+    check("other keys leave page alone",
+        pageAfterKey("NUMBER", "5") == "NUMBER" &&
+        pageAfterKey("ALPHA", "q") == "ALPHA")
+    // InputType classes: text=1, number=2, phone=3, datetime=4.
+    check("numeric fields open number pad",
+        pageForNewInput(2, "ALPHA") == "NUMBER" &&
+        pageForNewInput(3, "ALPHA") == "NUMBER" &&
+        pageForNewInput(4, "ALPHA") == "NUMBER")
+    check("text field never inherits number pad",
+        pageForNewInput(1, "NUMBER") == "ALPHA")
+    check("text field keeps other preserved panels",
+        pageForNewInput(1, "EMOJI") == "EMOJI" &&
+        pageForNewInput(1, "SYM") == "SYM" &&
+        pageForNewInput(1, null) == "ALPHA")
+    check("same field restart keeps picked page",
+        pageForRestart("ALPHA") == "ALPHA" &&
+        pageForRestart("NUMBER") == "NUMBER" &&
+        pageForRestart("VOICE") == "ALPHA")
+    // ABC hit geometry: bottom row spans cover the full width,
+    // abc owns the left slot, its center hits abc and nothing else.
+    val padSpans = keyRowFractions(Layouts.numberPad.last())
+    check("number pad spans cover full width",
+        padSpans.first().first == 0f &&
+        kotlin.math.abs(padSpans.sumOf { it.second.toDouble() } - 1.0) < 0.001 &&
+        padSpans.zipWithNext().all { (a, b) ->
+            kotlin.math.abs(a.first + a.second - b.first) < 0.001f })
+    val abcSpan = padSpans.first()
+    val abcCenter = abcSpan.first + abcSpan.second / 2
+    check("abc center hits only abc",
+        abcSpan.second > 0.18f &&
+        padSpans.count { abcCenter >= it.first &&
+            abcCenter < it.first + it.second } == 1 &&
+        Layouts.numberPad.last()[padSpans.indexOfFirst {
+            abcCenter >= it.first &&
+            abcCenter < it.first + it.second }].code == Layouts.ABC)
+    check("abc still wide with wide-space adjustment",
+        keyRowFractions(Layouts.numberPad.last(),
+            adjSpaceWide = true).first().second > 0.13f)
     check("number row digits", Layouts.numberRow.size == 10 &&
         Layouts.numberRow.map { it.code }.joinToString("") == "1234567890")
 
@@ -144,6 +199,69 @@ fun main(args: Array<String>) {
         wl.corrections("fuk", emptySet(), 3, true).contains("fuck"))
     check("profanity correction filtered when off",
         !wl.corrections("fuk", emptySet(), 3, false).contains("fuck"))
+    // Unfiltered dictionary actually surfaces (1.1.14): short
+    // prefixes, and the strip merge must not bury the profane
+    // completion behind corrections (fuc -> fun/fix/bus/fuck).
+    check("unfiltered short prefix fu surfaces fuck",
+        wl.suggest("fu", emptySet(), emptyList(), 10,
+            allowOffensive = true).take(3).contains("fuck") &&
+        !wl.suggest("fu", emptySet(), emptyList(), 10,
+            allowOffensive = false).contains("fuck"))
+    check("unfiltered short prefix sh surfaces shit",
+        wl.suggest("sh", emptySet(), emptyList(), 10,
+            allowOffensive = true).take(3).contains("shit") &&
+        !wl.suggest("sh", emptySet(), emptyList(), 10,
+            allowOffensive = false).contains("shit"))
+    check("unfiltered strip fuc puts fuck in visible slots",
+        stripSuggestionsUnfiltered(
+            wl.corrections("fuc", emptySet(), 6, true, true, true, true),
+            wl.suggest("fuc", emptySet(), emptyList(), 10,
+                true, true, true, true),
+            "fuc", 10, unfiltered = true).take(3).contains("fuck"))
+    check("filtered strip fuc has no fuck",
+        !stripSuggestionsUnfiltered(
+            wl.corrections("fuc", emptySet(), 6, false, true, true, false),
+            wl.suggest("fuc", emptySet(), emptyList(), 10,
+                false, true, true, false),
+            "fuc", 10, unfiltered = false).contains("fuck"))
+    // Toggle flip takes effect on the next query, same WordList,
+    // no restart or cache to clear.
+    var unfilteredFlip = false
+    val flipOff = wl.suggest("fuc", emptySet(), emptyList(), 10,
+        allowOffensive = unfilteredFlip)
+    unfilteredFlip = true
+    val flipOn = wl.suggest("fuc", emptySet(), emptyList(), 10,
+        allowOffensive = unfilteredFlip)
+    check("unfiltered flip applies without restart",
+        !flipOff.contains("fuck") && flipOn.contains("fuck"))
+    // Key sound volume (1.1.14): mapping, clamp, mute, default.
+    check("sound volume default is half",
+        SOUND_VOLUME_DEFAULT == 50 &&
+        soundVolumeFraction(SOUND_VOLUME_DEFAULT) == 0.5f)
+    check("sound volume clamp",
+        clampSoundVolume(-5) == 0 && clampSoundVolume(150) == 100 &&
+        clampSoundVolume(37) == 37)
+    check("sound volume fraction",
+        soundVolumeFraction(0) == 0f &&
+        soundVolumeFraction(100) == 1f &&
+        soundVolumeFraction(25) == 0.25f)
+    check("sound audible matrix",
+        keySoundAudible(true, SoundPack.SOFT, 50) &&
+        !keySoundAudible(false, SoundPack.SOFT, 50) &&
+        !keySoundAudible(true, SoundPack.NONE, 50) &&
+        !keySoundAudible(true, SoundPack.SOFT, 0))
+    check("key sound synth wav header",
+        KeySoundSynth.wav(SoundPack.SOFT).let {
+            it.size > 44 && String(it, 0, 4, Charsets.US_ASCII) == "RIFF" })
+    check("suggest can skip duplicate corrections",
+        wl.suggest("fuc", emptySet(), emptyList(), 10,
+            allowOffensive = true, includeCorrections = false)
+            .contains("fuck"))
+    check("unfiltered legit words unaffected",
+        wl.suggest("niggl", emptySet(), emptyList(), 10,
+            allowOffensive = false).any { it.startsWith("niggl") } &&
+        wl.suggest("shi", emptySet(), emptyList(), 10,
+            allowOffensive = false).contains("ship"))
 
     // ---- Clipboard history ----
     val ch = ClipboardHistory(cap = 3)

@@ -1,4 +1,4 @@
-# Lumia Keyboard Reborn 1.1.13
+# Lumia Keyboard Reborn 1.1.14
 
 CRONCH Labs — Engineering meets ✨fashion✨.
 
@@ -10,7 +10,7 @@ Made by CRONCH Labs. Made with love by crabcakes97.
 https://github.com/crabcakes97
 
 Two editions from one shared source tree, same signing key,
-version 1.1.13, versionCode 16, targetSdk 34:
+version 1.1.14, versionCode 17, targetSdk 34:
 
 | Feature | Legacy | Modern |
 |---|---|---|
@@ -71,6 +71,33 @@ If a drag still exits and the system hides us, that hide is
 treated as transient and the keyboard is restored; Back and
 the hide chevron are never fought. Cursor-close on device
 remains open until Kyle retests with a fresh log.
+
+## 1.1.14: number pad return key
+
+The number pad had no way back to letters: its bottom row was
+comma, 0, space (labeled with the language name), enter, and a
+leftover pad could carry into the next text field. Now the pad
+has a visible abc key, text fields never inherit a leftover
+pad, and long-pressing &123 opens the pad from letters, so
+letters -> number pad -> letters works in any field. Numeric,
+phone and date fields still open the pad first, and picking
+letters there survives a hide/show of the same field.
+
+Same build: Unfiltered dictionary now visibly works. It was
+wired end to end, but corrections filled the visible strip
+first (typing fuc showed fun/fix/bus, with the offensive
+completion buried fourth), and nothing surfaced from a
+2-letter prefix. Now fu/sh surface their completions in the
+visible strip when the toggle is on, the profane completion
+is never buried behind corrections, and it works in every
+language. Off still hides every offensive entry, legit words
+are unaffected, and password fields never suggest.
+
+Also from tester feedback: key sound volume slider in
+Settings, 0-100%, default 50% (playback was full volume),
+with a Preview sound button. Zero mutes; the Key sound toggle
+and sound packs work as before. Delay audit: suggestions no
+longer run the correction scan twice per keystroke.
 
 ## 1.1.13: swipe double-space fix
 
@@ -874,12 +901,12 @@ android-34, kotlinc. Override with `ANDROID_SDK` / `KOTLINC`.
 
     ./build.sh all      # or: modern / legacy
 
-Produces `LumiaKeyboardReborn-Modern-1.1.13.apk` (plus a plain
-`LumiaKeyboardReborn-1.1.13.apk` copy) and
-`LumiaKeyboardReborn-Legacy-1.1.13.apk`, both signed with the
+Produces `LumiaKeyboardReborn-Modern-1.1.14.apk` (plus a plain
+`LumiaKeyboardReborn-1.1.14.apk` copy) and
+`LumiaKeyboardReborn-Legacy-1.1.14.apk`, both signed with the
 existing dev keystore (cert SHA-256
 `3dca61b0f14ca2055b8bad69e991b9a904e326ddf8f10005adf2e3652716f72b`).
-Modern installs over 1.1.12; Legacy installs alongside. Native
+Modern installs over 1.1.13; Legacy installs alongside. Native
 Whisper libraries rebuild with `native/build-native.sh` (pinned
 whisper.cpp, arm64-v8a + armeabi-v7a, android-21 platform).
 The Modern APK is over 30 MB: deliver it by download link, not
