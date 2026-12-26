@@ -9,7 +9,27 @@ fun check(name: String, cond: Boolean) {
     println("ok - $name")
 }
 
+private fun screenshotGradientRegression() {
+    check("screenshot capture timestamp handles delayed index", newestScreenshotCandidate(
+        listOf(ScreenshotCandidate(21, 900, "image/png", "Screenshot_1.png", "Pictures/Screenshots/", 1030000, "external_primary")), 1031000, -1)?.id == 21L)
+    check("screenshot accepts OEM milliseconds only if recent", newestScreenshotCandidate(
+        listOf(ScreenshotCandidate(22, 1766740000000, "image/png", "Screenshot_2.png", null)), 1766740010000, -1)?.id == 22L)
+    check("screenshot different storage volume not incorrectly deduped", newestScreenshotCandidate(
+        listOf(ScreenshotCandidate(21, 1030, "image/png", "Screenshot_3.png", null, 0, "external_primary")), 1031000, 21L, "other")?.id == 21L)
+    check("resting gradient shows both colors with readable dark theme keys",
+        gradientRestingPair(0xFF222222.toInt(), Accents.gradientPairs[0].second, 0xFFFFFFFF.toInt()).let {
+            it.first != it.second && contrastRatio(0xFFFFFFFF.toInt(), it.first) >= 4.5 &&
+                contrastRatio(0xFFFFFFFF.toInt(), it.second) >= 4.5
+        })
+    check("resting gradient shows both colors with readable light theme keys",
+        gradientRestingPair(0xFFF5F5F5.toInt(), Accents.gradientPairs[0].second, 0xFF000000.toInt()).let {
+            it.first != it.second && contrastRatio(0xFF000000.toInt(), it.first) >= 4.5 &&
+                contrastRatio(0xFF000000.toInt(), it.second) >= 4.5
+        })
+}
+
 fun main(args: Array<String>) {
+    screenshotGradientRegression()
     // Shift state machine
     val s = ShiftState()
     check("shift starts off", s.mode == ShiftMode.OFF)
@@ -642,12 +662,6 @@ fun main(args: Array<String>) {
     check("scan finds newest screenshot behind camera image", newestScreenshotCandidate(shots, 1031000, -1)?.id == 9L)
     check("scan never replays an older screenshot if newest seen", newestScreenshotCandidate(shots, 1031000, 9) == null)
     check("failed copy remains eligible for retry", newestScreenshotCandidate(shots, 1031000, -1)?.id == 9L && newestScreenshotCandidate(shots, 1031000, -1)?.id == 9L)
-    check("screenshot capture timestamp handles delayed index", newestScreenshotCandidate(
-        listOf(ScreenshotCandidate(21, 900, "image/png", "Screenshot_1.png", "Pictures/Screenshots/", 1030000, "external_primary")), 1031000, -1)?.id == 21L)
-    check("screenshot accepts OEM milliseconds only if recent", newestScreenshotCandidate(
-        listOf(ScreenshotCandidate(22, 1766740000000, "image/png", "Screenshot_2.png", null)), 1766740010000, -1)?.id == 22L)
-    check("screenshot different storage volume not incorrectly deduped", newestScreenshotCandidate(
-        listOf(ScreenshotCandidate(21, 1030, "image/png", "Screenshot_3.png", null, 0, "external_primary")), 1031000, 21L, "other")?.id == 21L)
     check("scan rejects stale screenshots", newestScreenshotCandidate(shots, 1100000, -1) == null)
     check("scan breaks equal timestamp by highest id", newestScreenshotCandidate(listOf(shots[1], shots[1].copy(id = 11)),1031000,-1)?.id == 11L)
     check("bounded image read at exact cap", readBoundedImage(java.io.ByteArrayInputStream(byteArrayOf(1,2,3)),3)?.contentEquals(byteArrayOf(1,2,3)) == true)
@@ -660,16 +674,6 @@ fun main(args: Array<String>) {
     check("gradient midpoint matches selected pair", gradientRepresentative(0xFF000000.toInt() to 0xFFFFFFFF.toInt()) == 0xFF808080.toInt())
     check("gradient pressed key works independent of style", gradientKeyFace(true, true, false, false, false))
     check("gradient key face includes accent states", gradientKeyFace(true, false, true, false, false) && gradientKeyFace(true, false, false, true, false) && gradientKeyFace(true, false, false, false, true))
-    check("resting gradient shows both colors with readable dark theme keys",
-        gradientRestingPair(0xFF222222.toInt(), Accents.gradientPairs[0].second, 0xFFFFFFFF.toInt()).let {
-            it.first != it.second && contrastRatio(0xFFFFFFFF.toInt(), it.first) >= 4.5 &&
-                contrastRatio(0xFFFFFFFF.toInt(), it.second) >= 4.5
-        })
-    check("resting gradient shows both colors with readable light theme keys",
-        gradientRestingPair(0xFFF5F5F5.toInt(), Accents.gradientPairs[0].second, 0xFF000000.toInt()).let {
-            it.first != it.second && contrastRatio(0xFF000000.toInt(), it.first) >= 4.5 &&
-                contrastRatio(0xFF000000.toInt(), it.second) >= 4.5
-        })
     check("gradient inactive faces stay flat palette", !gradientKeyFace(true, false, false, false, false) && !gradientKeyFace(false, true, true, true, true))
     check("only selected gradient row highlights", gradientRowSelection(1, 0, 4) == 1 && gradientRowSelection(1, 4, 4) == -1 && gradientRowSelection(6, 0, 4) == -1 && gradientRowSelection(6, 4, 4) == 2)
 
