@@ -156,7 +156,7 @@ fun keySoundAudible(enabled: Boolean, pack: SoundPack,
 /** Synthesized key sound packs (original, no copied sounds). */
 enum class SoundPack(val id: String) {
     NONE("none"), SOFT("soft"), MECHANICAL("mechanical"),
-    BUBBLE("bubble");
+    BUBBLE("bubble"), METRO_CLICK("metro_click");
     companion object {
         fun fromId(id: String?): SoundPack =
             values().firstOrNull { it.id == id } ?: SOFT
@@ -171,6 +171,7 @@ object KeySoundSynth {
         val ms = when (pack) {
             SoundPack.MECHANICAL -> 45
             SoundPack.BUBBLE -> 75
+            SoundPack.METRO_CLICK -> 26
             else -> 32
         }
         val n = rate * ms / 1000
@@ -181,6 +182,7 @@ object KeySoundSynth {
             val decay = Math.exp(-t * when (pack) {
                 SoundPack.BUBBLE -> 28.0
                 SoundPack.MECHANICAL -> 90.0
+                SoundPack.METRO_CLICK -> 155.0
                 else -> 110.0
             })
             val v = when (pack) {
@@ -192,6 +194,12 @@ object KeySoundSynth {
                         16384.0 - 1.0
                     noise * 0.7 + Math.sin(2 * Math.PI *
                         950.0 * t) * 0.5
+                }
+                SoundPack.METRO_CLICK -> {
+                    // Original short, dry electronic click. No sampled sound.
+                    val attack = (t / 0.0007).coerceIn(0.0, 1.0)
+                    attack * (0.72 * Math.sin(2 * Math.PI * 1260.0 * t) +
+                        0.28 * Math.sin(2 * Math.PI * 2240.0 * t))
                 }
                 else -> Math.sin(2 * Math.PI * 1750.0 * t)
             }
@@ -228,12 +236,12 @@ enum class KbUiMode(val id: String, val displayName: String,
     WP70("wp70", "Windows Phone 7.0", "Metro origin. No copy/paste yet."),
     WP75("wp75", "Windows Phone 7.5 Mango", "Copy/paste arrives."),
     WP78("wp78", "Windows Phone 7.8", "Same keyboard as 7.5."),
-    WP80("wp80", "Windows Phone 8.0", "Same keyboard family as 8.1."),
+    WP80("wp80", "Windows Phone 8.0", "Word Flow prediction; tap typing."),
     WP81("wp81", "Windows Phone 8.1", "Shape writing, emoji strip."),
     WP81U2("wp81u2", "Windows Phone 8.1 Update 2",
         "Same keyboard as 8.1."),
     LUMIA("lumia", "Lumia · Windows 10 Mobile 1709",
-        "Last major W10M release. Nub, mic, one-hand."),
+        "Nub, mic, one-hand. Archaeology baseline: 1511-era."),
     // Desktop lineage.
     WIN8("win8", "Windows 8 Touch", "Tablet style. Lowercase keys."),
     WIN8_SPLIT("win8split", "Windows 8 Split", "Thumb split."),

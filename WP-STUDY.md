@@ -1467,3 +1467,42 @@ claim.
   https://en.wikipedia.org/wiki/Segoe
 - Metro design language overview:
   https://en.wikipedia.org/wiki/Metro_UI
+
+---
+
+## 11. Project Lumia Archaeology: five-generation QA addendum
+
+**Scope:** comparison of the English QWERTY family using public manuals and observable screenshots. Firmware packages were inventoried separately; no installed keyboard from those packages has been run or measured. No Microsoft binaries, fonts, sounds, screenshots or other assets are bundled in this application. Original CRONCH code remains independent. WP7.8 and WP8.0 references are generation-level, not exact proof of the selected stock build. The W10M target is the 1511-era Lumia 950, not a verified 1709 layout.
+
+### Key map (plain text, 10-unit portrait grid)
+
+Common rows: `q w e r t y u i o p` (ten units); `a s d f g h j k l` (nine units, half-unit margins); `Shift z x c v b n m Backspace` (1.5-unit function keys, 1-unit letters). Shift follows caps/once state; icons are original Canvas drawings. No dedicated number row in historical profile; digits remain on symbols and existing long-press. Portrait dimensions are approximate proposals, not extracted firmware values. WP8.1 landscape visual reference has ~53px key pitch, ~49px faces, ~4px horizontal gap, ~52px row pitch in the published 650px image; therefore the experimental flat layout uses a proportional gap, not a universal pixel count.
+
+| Profile | Bottom row, multi-language normal field | Behavior | Visual tone |
+|---|---|---|---|
+| Lumia 900 WP7.8 | `&123 smiley space ENG . Enter` | Tap, Quick Correct, text caret drag; no shape writing | Square dark faces, regular lowercase text, literal space label |
+| Lumia 520 WP8.0 | `&123 ENG smiley space . Enter` | Tap, Word Flow prediction; no shape writing | Flat neutral dark / white light, wide strip |
+| Lumia 930 WP8.1 | `&123 ENG smiley space [,] . Enter` | Shape writing + trace + contextual emoji; optional comma for multiple keyboards | Same flat grid; observed strip contains words, not app-bar controls |
+| Lumia 640 WP8.1 U2 | same as WP8.1 | Comparable touch keyboard; U2 manual repeats layout and behavior | No invented U2-specific skin |
+| Lumia 950 Windows 10 Mobile | `&123 ENG , space . Enter` (smiley replaces ENG for single-language) | Shape writing, cursor nub, horizontal language swipe | Flat differentiated function keys, accent nub, more compact gaps |
+
+When one language is installed, early profiles remove ENG while keeping emoji and widening space; on W10M with multiple languages the existing language-slot model and CRONCH toolbar maintain emoji access. The older symbol layer uses a shift-like secondary-page label; exact secondary symbol order remains unknown, so keep our independently built full symbol inventory and return key. Comma is always reachable on symbols or period hold; W10M places it before space. WP7.8 guide describes language after space; a 2012 handset photo (7.5, not exact 7.8) corroborates flat black design, but demonstrates an app-specific bottom row, not proof of the normal-field variant. WP8.1 Update 2 manual uses the same diagram and swipe instructions as 8.1 Update; no claim of exact pixel parity. Number, URL/email and per-language layouts retain existing independent Android mappings, including `.com` alternatives.
+
+### Independent QA implementation
+
+In QA1 this was an experimental toggle. Starting with 1.1.15, select a phone mode and Flat style; the profiles are automatic. Modern and desktop styles retain their original behavior. Affected phone modes use four rows, normalized inter-key gaps, the unchanged original CRONCH toolbar (including 8.1 circles and existing tools), original dark/light neutral palettes for early modes, literal old space label, distinct bottom row, historical tap/glide availability, W10M language swipe if multiple languages, and a conservative prediction-aware gap-only tie break in WP8+. Direct hits and swipe-path points are not reassigned; this is not a reconstruction of Microsoft's dynamic hit-target algorithm. A small original, English-only context seed offers manual next-word candidates in WP8+; it runs locally and does not store additional typing history. Existing multilingual dictionaries and CRONCH prediction retain priority. No automatic word replacement policy is changed: the current manual/auto choices remain under the user's control. CRONCH emoji, slang/tech, dictionaries, custom themes, Whisper, clipboard, number-pad `abc`, and user sound/haptics controls are preserved. Existing Metro animations remain in normal modes; the experimental mode avoids unmeasured page-slide and press-scale effects. New selectable **Metro click** is original synthesized short PCM, not an extracted or reconstructed Windows sound. Theme choice is preserved (choose Dark/Light for neutral historic palette; other themes remain original). Legacy and Modern share the same changes and no API-specific dependency was added.
+
+**Still not established:** Exact firmware build geometry, hit target algorithm, font metrics, precise emoji/secondary symbol order, key-repeat timing, original click waveform, accessibility/multilingual variants, animation duration. No speculative code claims these are faithful measurements. Existing cursor/edit tools and physical field handling are preserved as modern extensions. Test with all five profiles in light/dark, one/multiple locales, numeric/email/password, landscape, one-handed widths, swipe spacing and CRONCH/Whisper/clipboard paths; compare real device captures before merging.
+
+Primary references (manufacturer-authored guides and screenshots, mirrored where needed):
+- Nokia Lumia 900 2013 user guide, [Windows Phone keyboard section](https://nokia-lumia-900.helpdoc.net/en-us/basics/write-text/use-the-on-screen-keyboard/); period [Lumia 900 review photo](https://www.ubergizmo.com/2012/04/nokia-lumia-900-review/) is 2012 WP7.5 era, corroboration only.
+- Nokia Lumia 520 user guide issue 1.0 (2013), [p. 32–35](https://one.nz/MEDIA_ProductCatalog/m11310805_Nokia-lumia520-userguide.pdf#page=32), visually checked p.32; [Microsoft WP8 Word Flow design article](https://blogs.windows.com/windowsexperience/2012/12/06/the-secrets-of-the-windows-phone-8-keyboard/).
+- [Microsoft May 2014 Word Flow screenshot](https://blogs.windows.com/devices/2014/05/09/worlds-fastest-texting-word-flow/) and [October 2014 typing tips](https://blogs.windows.com/devices/2014/10/01/swipe-send-best-word-flow-tips-lumia/), [8.1 Update guide p.43–47](https://files.customersaas.com/files/Nokia_Lumia_930_User_manual.pdf#page=43).
+- [Lumia 640 Windows Phone 8.1 Update 2 guide p.43–47](https://www.spark.co.nz/content/dam/kb/public/images/ibase/mobile_devices/MicrosoftLumia640/Microsoft%20Lumia%20640%20-%20User%20Manual.pdf#page=43), visually compared p.43 with 8.1.
+- [Lumia 950 Windows 10 Mobile guide p.47–51](https://files.customersaas.com/files/Microsoft_Lumia_950_User_manual.pdf#page=47), visually checked p.47. Device build originally inventoried as 10586/1511 catalog family; embedded OSVersion field differs, actual installed version is unverified.
+
+
+### 1.1.15 promotion
+Flat phone profiles are automatic; the Archaeology toggle has been removed. CRONCH toolbars, themes, voice, clipboard and existing correction settings stay intact. In addition to the small contextual English seed, WP8+ can learn bounded, dictionary-known word transitions in the current input field when the existing Learn words preference is enabled; the new ranker uses only memory and clears on field or language change, input finish, or no-personalized-learning fields. This is an independent heuristic, not Microsoft Word Flow source or weights.
+
+Nub reference: the [Windows Central original photo of the W10 preview keyboard](https://www.windowscentral.com/keyboard-windows-10-phone-has-virtual-precision-pointing-stick) visibly places a small accent dot between z/x at their lower boundary, within a key-tone inner face and gutter-tone outer ring (light theme). The 1.1.15 Canvas draws this as proportional circles (~16% pitch accent diameter, ~41% inner and ~64% outer), keeps the anchor fixed at the actual third-row boundary, and retains press-direction feedback and user size/opacity settings. These are perspective-photo estimates, not pixel-exact stock metrics; ring color now follows the chosen theme. No image is bundled.

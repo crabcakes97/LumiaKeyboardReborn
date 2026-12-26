@@ -2830,5 +2830,90 @@ fun main(args: Array<String>) {
         !swipePunctTrimsSpace("hello ", "hello", "a") &&
         !swipePunctTrimsSpace("hello ", "hello", ".."))
 
+    runArchaeologyTests()
+
     println("ALL $passed TESTS PASSED")
+}
+
+private fun runArchaeologyTests() {
+    // Lumia Archaeology: automatic in flat phone profiles only.
+    val historicalModes = listOf(KbUiMode.WP78, KbUiMode.WP80,
+        KbUiMode.WP81, KbUiMode.WP81U2, KbUiMode.LUMIA)
+    check("archaeology modern styles keep original behavior", historicalModes.none {
+        Archaeology.active(it, KbStyle.MODERN) || Archaeology.active(it, KbStyle.MATERIAL) })
+    check("archaeology is automatic in phone flat only", historicalModes.all {
+        Archaeology.active(it, KbStyle.WP) } &&
+        listOf(KbUiMode.WIN8, KbUiMode.WIN8_SPLIT, KbUiMode.PC).none {
+            Archaeology.active(it, KbStyle.WP) })
+    check("archaeology tap before 8.1", !Archaeology.shapeWriting(KbUiMode.WP78) &&
+        !Archaeology.shapeWriting(KbUiMode.WP80))
+    check("archaeology swipe 8.1 onward", historicalModes.drop(2).all { Archaeology.shapeWriting(it) })
+    check("archaeology U2 retains 8.1", Archaeology.bottom(KbLanguage.EN, KbUiMode.WP81, true, false, true) ==
+        Archaeology.bottom(KbLanguage.EN, KbUiMode.WP81U2, true, false, true))
+    check("archaeology W10 space language", Archaeology.spaceMode(KbUiMode.LUMIA, true, SpacebarMode.CURSOR) == SpacebarMode.LANGUAGE)
+    check("archaeology W10 single keeps cursor", Archaeology.spaceMode(KbUiMode.LUMIA, false, SpacebarMode.CURSOR) == SpacebarMode.CURSOR)
+    check("archaeology early retains chosen drag enhancement", Archaeology.spaceMode(KbUiMode.WP80, true, SpacebarMode.CURSOR) == SpacebarMode.CURSOR)
+    fun archCodes(mode: KbUiMode, multi: Boolean, comma: Boolean) = Archaeology.bottom(KbLanguage.EN, mode, multi, false, comma).map { it.code }
+    check("archaeology WP7 language after space", archCodes(KbUiMode.WP78, true, false) == listOf(Layouts.SYM, Layouts.EMOJI, Layouts.SPACE, Layouts.ENG, ".", Layouts.ENTER))
+    check("archaeology WP8 language before emoji", archCodes(KbUiMode.WP80, true, false) == listOf(Layouts.SYM, Layouts.ENG, Layouts.EMOJI, Layouts.SPACE, ".", Layouts.ENTER))
+    check("archaeology 8.1 optional comma after space", archCodes(KbUiMode.WP81, true, true) == listOf(Layouts.SYM, Layouts.ENG, Layouts.EMOJI, Layouts.SPACE, ",", ".", Layouts.ENTER))
+    check("archaeology only show early comma when multilingual", "," !in archCodes(KbUiMode.WP81, false, true))
+    check("archaeology modern comma before space", archCodes(KbUiMode.LUMIA, false, false) == listOf(Layouts.SYM, Layouts.EMOJI, ",", Layouts.SPACE, ".", Layouts.ENTER))
+    check("archaeology W10 multilingual language slot", archCodes(KbUiMode.LUMIA, true, false)[1] == Layouts.ENG)
+    check("archaeology every language layout remains valid", historicalModes.all { mode ->
+        KbLanguage.values().all { lang -> listOf(false, true).all { multi ->
+            listOf(false, true).all { email ->
+                val rows = Archaeology.alpha(lang, mode, multi, email, true)
+                rows.size == 4 && rows[0].size == 10 &&
+                    kotlin.math.abs(rows.last().sumOf { it.weight.toDouble() } - 10.0) < 0.0001 &&
+                    rows.last().all { it.weight > 0f } &&
+                    rows.last().any { it.code == (if (email) Layouts.DOTCOM else Layouts.SYM) } &&
+                    rows.last().any { it.code == Layouts.SPACE && it.weight >= 2f } &&
+                    rows.last().any { it.code == Layouts.ENTER }
+            }
+        } }
+    })
+    check("archaeology all standard symbols reachable", historicalModes.all { mode ->
+        val codes = (Archaeology.symbols(KbLanguage.EN, mode, true, false, true, false) +
+            Archaeology.symbols(KbLanguage.EN, mode, true, false, true, true)).flatten().map { it.code }
+        Layouts.standardSymbols.all { it in codes } && Layouts.ABC in codes && Layouts.SYM2 in codes && Layouts.SYM in codes
+    })
+    check("archaeology legacy more symbols uses shift visual", Archaeology.symbols(KbLanguage.EN, KbUiMode.WP80, false, false, false, false)[2].first().label == "⇧")
+    check("archaeology context after complete word", Archaeology.contextWords(KbUiMode.WP80, KbLanguage.EN, "see you ", "") == listOf("soon", "later", "tomorrow"))
+    check("archaeology context during prefix", Archaeology.contextWords(KbUiMode.WP81, KbLanguage.EN, "see you la", "la") == listOf("later"))
+    check("archaeology context avoids early mode and foreign dictionaries", Archaeology.contextWords(KbUiMode.WP78, KbLanguage.EN, "good ", "").isEmpty() && Archaeology.contextWords(KbUiMode.LUMIA, KbLanguage.FR, "good ", "").isEmpty())
+    check("archaeology context avoids punctuation boundaries and stale prefix", Archaeology.contextWords(KbUiMode.WP80, KbLanguage.EN, "good. ", "").isEmpty() && Archaeology.contextWords(KbUiMode.WP80, KbLanguage.EN, "good ", "x").isEmpty())
+    check("archaeology next letters only from completions", Archaeology.nextLetters("happ", listOf("happy", "happen", "hello", "+happy", "HAPPY")) == setOf('y', 'e'))
+    check("archaeology empty prefix has no hints", Archaeology.nextLetters("", listOf("hello")).isEmpty())
+    check("archaeology gap score small bounded preference", Archaeology.gapScore(1f, true, 10f) < 1f && Archaeology.gapScore(5f, true, 10f) > 1f && Archaeology.gapScore(1f, false, 10f) == 1f)
+    val reference = Archaeology.nubGeometry(40f, 100)
+    check("reference nub proportion", kotlin.math.abs(reference.core - 3.2f) < 0.001f &&
+        reference.core < reference.inner && reference.inner < reference.outer && reference.outer < reference.grab)
+    check("reference nub scales with keyboard width", kotlin.math.abs(Archaeology.nubGeometry(20f, 100).core - reference.core / 2) < 0.001f)
+    check("reference nub hit area does not consume adjoining center", Archaeology.nubGeometry(36f, 150).grab < 18f)
+    check("reference nub exact normal junctions", Archaeology.nubBoundary(0f, 400f, NubSide.LEFT) == 100f &&
+        Archaeology.nubBoundary(10f, 400f, NubSide.RIGHT) == 310f)
+    val contextRank = LocalContextRanker()
+    val known: (String) -> Boolean = { it in setOf("good", "morning", "night", "have", "a", "nice", "day", "great") }
+    contextRank.observe("good morning", "morning", known)
+    contextRank.observe("good night ", "night", known)
+    contextRank.observe("good morning ", "morning", known)
+    check("field context ranks repeated known transitions", contextRank.suggest("good ", "") == listOf("morning", "night"))
+    check("field context filters by typed prefix", contextRank.suggest("good ni", "ni") == listOf("night"))
+    contextRank.observe("good secret", "secret", known)
+    check("field context excludes unknown words", "secret" !in contextRank.suggest("good ", ""))
+    contextRank.observe("have a nice", "nice", known)
+    contextRank.observe("have a nice day ", "day", known)
+    check("field context uses two previous words", contextRank.suggest("have a ", "").firstOrNull() == "nice")
+    check("field context rejects mismatched suffix", contextRank.suggest("good ", "x").isEmpty())
+    contextRank.clear()
+    check("field context clears on editor boundary", contextRank.suggest("good ", "").isEmpty())
+    val bounded = LocalContextRanker(1, 1)
+    bounded.observe("good morning", "morning", known)
+    bounded.observe("have nice", "nice", known)
+    check("field context is bounded", bounded.suggest("good ", "").isEmpty() && bounded.suggest("have ", "") == listOf("nice"))
+    check("metro click new original wave", SoundPack.fromId("metro_click") == SoundPack.METRO_CLICK &&
+        KeySoundSynth.wav(SoundPack.METRO_CLICK).size == 44 + 2 * (22050 * 26 / 1000) &&
+        !KeySoundSynth.wav(SoundPack.METRO_CLICK).contentEquals(KeySoundSynth.wav(SoundPack.SOFT)))
+
 }

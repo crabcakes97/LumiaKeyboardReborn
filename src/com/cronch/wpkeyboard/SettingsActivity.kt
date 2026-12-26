@@ -519,6 +519,10 @@ class SettingsActivity : Activity() {
             if (nubVisibleInMode(curMode)) ""
             else " No nub in this mode. Hold space and slide, " +
                 "or use the edit panel, to move the cursor."))
+        root.addView(bodyText("Flat Windows Phone modes use their historical key layouts and typing behavior by default. All CRONCH toolbars remain."))
+        root.addView(settingRow("Classic comma key",
+            "Show comma in WP8 modes when multiple languages are installed. Always available in symbols.",
+            Prefs.ARCHAEOLOGY_COMMA, false) { refreshPreview() })
         root.addView(labelText("Toolbar style"))
         root.addView(segmented(listOf("Auto", "Modern", "8.1 Circles"),
             Prefs.toolbarStyle(prefs).ordinal) { i ->
@@ -541,7 +545,8 @@ class SettingsActivity : Activity() {
         root.addView(bodyText(
             "Cursor: hold space, slide to move the cursor. " +
             "Move: drag space up or down to move the keyboard. " +
-            "Language: swipe space sideways to switch language."))
+            "Language: swipe space sideways to switch language. " +
+            "Flat W10M uses language swipe with multiple languages."))
         root.addView(section("Theme"))
         val themeOptions = themesForMode(Prefs.cronchMode(prefs),
             Edition.MODERN).map { it to themeLabel(it) }
@@ -646,7 +651,7 @@ class SettingsActivity : Activity() {
             { v -> hsv[2] = v / 100f; applyHsv() }))
 
         root.addView(section("Layout"))
-        root.addView(settingRow("Number row", "Extra row on top",
+        root.addView(settingRow("Number row", "Extra row on top in modern styles (flat phone profiles use four rows)",
             Prefs.NUMBER_ROW, true))
         root.addView(labelText("Key height"))
         root.addView(segmented(listOf("Compact", "Normal", "Tall"),
@@ -712,8 +717,8 @@ class SettingsActivity : Activity() {
         })
         root.addView(flatButton("Preview sound") { previewKeySound() })
         root.addView(labelText("Sound pack"))
-        root.addView(segmented(
-            listOf("None", "Soft", "Mechanical", "Bubble"),
+        root.addView(radioList(
+            listOf("None", "Soft", "Mechanical", "Bubble", "Metro click"),
             Prefs.soundPack(prefs).ordinal) { i ->
             prefs.edit().putString(Prefs.SOUND_PACK,
                 SoundPack.values()[i].id).apply()
@@ -767,6 +772,9 @@ class SettingsActivity : Activity() {
         pv.nubEnabled = Prefs.cursorNub(prefs)
         pv.nubSide = Prefs.nubSide(prefs)
         pv.uiMode = Prefs.uiMode(prefs)
+        pv.archaeologyComma = Prefs.archaeologyComma(prefs)
+        pv.multipleLanguages = Prefs.enabledLanguages(prefs).size > 1
+        pv.spaceLangLabel = if (pv.multipleLanguages) Prefs.activeLanguage(prefs).displayName else null
         pv.toolbarStyle = Prefs.toolbarStyle(prefs)
         pv.spacebarMode = Prefs.spacebarMode(prefs)
         pv.metroAnim = Prefs.metroAnim(prefs)
@@ -1336,7 +1344,7 @@ class SettingsActivity : Activity() {
             includeFontPadding = true
         })
         root.addView(bodyText(
-            "Lumia Keyboard Reborn 1.1.14 · " + Edition.NAME + " Edition"))
+            "Lumia Keyboard Reborn 1.1.15 · " + Edition.NAME + " Edition"))
         root.addView(bodyText(if (Edition.MODERN)
             "Android 8 or newer. Whisper voice, inline autofill, " +
             "image paste, Material You, big dictionary."

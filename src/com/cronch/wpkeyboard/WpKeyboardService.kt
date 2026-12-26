@@ -343,6 +343,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     /** Switch active language: layout, dictionary, learned, voice. */
     private fun setLanguage(lang: KbLanguage) {
         if (lang == activeLang) return
+        sessionContext.clear()
         saveLearned()
         activeLang = lang
         val p = Prefs.get(this)
@@ -371,7 +372,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             v.nubSide = Prefs.nubSide(p)
             v.spaceDragEnabled = Prefs.spaceDrag(p)
             // No glide in password/email/no-suggestion fields.
-            v.swipeEnabled = Prefs.swipeTyping(p) && fieldAllowsSuggestions
+            val historical = Archaeology.active(Prefs.uiMode(p), Prefs.style(p))
+            v.swipeEnabled = Prefs.swipeTyping(p) && fieldAllowsSuggestions &&
+                (!historical || Archaeology.shapeWriting(Prefs.uiMode(p)))
             v.longPressDelayMs = Prefs.longPressDelayMs(p)
             v.numberRowEnabled = Prefs.numberRow(p)
             v.oneHand = Prefs.oneHand(p)
@@ -382,7 +385,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             v.enterKind = enterKind(enterAction, multiline)
             v.language = activeLang
             v.uiMode = Prefs.uiMode(p)
-            v.spacebarMode = Prefs.spacebarMode(p)
+            v.archaeologyComma = Prefs.archaeologyComma(p)
+            v.multipleLanguages = Prefs.enabledLanguages(p).size > 1
+            v.spacebarMode = if (historical) Archaeology.spaceMode(v.uiMode, v.multipleLanguages, Prefs.spacebarMode(p))
+                else Prefs.spacebarMode(p)
             v.toolbarStyle = Prefs.toolbarStyle(p)
             v.metroAnim = Prefs.metroAnim(p)
             v.unicodeEnabled = Prefs.unicodePanel(p)
@@ -399,6 +405,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             v.applyAdjustments(p)
         }
     }
+
+    private val sessionContext = LocalContextRanker()
+    private var contextLearningAllowed = false
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
@@ -433,6 +442,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         visibilityGuard.onInputStarted()
         val editorKey = (info?.packageName ?: "?") + "/" +
             (info?.fieldId ?: -1) + "/" + inputType
+        contextLearningAllowed = fieldAllowsSuggestions &&
+            ((info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0
+        if (editorKey != currentEditorKey || !contextLearningAllowed || !restarting) sessionContext.clear()
         val sameEditorAsHide = editorKey == editorKeyAtHide
         val sameEditor = restarting || sameEditorAsHide ||
             editorKey == currentEditorKey
@@ -546,6 +558,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onFinishInput() {
+        sessionContext.clear(); contextLearningAllowed = false
         Diag.log(this, "onFinishInput")
         visibilityGuard.onInputFinished()
         cancelRestoreChecks()
@@ -567,6 +580,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onUnbindInput() {
+        sessionContext.clear(); contextLearningAllowed = false
         Diag.log(this, "onUnbindInput")
         visibilityGuard.onInputFinished()
         cancelRestoreChecks()
@@ -1300,6 +1314,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         guardStaleComposing("suggestions")
         val p = Prefs.get(this)
         val v = view ?: return
+        v.nextTapHints = emptySet()
         if (!fieldAllowsSuggestions || !Prefs.suggestions(p)) {
             v.suggestions = emptyList()
             v.emojiSuggestions = emptyList()
@@ -1321,8 +1336,17 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         val before = textBefore()
         val word = typedWord()
+        val historical = Archaeology.active(Prefs.uiMode(p), Prefs.style(p))
+        val canLearnContext = historical && !isWp7Era(v.uiMode) && contextLearningAllowed && Prefs.learn(p)
+        if (!canLearnContext) sessionContext.clear()
+        val contextWords = if (historical) ((if (canLearnContext) sessionContext.suggest(before, word) else emptyList()) +
+            Archaeology.contextWords(v.uiMode, activeLang, before, word)).distinct().filter {
+                Profanity.predictionAllowed(it, Prefs.allowOffensive(p), Prefs.racialSlurPredictions(p))
+            }.take(3) else emptyList()
         if (word.isEmpty()) {
-            v.suggestions = emptyList(); v.emojiSuggestions = emptyList(); return
+            // After a completed tap-typed word, show only manual context candidates.
+            // Swipe alternatives above retain priority; no new learning or auto-commit.
+            v.suggestions = contextWords; v.emojiSuggestions = emptyList(); return
         }
         val list = activeWordList()
         val english = activeLang == KbLanguage.EN
@@ -1362,7 +1386,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val asciiFace = AsciiKeywords.face(word)
         val emojis = when {
             cronchEmoji != null -> listOf(cronchEmoji)
-            else -> EmojiKeywords.suggestions(word, Prefs.emojiSuggestions(p))
+            else -> EmojiKeywords.suggestions(word, Prefs.emojiSuggestions(p) &&
+                (!Archaeology.active(Prefs.uiMode(p), Prefs.style(p)) ||
+                    Archaeology.contextualEmoji(Prefs.uiMode(p))))
                 .ifEmpty { listOfNotNull(asciiFace) }
         }
         v.emojiSuggestions = emojis
@@ -1376,7 +1402,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             normal = (listOf(corrections.first(), word) +
                 normal.filter { it != corrections.first() && it != word })
         }
-        val merged = (cronchText + phrases + normal)
+        val merged = (cronchText + phrases + contextWords + normal)
             .distinctBy { it.lowercase() }.toMutableList()
         // +word add-to-dictionary entry when the word is unknown.
         val known = list?.contains(word) == true ||
@@ -1386,6 +1412,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             merged.add("+" + word)
         }
         v.suggestions = merged.take(12)
+        if (historical && !isWp7Era(v.uiMode))
+            v.nextTapHints = Archaeology.nextLetters(word, contextWords + completions)
     }
 
     private fun commit(text: String) {
@@ -1401,9 +1429,17 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val p = Prefs.get(this)
         if (' ' in word) return // phrases are not learned as one word
         if (!Prefs.learn(p) || !fieldAllowsSuggestions) return
-        if (activeWordList()?.contains(word) == true) return
         if (!Profanity.predictionAllowed(word, Prefs.allowOffensive(p),
                 Prefs.racialSlurPredictions(p))) return
+        val list = activeWordList()
+        if (list?.contains(word) == true) {
+            if (contextLearningAllowed && Archaeology.active(Prefs.uiMode(p), Prefs.style(p)) && !isWp7Era(Prefs.uiMode(p))) {
+                sessionContext.observe(textBefore(), word) { candidate ->
+                    list.contains(candidate) && Profanity.predictionAllowed(candidate, Prefs.allowOffensive(p), Prefs.racialSlurPredictions(p))
+                }
+            }
+            return
+        }
         learned.observe(word)
         saveLearned()
     }

@@ -106,7 +106,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     var theme: KbTheme = KbTheme.BLUE
         set(v) { field = v; invalidate() }
     var style: KbStyle = KbStyle.WP
-        set(v) { field = v; invalidate() }
+        set(v) { field = v; requestLayout(); invalidate() }
     var accent: Int = Accents.default
         set(v) { field = v; invalidate() }
     var keyHeightDp: Int = 56
@@ -145,6 +145,13 @@ class KeyboardView(ctx: Context) : View(ctx) {
             toolbarMenuOpen = false
             requestLayout(); invalidate()
         }
+    var archaeologyComma: Boolean = false
+        set(v) { field = v; requestLayout(); invalidate() }
+    var multipleLanguages: Boolean = false
+        set(v) { field = v; requestLayout(); invalidate() }
+    var nextTapHints: Set<Char> = emptySet()
+    private val archaeologyActive get() = Archaeology.active(uiMode, style)
+    private val effectiveNumberRow get() = numberRowEnabled && !archaeologyActive
     var spacebarMode: SpacebarMode = SpacebarMode.CURSOR
     var toolbarStyle: ToolbarStyle = ToolbarStyle.AUTO
         set(v) { field = v; toolbarMenuOpen = false; invalidate() }
@@ -423,7 +430,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         val night = (resources.configuration.uiMode and
             Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-        val key = "$theme|$night|$accent"
+        val key = "$theme|$night|$accent|$archaeologyActive|$uiMode"
         paletteCache?.let { if (paletteCacheKey == key) return it }
         val pal = computePalette()
         paletteCache = pal; paletteCacheKey = key
@@ -440,12 +447,19 @@ class KeyboardView(ctx: Context) : View(ctx) {
             0xFF2A4E7A.toInt(), 0xFF000D1A.toInt())
         // Stock pics: black bg/gaps, dark slate letter keys,
         // lighter slate function keys, white lowercase labels.
-        KbTheme.DARK -> Palette(Color.BLACK, 0xFF2E343B.toInt(),
+        KbTheme.DARK -> if (archaeologyActive && uiMode != KbUiMode.LUMIA) {
+            val face = if (isWp7Era(uiMode)) 0xFF303030.toInt() else 0xFF444444.toInt()
+            Palette(Color.BLACK, face, face, Color.WHITE, 0xFFCCCCCC.toInt(),
+                0xFF202020.toInt(), 0xFF202020.toInt())
+        } else Palette(Color.BLACK, 0xFF2E343B.toInt(),
             0xFF4A525C.toInt(), Color.WHITE, 0xFF9AA3AD.toInt(),
             0xFF3A4149.toInt(), Color.BLACK)
         // Kyle's photo: white key faces, light gray gaps/background,
         // dark labels, function keys on the gray, strip matches.
-        KbTheme.LIGHT -> Palette(0xFFD9D9D9.toInt(), Color.WHITE,
+        KbTheme.LIGHT -> if (archaeologyActive && uiMode != KbUiMode.LUMIA)
+            Palette(0xFFDDDDDD.toInt(), Color.WHITE, Color.WHITE,
+                0xFF181818.toInt(), 0xFF555555.toInt(), 0xFFBFBFBF.toInt(), 0xFFDDDDDD.toInt())
+        else Palette(0xFFD9D9D9.toInt(), Color.WHITE,
             0xFFD9D9D9.toInt(), 0xFF1A1A1A.toInt(), 0xFF666666.toInt(),
             0xFFBFBFBF.toInt(), 0xFFD9D9D9.toInt())
         // High contrast: black bg, white keys/strip, yellow
@@ -631,7 +645,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
         if (!swiping || swipePoints.size < 2) return
         strokePaint.color = effectiveAccent()
         strokePaint.alpha = 170
-        strokePaint.strokeWidth = dp(5f)
+        strokePaint.strokeWidth = if (archaeologyActive)
+            (contentW / GRID_UNITS * 0.13f).coerceIn(dp(3f), dp(7f)) else dp(5f)
         strokePaint.style = Paint.Style.STROKE
         strokePaint.strokeCap = Paint.Cap.ROUND
         strokePaint.strokeJoin = Paint.Join.ROUND
@@ -643,7 +658,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         canvas.drawPath(path, strokePaint)
         paint.color = effectiveAccent(); paint.alpha = 220
         val head = swipePoints.last()
-        canvas.drawCircle(head.x, head.y, dp(5f), paint)
+        if (!archaeologyActive) canvas.drawCircle(head.x, head.y, dp(5f), paint)
         paint.alpha = 255; strokePaint.alpha = 255
     }
 
@@ -801,19 +816,22 @@ class KeyboardView(ctx: Context) : View(ctx) {
 
     private fun alphaRows(): List<List<KeyDef>> {
         if (uiMode == KbUiMode.PC) return Layouts.pcRows(language)
+        if (archaeologyActive) return Archaeology.alpha(language, uiMode, multipleLanguages, emailField, archaeologyComma)
         // WP7 era: emoticon key on bottom row (non-flat layout),
         // no ENG slot, no mic. Other modes keep WP flat replica.
         val flat = isWpReplica() && !isWp7Era(uiMode)
         val base = Layouts.alphaFor(language, flat, emailField)
-        return if (numberRowEnabled)
+        return if (effectiveNumberRow)
             listOf(Layouts.numberRowFor(language)) + base else base
     }
 
     private val rows: List<List<KeyDef>>
         get() = when (page) {
             Page.ALPHA -> alphaRows()
-            Page.SYM -> if (isWpReplica()) Layouts.symbolsFlat else Layouts.symbols
-            Page.SYM2 -> if (isWpReplica()) Layouts.symbols2Flat else Layouts.symbols2
+            Page.SYM -> if (archaeologyActive) Archaeology.symbols(language, uiMode, multipleLanguages, emailField, archaeologyComma, false)
+                else if (isWpReplica()) Layouts.symbolsFlat else Layouts.symbols
+            Page.SYM2 -> if (archaeologyActive) Archaeology.symbols(language, uiMode, multipleLanguages, emailField, archaeologyComma, true)
+                else if (isWpReplica()) Layouts.symbols2Flat else Layouts.symbols2
             Page.NUMBER -> Layouts.numberPad
             else -> emptyList()
         }
@@ -839,23 +857,23 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private fun letterRowH(): Float =
         dp(baseRowDp()) * modeRowScale(uiMode) *
             if (uiMode == KbUiMode.PC) 0.82f
-            else if (numberRowEnabled) 0.90f else 1f
+            else if (effectiveNumberRow) 0.90f else 1f
     private fun numRowH(): Float = dp(baseRowDp()) * 0.60f
     private fun nubRowH(): Float =
         if (page == Page.ALPHA) letterRowH() else dp(baseRowDp())
     private fun nubNumExtra(): Float =
-        if (page == Page.ALPHA && numberRowEnabled) numRowH() else 0f
+        if (page == Page.ALPHA && effectiveNumberRow) numRowH() else 0f
 
     private fun rowHeight(index: Int): Float {
         val base = when {
             page == Page.ALPHA && uiMode == KbUiMode.PC && index < 2 ->
                 numRowH()
-            page == Page.ALPHA && numberRowEnabled && index == 0 -> numRowH()
+            page == Page.ALPHA && effectiveNumberRow && index == 0 -> numRowH()
             page == Page.ALPHA -> letterRowH()
             else -> dp(baseRowDp())
         }
         if (page != Page.ALPHA || uiMode == KbUiMode.PC) return base
-        val pct = rowHeightPcts[RowHeights.alphaRowId(index, numberRowEnabled)]
+        val pct = rowHeightPcts[RowHeights.alphaRowId(index, effectiveNumberRow)]
             ?: 100
         return base * RowHeights.clamp(pct) / 100f
     }
@@ -864,7 +882,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         val w = MeasureSpec.getSize(widthSpec)
         stripHeight = dp(adjStripDp.toFloat())
         val keysH = if (isPanel) {
-            letterRowH() * 4f + if (numberRowEnabled) numRowH() else 0f
+            letterRowH() * 4f + if (effectiveNumberRow) numRowH() else 0f
         } else rows.indices.sumOf { rowHeight(it).toDouble() }.toFloat()
         val naturalH = stripHeight + keysH + dp(6f) +
             dp(adjBottomDp.toFloat())
@@ -903,7 +921,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
         // Rebuild only when a geometry input changes; signature
         // covers size, page, mode, style, adjustments, overrides.
         val sig = "$width|$height|$page|$uiMode|$style|$oneHand|" +
-            "$numberRowEnabled|$language|$emailField|$keyHeightDp|" +
+            "$effectiveNumberRow|$language|$emailField|$keyHeightDp|" +
+            "$archaeologyActive|$archaeologyComma|$multipleLanguages|" +
             "$adjHeightPct|$adjGapDp|$adjBottomDp|$adjStripDp|" +
             "$adjSpaceWide|$nubSide|$stripHeight|" +
             "${keyOverrides.hashCode()}|${rowHeightPcts.hashCode()}"
@@ -936,7 +955,20 @@ class KeyboardView(ctx: Context) : View(ctx) {
         // even while dragging — the cursor moves, the nub does not.
         val (cx, cy) = nubAnchor(nubSide, contentX, contentW,
             stripHeight + dp(3f), nubRowH(), nubNumExtra())
-        nubCx = cx; nubCy = cy
+        if (archaeologyActive && uiMode == KbUiMode.LUMIA && !isPanel && page != Page.NUMBER) {
+            // Reference junction is between the first two letters of row three.
+            // Use real row heights; per-row height adjustments cannot detach the dot.
+            val keyRow = rows
+            val rowStart = keyRow[0].size + keyRow[1].size
+            val rowSize = keyRow[2].size
+            val leftIndex = rowStart + if (nubSide == NubSide.LEFT) 1 else rowSize - 3
+            val leftKey = rects.getOrNull(leftIndex)?.rect
+            val rightKey = rects.getOrNull(leftIndex + 1)?.rect
+            nubCx = if (leftKey != null && rightKey != null)
+                (leftKey.right + rightKey.left) / 2f
+            else Archaeology.nubBoundary(contentX, contentW, nubSide)
+            nubCy = stripHeight + dp(3f) + (0..2).sumOf { rowHeight(it).toDouble() }.toFloat()
+        } else { nubCx = cx; nubCy = cy }
     }
 
     /**
@@ -948,7 +980,9 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private fun addRow(rects: ArrayList<KeyRect>, row: List<KeyDef>,
                        y: Float, rowH: Float, grid: Boolean = false) {
         val gapDp = max(adjGapDp.toFloat(), modeKeyGapDp(uiMode) - 1f)
-        val gapX = dp(gapDp); val gapY = dp(gapDp + 1f)
+        val classicGap = if (archaeologyActive && grid && !isPanel)
+            contentW / GRID_UNITS * Archaeology.gapFraction(uiMode) else 0f
+        val gapX = max(dp(gapDp), classicGap); val gapY = max(dp(gapDp + 1f), classicGap)
         fun wOf(def: KeyDef): Float = if (!adjSpaceWide) def.weight else when (def.code) {
             Layouts.SPACE -> def.weight + 1.6f
             ",", "." -> max(0.55f, def.weight - 0.25f)
@@ -1012,7 +1046,9 @@ class KeyboardView(ctx: Context) : View(ctx) {
 
     private fun displayLabel(def: KeyDef): String = when (def.code) {
         Layouts.SPACE -> if (page == Page.NUMBER) "space"
-            else if (spaceCursorMode) "Cursor" else (spaceLangLabel ?: "")
+            else if (spaceCursorMode) "Cursor"
+            else if (archaeologyActive && uiMode != KbUiMode.LUMIA) "space"
+            else (spaceLangLabel ?: "")
         Layouts.SHIFT, Layouts.BACK, Layouts.EMOJI, Layouts.ENTER -> ""
         else -> keyLabelCase(def.label, def.code, shiftMode,
             language, uiMode)
@@ -1049,7 +1085,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         }
         // Metro turnstile: brief slide-in on page change.
         val animMs = System.currentTimeMillis() - pageChangedAtMs
-        if (metroAnim && animMs in 1..179) {
+        if (metroAnim && !archaeologyActive && animMs in 1..179) {
             val p = animMs / 180f
             canvas.save()
             canvas.translate((1f - p) * width * 0.06f, 0f)
@@ -1589,7 +1625,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
             }
             // Metro key-press tilt/scale: pressed face insets a
             // touch (scale feel) when animations are on.
-            val face = if (isPressed && metroAnim) RectF(
+            val face = if (isPressed && metroAnim && !archaeologyActive) RectF(
                 kr.rect.left + kr.rect.width() * 0.03f,
                 kr.rect.top + kr.rect.height() * 0.04f,
                 kr.rect.right - kr.rect.width() * 0.03f,
@@ -1649,7 +1685,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     // drawn (1.1.7: they collided at center).
                     if (def.code == Layouts.SPACE &&
                         spaceMarkVisible(spaceLangLabel, spaceCursorMode,
-                            isWpReplica())) {
+                            isWpReplica() && (!archaeologyActive || uiMode == KbUiMode.LUMIA))) {
                         // Small = mark at spacebar center, like the pics.
                         paint.color = pal.sub
                         canvas.drawRect(kr.rect.centerX() - dp(6f),
@@ -1679,6 +1715,17 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private fun drawNub(canvas: Canvas) {
         val r = dp(Adjust.nubRadiusDp(nubDragging, adjNubSizePct))
         val nubAlpha = Adjust.nubAlpha(adjNubOpacityPct)
+        val historicalNub = archaeologyActive && uiMode == KbUiMode.LUMIA
+        if (historicalNub) {
+            val g = Archaeology.nubGeometry(contentW / GRID_UNITS, adjNubSizePct)
+            val pal = palette()
+            paint.color = pal.bg; paint.alpha = nubAlpha
+            canvas.drawCircle(nubCx, nubCy, g.outer, paint)
+            paint.color = pal.key; paint.alpha = nubAlpha
+            canvas.drawCircle(nubCx, nubCy, g.inner, paint)
+            paint.color = effectiveAccent(); paint.alpha = nubAlpha
+            canvas.drawCircle(nubCx, nubCy, g.core, paint)
+        } else {
         // Dark ring around the small accent dot, like the stock pics.
         paint.color = Color.BLACK
         paint.alpha = (nubAlpha * 0.65f).toInt()
@@ -1700,6 +1747,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         // Accent dot.
         paint.color = effectiveAccent(); paint.alpha = nubAlpha
         canvas.drawCircle(nubCx, nubCy, r, paint)
+        }
         paint.alpha = 255; strokePaint.alpha = 255
         // Edge glow while edge-repeat is running.
         if (edgeDir != EdgeDir.NONE) {
@@ -1719,7 +1767,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
         // Four arrows while engaged (WP hold-to-engage). The
         // edge-repeat direction arrow highlights white + larger.
         if (nubDragging) {
-            val d = dp(26f); val a = dp(6f)
+            val d = if (historicalNub) contentW / GRID_UNITS * 0.62f else dp(26f)
+            val a = if (historicalNub) contentW / GRID_UNITS * 0.105f else dp(6f)
             fun arrow(cx: Float, cy: Float, dx: Float, dy: Float,
                       dir: EdgeDir) {
                 val hot = edgeDir == dir
@@ -2825,13 +2874,19 @@ class KeyboardView(ctx: Context) : View(ctx) {
     }
 
     // ---------- touch ----------
-    private fun keyAt(x: Float, y: Float): KeyRect? =
-        keyRects.firstOrNull { it.rect.contains(x, y) }
-            ?: keyRects.minByOrNull { kr ->
-                val dx = max(0f, max(kr.rect.left - x, x - kr.rect.right))
-                val dy = max(0f, max(kr.rect.top - y, y - kr.rect.bottom))
-                dx * dx + dy * dy
-            }?.takeIf { y >= stripHeight }
+    private fun keyAt(x: Float, y: Float, tapHint: Boolean = false): KeyRect? {
+        keyRects.firstOrNull { it.rect.contains(x, y) }?.let { return it }
+        val useHint = tapHint && archaeologyActive && !isWp7Era(uiMode) &&
+            page == Page.ALPHA && !passwordField && suggestionsEnabled
+        return keyRects.minByOrNull { kr ->
+            val dx = max(0f, max(kr.rect.left - x, x - kr.rect.right))
+            val dy = max(0f, max(kr.rect.top - y, y - kr.rect.bottom))
+            val dist = dx * dx + dy * dy
+            val hinted = useHint && dy == 0f &&
+                (kr.def.code.singleOrNull()?.let { it in nextTapHints } == true)
+            Archaeology.gapScore(dist, hinted, contentW / GRID_UNITS)
+        }?.takeIf { y >= stripHeight }
+    }
 
     private var lastBuzzMs = 0L
     private fun buzz() {
@@ -3136,7 +3191,9 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 }
                 if (nubShown &&
                     (page == Page.ALPHA || page == Page.SYM || page == Page.SYM2) &&
-                    nubHit(x, y, nubCx, nubCy, dp(Adjust.nubGrabRadiusDp(adjNubSizePct)))) {
+                    nubHit(x, y, nubCx, nubCy, if (archaeologyActive && uiMode == KbUiMode.LUMIA)
+                        Archaeology.nubGeometry(contentW / GRID_UNITS, adjNubSizePct).grab
+                        else dp(Adjust.nubGrabRadiusDp(adjNubSizePct)))) {
                     // Nub owns this touch from DOWN (1.1.4 P0):
                     // pending key/long-press/alternates cancelled,
                     // zero letter commits before engage, during
@@ -3168,7 +3225,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     handler.postDelayed(nubEngageRunnable, 120L)
                     invalidate(); return true
                 }
-                pressed = keyAt(x, y)
+                pressed = keyAt(x, y, tapHint = true)
                 pressed?.let { p ->
                     if (p.def.code == Layouts.BACK) { listener?.onKey(Layouts.BACK); buzz() }
                     handler.postDelayed(longPressRunnable, longPressDelayMs)

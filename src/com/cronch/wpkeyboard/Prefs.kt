@@ -74,6 +74,7 @@ object Prefs {
     const val SWIPE_TYPING = "swipe_typing"
     const val ADJ_CURSOR_SPEED = "adj_cursor_speed_pct"
     const val UI_MODE = "ui_mode" // lumia | wp8 | win8 | win8split | pc
+    const val ARCHAEOLOGY_COMMA = "archaeology_comma"
     const val SPACEBAR_MODE = "spacebar_mode" // cursor | move | language
     const val TOOLBAR_STYLE = "toolbar_style" // auto | modern | circles81
     const val METRO_ANIM = "metro_animations"
@@ -333,6 +334,7 @@ object Prefs {
 
     fun uiMode(p: SharedPreferences): KbUiMode =
         KbUiMode.fromId(p.getString(UI_MODE, KbUiMode.LUMIA.id))
+    fun archaeologyComma(p: SharedPreferences) = p.getBoolean(ARCHAEOLOGY_COMMA, false)
     fun spacebarMode(p: SharedPreferences): SpacebarMode =
         SpacebarMode.fromId(p.getString(SPACEBAR_MODE,
             SpacebarMode.CURSOR.id))

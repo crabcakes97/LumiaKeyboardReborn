@@ -30,11 +30,11 @@ build_edition() {
     local ed="$1" pkg label minsdk outfile
     if [ "$ed" = modern ]; then
         pkg="com.cronch.wpkeyboard"; label="Lumia Keyboard Reborn"
-        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.14.apk"
+        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.15.apk"
     else
         pkg="com.cronch.wpkeyboard.legacy"
         label="Lumia Keyboard Reborn Legacy"
-        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.14.apk"
+        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.15.apk"
     fi
     echo "== $ed edition ($pkg, minSdk $minsdk) =="
     local B="build/$ed"
@@ -74,7 +74,6 @@ PYEOF
         rm -rf "$B/res/layout" "$B/res/drawable-v29" \
             "$B/res/values/autofill_values.xml"
         sed -i \
-            -e "s/com.cronch.wpkeyboard.SettingsActivity/$pkg.SettingsActivity/" \
             -e 's/.*supportsInlineSuggestions.*/>/' \
             -e '/supportsSwitchingToNextInputMethod/d' \
             "$B/res/xml/method.xml"
@@ -109,6 +108,7 @@ PYEOF
         sed \
             -e "s/package=\"com.cronch.wpkeyboard\"/package=\"$pkg\"/" \
             -e "s/android:minSdkVersion=\"26\"/android:minSdkVersion=\"14\"/" \
+            -e 's/android:name="\./android:name="com.cronch.wpkeyboard./g' \
             -e "s/Lumia Keyboard Reborn\"/$label\"/g" \
             -e "s/com.cronch.wpkeyboard.clipimages/$pkg.clipimages/" \
             -e '/android.permission.INTERNET/d' \
@@ -196,7 +196,7 @@ case "${1:-all}" in
     modern) build_edition modern ;;
     legacy) build_edition legacy ;;
     all) build_edition modern; build_edition legacy
-         cp -f LumiaKeyboardReborn-Modern-1.1.14.apk \
-             LumiaKeyboardReborn-1.1.14.apk ;;
+         cp -f LumiaKeyboardReborn-Modern-1.1.15.apk \
+             LumiaKeyboardReborn-1.1.15.apk ;;
     *) echo "usage: $0 [modern|legacy|all]"; exit 1 ;;
 esac
