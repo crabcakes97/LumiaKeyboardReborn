@@ -2164,11 +2164,11 @@ fun pushRecentEmoji(recent: List<String>, emoji: String, cap: Int = 32): List<St
 /**
  * Emoji suggestions: typed keyword -> emoji for the strip end.
  * Exact match (case-insensitive), plus unambiguous prefix of 3+
- * letters. Original small map of common words; glyphs come from the
+ * letters. Curated offline keyword dictionary; glyphs come from the
  * system emoji font. Kyle: crunch -> chicken.
  */
 object EmojiKeywords {
-    val map: Map<String, String> = mapOf(
+    private val original: Map<String, String> = mapOf(
         "chicken" to "🐔", "cronch" to "🐔", "crunch" to "🐔", "hen" to "🐔",
         "rooster" to "🐓", "egg" to "🥚", "eggs" to "🥚", "chick" to "🐤",
         "fire" to "🔥", "hot" to "🔥", "lit" to "🔥", "flame" to "🔥",
@@ -2235,16 +2235,657 @@ object EmojiKeywords {
         "truck" to "🛻", "tesla" to "🚗", "gas" to "⛽", "road" to "🛣️"
     )
 
+    // Curated offline aliases, grouped by emoji. Original mappings win on
+    // conflicts to preserve familiar behavior (especially CRONCH).
+    private val expanded = """
+        😀 grin grinning cheerful delighted
+        😃 excited excitement
+        😄 smiling joyful joy
+        😆 giggle giggling laughter hilarious
+        😂 laughing lmao rofl lolol haha hahaha
+        🤣 rolling hysterical
+        🥹 grateful touched emotional
+        🥲 bittersweet relieved
+        🙃 upside irrational sarcasm sarcastic
+        🫠 melt melting awkward
+        🥰 adore adored affectionate affection
+        😍 crush obsessed hearteyes
+        🤩 starstruck amazed amazing
+        😘 kisses kissing smooch
+        😚 smooches
+        😋 yummy delicious tasty
+        😛 tongue
+        😜 silly goofy
+        🤪 crazy wild zany
+        🤗 hug hugs hugging embrace
+        🤭 giggled oops
+        🫣 peeking peek
+        🤫 shush silence quiet
+        🤔 thinking thoughtful pondering curious
+        🫡 salute saluting respect
+        🤐 zipped secret
+        🤨 skeptical suspicious
+        😐 neutral meh
+        😑 expressionless
+        😶 speechless mute
+        😏 smirk smirking smug
+        🙄 eyeroll whatever
+        😬 cringe cringing nervous
+        😮 surprise surprised
+        😯 startled
+        😳 blushing blush embarrassed
+        😱 shocked shock scream screaming
+        😰 anxious anxiety sweating
+        😥 disappointed
+        😢 tears tear sadness unhappy
+        😭 crying sobbing sob cried
+        😔 pensive regret
+        😪 exhausted drowsy
+        🤤 drool drooling
+        😴 sleeping bedtime asleep nap snooze
+        🤧 sneeze sneezing allergies
+        🤒 fever ill sickness
+        🤕 injured bandage injury
+        🤢 nauseous nausea sickly
+        🤮 vomit vomiting puke
+        🥵 overheating sweaty
+        🥶 freezing frozen cold chilly
+        🥴 woozy dizzy
+        😵‍💫 confused confusion
+        🤯 mindblown blown
+        🤠 cowboy cowgirl yeehaw
+        🥳 celebrate celebrating celebration congratulations congrats festive
+        🥸 disguise
+        😎 sunglasses swag stylish
+        🤓 nerd geek nerdy
+        🧐 inspect monocle
+        🫤 unsure uncertain
+        🥺 pleading pleaseee
+        😞 dejected
+        😟 worried worry
+        😩 weary
+        😤 frustrated frustration huff
+        😡 pissed furious rage angry
+        🤬 cursing swearing
+        😇 innocent halo
+        👋 waving goodbye greetings hey
+        🤝 handshake agreement deal
+        ✌️ victory peaceout
+        🤞 fingerscrossed luck
+        🫶 appreciation hearthands
+        🙌 hooray yay yippee
+        👏 applause bravo clapping
+        🙏 thankful gratitude praying thankyou
+        👍 awesome approval approve thumbsup
+        👎 dislike disapprove
+        👌 okay alright
+        ✊ solidarity fist
+        🖖 vulcan spock
+        🤙 shaka aloha
+        👈 left
+        👉 right
+        👆 upwards
+        👇 downwards
+        ❤️ hearts loving beloved
+        💖 sparklingheart
+        💕 romance romantic
+        💔 heartbreak heartbroken breakup
+        💞 affection
+        💘 cupid
+        💌 valentine valentines loveletter
+        🩷 pinkheart
+        💜 purpleheart
+        💙 blueheart
+        🖤 blackheart
+        🤍 whiteheart
+        💚 greenheart
+        🐔 chickens hens poultry
+        🐓 roosters cockerel
+        🐣 hatching hatch hatchling
+        🐥 chicks hatchlings
+        🐧 penguins waddle
+        🦀 crabs crustacean crabby
+        🦞 lobster lobsters
+        🦐 prawns prawn
+        🦑 squid squids calamari
+        🐙 octopi
+        🪼 jellyfish
+        🦪 oyster oysters
+        🦭 seal seals
+        🦦 otter otters
+        🦫 beaver beavers
+        🦥 sloth sloths
+        🦔 hedgehog hedgehogs
+        🦝 raccoon raccoons
+        🦨 skunk
+        🐿️ squirrel squirrels
+        🐇 rabbit rabbits bunny bunnies
+        🐈 cats kitten kittens feline
+        🐕 dogs puppies canine
+        🐩 poodle
+        🐭 mouse mice
+        🐀 rat rats
+        🐹 hamster
+        🐨 koala
+        🐻 bears
+        🐼 pandas
+        🐯 tigers
+        🦁 lions
+        🐺 wolves
+        🦊 foxes
+        🐮 cattle cows
+        🐷 pigs piggy
+        🐑 sheep lamb
+        🐐 goat goats
+        🐴 horses pony
+        🐎 racinghorse
+        🫏 donkey
+        🐘 elephants
+        🦒 giraffe giraffes
+        🦓 zebra zebras
+        🦏 rhinoceros rhino
+        🦛 hippo hippopotamus
+        🦘 kangaroo
+        🦙 llama alpaca
+        🐪 camel
+        🦬 bison
+        🦌 deer
+        🦄 unicorn unicorns
+        🐉 dragon dragons
+        🦕 dinosaur dinosaurs
+        🦖 trex
+        🐊 crocodile alligator
+        🐍 snakes serpent
+        🐢 turtles tortoise
+        🦎 lizard gecko
+        🐸 frogs
+        🐳 whales
+        🐬 dolphin dolphins
+        🐠 tropicalfish
+        🐡 pufferfish
+        🦈 sharks
+        🐚 shell seashell
+        🪸 coral reef
+        🦆 ducks duckling
+        🦢 swan
+        🪿 goose geese
+        🦩 flamingo
+        🦜 parrot parrots
+        🦚 peacock
+        🦃 turkey
+        🦅 eagles
+        🦉 owls
+        🦇 bat bats
+        🕊️ dove
+        🪶 feather feathers
+        🐝 bees bumblebee
+        🦋 butterflies
+        🐛 caterpillar bug bugs
+        🪲 beetle
+        🪰 fly flies
+        🦟 mosquito
+        🦗 cricket grasshopper
+        🐜 ants
+        🕸️ cobweb web
+        🦂 scorpion scorpions
+        🐌 snails
+        🐾 paws paw pawprint
+        🌱 seedling sprout
+        🌿 herbs herb
+        🍀 clover lucky
+        🌵 cactus cacti
+        🌴 palm palms
+        🌲 pine evergreen
+        🌳 forest woods trees
+        🍁 maple autumn
+        🍂 leaves foliage
+        🍄 mushroom mushrooms
+        🌻 sunflower sunflowers
+        🌷 tulip tulips
+        🌺 hibiscus
+        🌼 daisy daisies blossom
+        💐 bouquet
+        🪷 lotus
+        🌾 wheat grain
+        🪴 plant plants gardening
+        🪵 wood log lumber
+        🪨 stone boulder
+        🗿 statue moais
+        ⛰️ mountain mountains
+        🏔️ summit
+        🌋 volcano eruption
+        🏜️ desert
+        🏝️ island islands
+        🌊 waves tsunami
+        💧 droplet droplets
+        ☔ umbrella
+        🌧️ raining rainy drizzle
+        ⛈️ storm thunder thunderstorm
+        ⚡ lightning electricity
+        🌪️ tornado
+        🌫️ fog foggy mist
+        🌁 foggybridge
+        🌨️ snowing snowfall
+        ⛄ snowman
+        🧊 ice
+        🔥 flames burning heated
+        🌞 sunshine sunny
+        🌛 crescent
+        🌕 fullmoon
+        🌌 galaxy milkyway
+        ✨ shiny glittering twinkle magic magical
+        ⭐ stars starlight
+        🌟 glowing brilliant
+        ☄️ meteor
+        🪐 saturn planets
+        🍇 grapes grape
+        🍉 melon
+        🍈 cantaloupe
+        🍍 pineapple pineapples
+        🥭 mango mangoes
+        🥝 kiwi
+        🫐 blueberries blueberry
+        🍓 strawberries
+        🍒 cherries
+        🍎 apples
+        🍐 pear pears
+        🍌 bananas
+        🍋 lemons lemonade
+        🍊 tangerine oranges
+        🥑 avocado avocados
+        🍅 tomato tomatoes
+        🥕 carrot carrots
+        🥔 potato potatoes
+        🍠 yam
+        🌽 corn maize
+        🥦 broccoli
+        🥬 lettuce greens
+        🥒 cucumber cucumbers
+        🫑 pepper peppers
+        🧅 onion onions
+        🧄 garlic
+        🌶️ chili chilli spicy
+        🫘 beans
+        🥜 peanuts peanut
+        🌰 chestnut
+        🥐 croissant
+        🥨 pretzel
+        🥯 bagel
+        🧇 waffle waffles
+        🥞 pancake pancakes
+        🥖 baguette
+        🍞 toast
+        🥖 frenchbread
+        🧀 cheesy
+        🍳 cooking friedegg
+        🍗 drumstick tenders rotisserie
+        🥓 bacon
+        🍖 meat barbecue bbq
+        🌭 hotdog
+        🍔 burgers hamburger cheeseburger
+        🍟 frenchfries chips
+        🍕 pizzas
+        🥪 sandwich sandwiches
+        🌮 tacos
+        🌯 burrito burritos wrap
+        🫔 tamale
+        🥗 salad
+        🥙 pita
+        🍜 ramen noodles
+        🍝 pasta spaghetti
+        🍲 soup stew
+        🍛 curry
+        🍚 rice
+        🍙 onigiri
+        🍣 sushi
+        🍤 friedshrimp
+        🥟 dumpling dumplings
+        🍱 bento
+        🧆 falafel
+        🍿 popcorn
+        🍩 donuts doughnut doughnuts
+        🍪 cookies
+        🧁 cupcake cupcakes
+        🎂 birthdays birthdaycake
+        🍰 cheesecake dessert shortcake
+        🥧 pie pies
+        🍦 icecream cone
+        🍨 sundae
+        🍧 shavedice
+        🍫 chocolatey
+        🍬 sweets candies
+        🍭 lollipop
+        🍮 pudding
+        🥤 soda cola softdrink
+        🧋 boba bubbletea
+        ☕ coffees espresso latte cappuccino mocha
+        🍵 matcha
+        🧃 juice
+        🥛 milky
+        🍹 cocktail
+        🍺 beers
+        🥂 cheers
+        🍽️ dining meal
+        🍴 fork utensil utensils
+        🥄 spoon
+        🧂 salt salty seasoning
+        🧈 butter
+        🏀 hoops basketballs
+        ⚽ footballs soccerball
+        ⚾ baseballs
+        🏐 volleyball
+        🏈 nfl touchdown
+        🏉 rugby
+        🥎 softball
+        🎱 billiards pool
+        🏓 pingpong
+        🏸 badminton
+        🥊 boxing
+        🥋 karate judo
+        🏒 hockey
+        🏏 cricketbat
+        🛹 skateboard skateboarding
+        🛼 rollerskate rollerskating
+        🏂 snowboard snowboarding
+        ⛷️ ski skiing
+        🏄 surfing surfer
+        🏊 swim swimming
+        🏃 run running runner
+        🚴 cycling cyclist
+        🏋️ lifting weightlifting
+        🧘 yoga meditation
+        🎣 fishing
+        🎯 dart target
+        🎮 controller videogame videogames console
+        🕹️ joystick arcade
+        🎲 dice boardgame
+        🧩 puzzle puzzles
+        ♟️ chess
+        🏆 champion championship winner winning
+        🥇 gold firstplace
+        🥈 silver secondplace
+        🥉 bronze thirdplace
+        🎵 songs melody tunes
+        🎶 notes musicnotes
+        🎧 headphone earbuds earphones listening audiophile
+        🔊 bass subwoofer speaker loud volume
+        🎸 guitars guitarist riff
+        🎹 synth synthesizer keys pianist
+        🥁 drum drummer percussion
+        🎷 saxophone jazz
+        🎺 trumpet
+        🎻 violin
+        🪕 banjo
+        🪗 accordion
+        🎤 microphone singing karaoke vocals
+        🎼 score sheetmusic
+        🎬 film cinema
+        🎞️ movieclip footage
+        📽️ projector
+        📸 screenshot photos photograph
+        🎨 art artwork painter painting
+        🖌️ paintbrush brush
+        🧵 thread sewing
+        🪡 needle
+        🧶 yarn knitting
+        🎭 theater theatre drama
+        🎪 circus carnival
+        🎟️ ticket tickets
+        🎫 admission
+        🎉 confetti celebration
+        🎊 confettiball
+        🎁 presents present gifts
+        🎈 balloons
+        🎄 christmas xmas
+        🎃 halloween pumpkin
+        🎆 fireworks
+        🧨 firecracker
+        🧧 redenvelope
+        🥳 partying
+        🚗 cars automobile driving
+        🚕 taxi cab
+        🚌 bus buses
+        🚎 trolley
+        🚐 van
+        🏎️ racecar racing
+        🛻 pickup trucks
+        🚚 delivery moving
+        🚛 lorry
+        🚜 tractor tractors
+        🏍️ motorcycle motorbike
+        🛵 scooter moped
+        🚲 bicycle biking
+        🚂 locomotive
+        🚆 trains railway
+        🚇 subway metro
+        🚉 station
+        ✈️ airplane aircraft flying flight
+        🛫 takeoff depart departure
+        🛬 landing arrival
+        🚁 helicopter
+        🚀 rockets launch spaceship
+        🛰️ satellite satellites
+        🛸 ufo
+        ⛵ sailboat sailing
+        🚢 ship cruise
+        🛶 canoe kayak
+        ⚓ anchor
+        ⛽ fuel gasoline
+        🚦 traffic
+        🗺️ map maps
+        🧭 compass directions
+        🧳 luggage suitcase travel vacation holiday
+        🏠 houses
+        🏡 garden
+        🏢 office workplace building
+        🏭 factory foundry industrial
+        🏥 hospital
+        🏨 hotel
+        🏪 store shop
+        🏫 university campus
+        🏛️ museum
+        🏰 castle
+        🏖️ beaches seaside
+        🏕️ camping campsite camp
+        ⛺ tent
+        🏙️ city downtown
+        🌆 sunset skyline
+        🌃 citynight
+        🌉 bridge
+        🗽 liberty
+        🗼 tower
+        📱 mobile cellphone smartphone lumia
+        💻 laptop notebook pc computers
+        🖥️ desktop monitor display
+        🖨️ printer printing
+        🖱️ trackpad
+        ⌨️ keyboards typing
+        💾 floppy save saving
+        💿 disc cd
+        📀 dvd
+        📷 photography cameras
+        📹 video recording webcam
+        📺 television
+        📻 radio
+        📡 antenna signal wireless
+        🔋 batteries charging charge
+        🔌 plug charger cable
+        💡 lightbulb ideas
+        🔦 flashlight torch
+        ⚙️ settings configuration config gears
+        🛠️ tools toolkit repair fixing
+        🔧 wrench spanner
+        🔨 hammering
+        🪛 screwdriver
+        🔩 bolt nut screw
+        🧰 toolbox
+        🧪 testtube experiment experiments labs laboratory
+        🧬 dna genetics
+        🔬 microscope microscopy
+        🔭 telescope astronomy
+        🧲 magnet magnetic
+        🧮 calculator abacus
+        📚 library books reading
+        📖 read textbook
+        📝 notes writing memo
+        ✏️ pencils edit
+        🖊️ pen
+        📋 clipboard copy paste
+        📎 paperclip attach attachment
+        ✂️ scissors cutting
+        📏 ruler measure
+        📁 folder folders directory
+        📂 openfolder
+        🗂️ files file organizer
+        🗃️ archive archives
+        🗑️ trash delete garbage recyclebin
+        📦 package parcel box packages shipping
+        ✉️ email mail envelope
+        📩 message messaging inbox
+        📮 mailbox postbox
+        📰 news newspaper
+        🗞️ headlines
+        📅 calendar date appointment
+        🗓️ schedule
+        ⏰ alarm wakeup
+        ⏱️ stopwatch timer
+        ⏳ hourglass waiting
+        ⌚ smartwatch watches
+        🔔 notification notifications bells
+        🔕 silent silenced
+        🔍 search find lookup magnifyingglass
+        🔓 unlock unlocked
+        🔒 locked password privacy secure
+        🔐 security encryption
+        🔑 keys
+        🧹 broom cleaning sweeping
+        🧽 sponge
+        🧼 soap washing
+        🫧 bubbles bubble
+        🧴 lotion shampoo
+        🪥 toothbrush brushing
+        🪒 shaving razor
+        🛁 bath bathtub
+        🚿 shower
+        🧻 toiletpaper tissue
+        🛏️ bed beds
+        🛋️ couch sofa
+        🪑 chair seat
+        🚪 door
+        🪞 mirror
+        🪟 window windows
+        🧸 teddy teddybear plush
+        👕 shirt tshirt
+        👖 jeans pants
+        🧥 jacket coat
+        🧣 scarf
+        🧤 gloves
+        🧦 socks
+        👟 sneakers trainers
+        🥾 boots boot
+        👗 dresses
+        👚 blouse
+        👜 purse handbag
+        🎒 backpack
+        🕶️ shades
+        💄 lipstick makeup
+        💅 nails manicure fashion
+        💈 barber haircut
+        💍 wedding engagement
+        🧢 cap baseballcap
+        🎀 ribbon ribbons coquette
+        👑 royalty royal
+        💎 gems gemstone
+        💰 wealth savings
+        💵 dollars bills
+        🪙 coin coins
+        💳 creditcard debitcard card payment
+        🧾 receipt invoice
+        💸 spending expenses expensive
+        📈 increasing growth trending
+        📉 decreasing decline
+        📊 statistics chart graphs analytics
+        ✅ success passed verified done correct
+        ❌ failed incorrect error wrong
+        ⚠️ caution alert attention
+        ℹ️ info information
+        ⭐ favorite favorites
+        ❤️ favoriteheart
+        🔁 repeat loop replay
+        🔄 refresh reload sync
+        🔀 shuffle
+        ▶️ play start
+        ⏸️ pause
+        ⏹️ stopped
+        ⏩ fastforward
+        ⏪ rewind
+        🔇 muted mute
+        📶 wifi reception
+        ♻️ recycle recycling
+        🆕 new
+        🆓 free
+        🆗 okay
+        🆒 cool
+        🆙 update upgrade
+        💯 flawless accurate accuracy
+        🏳️ whiteflag surrender
+        🇺🇸 america usa american
+        🇨🇳 china chinese
+        🇨🇦 canada canadian
+        🇬🇧 britain british uk
+        🇯🇵 japan japanese
+        🇰🇷 korea korean
+        🇩🇪 germany german
+        🇫🇷 france french
+        🇪🇸 spain spanish
+        🇮🇹 italy italian
+        🇲🇽 mexico mexican
+        🇧🇷 brazil brazilian
+        🇮🇳 india indian
+        🇦🇺 australia australian
+        🐔 gallina pollo poulet poule huhn 鸡 鸡肉
+        🐱 gato chat katze 猫
+        🐶 perro chien hund 狗
+        ❤️ amor amour liebe 爱
+        🔥 fuego feu feuer 火
+        🦀 cangrejo crabe krabbe 螃蟹
+        🐧 pingüino pingouin pinguin 企鹅
+        ☕ cafe café kaffee 咖啡
+        😄 feliz heureux glücklich 开心
+        😢 triste traurig 难过
+        👋 hola bonjour hallo 你好
+        🗿 石像
+    """.trimIndent().lineSequence().filter { it.isNotBlank() }.flatMap { line ->
+        val parts = line.trim().split(Regex("\\s+"))
+        parts.drop(1).asSequence().map { it to parts[0] }
+    }.toMap()
+
+    val map: Map<String, String> = expanded + original
+
+    // Precompute only unambiguous prefixes. Synonyms sharing a single
+    // emoji count as one result; conflicting prefixes remain silent.
+    private val prefixes: Map<String, String> by lazy {
+        val candidates = HashMap<String, String>()
+        val ambiguous = HashSet<String>()
+        for ((keyword, emoji) in map) {
+            for (length in 3 until keyword.length) {
+                val prefix = keyword.substring(0, length)
+                if (prefix in ambiguous) continue
+                val existing = candidates[prefix]
+                if (existing != null && existing != emoji) {
+                    candidates.remove(prefix)
+                    ambiguous.add(prefix)
+                } else candidates[prefix] = emoji
+            }
+        }
+        candidates
+    }
+
     /** Emoji for a typed word, or empty. Toggle/field checks are caller's. */
     fun suggestions(word: String, enabled: Boolean): List<String> {
         if (!enabled || word.isEmpty()) return emptyList()
         val w = word.lowercase()
-        map[w]?.let { return listOf(it) }
-        if (w.length >= 3) {
-            val hits = map.keys.filter { it.startsWith(w) }
-            if (hits.size == 1) return listOf(map.getValue(hits[0]))
-        }
-        return emptyList()
+        return listOfNotNull(map[w] ?: prefixes[w])
     }
 }
 

@@ -101,15 +101,12 @@ object EmojiData {
     ).distinct()
 
     /**
-     * WP Anniversary order: Favorites (recents, handled by view) is
-     * category 0 in the view; these are the 8 bar categories after
-     * abc: Favorites, Smileys and Animals, People, Celebrations and
-     * Objects, Food and Plants, Transportation and Places, Symbols,
-     * ASCII emoticons. View prepends Favorites.
+     * Anniversary-inspired order, with Animals and Nature split out.
+     * The view prepends Favorites and retains the bottom ABC return key.
      */
     val categories: List<Category> = listOf(
-        Category("smileys_animals", "Smileys and Animals",
-            (smileys + animals).distinct()),
+        Category("smileys", "Smileys", smileys),
+        Category("animals_nature", "Animals and Nature", animals),
         Category("people", "People", people),
         Category("celebrations_objects", "Celebrations and Objects",
             (activities + objects).distinct()),
@@ -118,6 +115,11 @@ object EmojiData {
         Category("symbols", "Symbols", (symbols + flags).distinct()),
         Category("ascii", "ASCII emoticons", asciiFaces)
     )
+
+    /** Shared order for every keyboard profile. The bottom abc key returns to letters. */
+    val sectionIds: List<String> = listOf("favorites") + categories.map { it.id }
+    fun tabCount(flat: Boolean): Int = sectionIds.size + if (flat) 1 else 0
+    fun tabSection(index: Int): Int? = index.takeIf { it in sectionIds.indices }
 
     /** True for the ASCII emoticons category (text faces, not glyphs). */
     fun isAsciiCategory(indexAfterFavorites: Int): Boolean =

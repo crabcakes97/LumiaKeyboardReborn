@@ -1932,29 +1932,23 @@ class KeyboardView(ctx: Context) : View(ctx) {
         // Bottom/top category bar: tap jumps, current highlighted.
         val tabs = emojiTabsRect()
         if (isWpReplica()) {
-            val cells = sections.size + 2
+            val cells = EmojiData.tabCount(true)
             val cellW = tabs.width() / cells
             for (i in 0 until cells) {
                 val r = RectF(tabs.left + i * cellW + dp(1f), tabs.top + dp(1f),
                     tabs.left + (i + 1) * cellW - dp(1f), tabs.bottom - dp(1f))
-                val selected = i in 1..sections.size && current == i - 1
+                val selected = EmojiData.tabSection(i) == current
                 paint.color = if (selected) effectiveAccent() else pal.func
                 canvas.drawRect(r, paint)
                 val fg = if (selected) Color.WHITE else pal.text
                 when (i) {
-                    0 -> {
-                        textPaint.color = fg; textPaint.textSize = dp(14f)
-                        val cy = r.centerY() -
-                            (textPaint.descent() + textPaint.ascent()) / 2
-                        canvas.drawText("abc", r.centerX(), cy, textPaint)
-                    }
                     cells - 1 -> drawBackspaceIcon(canvas, r, fg)
-                    else -> drawCategoryIcon(canvas, i - 1, r.centerX(),
+                    else -> drawCategoryIcon(canvas, i, r.centerX(),
                         r.centerY(), dp(9f), fg)
                 }
             }
         } else {
-            val tabW = tabs.width() / sections.size
+            val tabW = tabs.width() / EmojiData.tabCount(false)
             for (i in sections.indices) {
                 val r = RectF(tabs.left + i * tabW, tabs.top,
                     tabs.left + (i + 1) * tabW, tabs.bottom)
@@ -2829,23 +2823,31 @@ class KeyboardView(ctx: Context) : View(ctx) {
 
     private fun drawCategoryIcon(canvas: Canvas, cat: Int, cx: Float, cy: Float,
                                  r: Float, color: Int) {
-        // Anniversary bar: Favorites clock, Smileys and Animals,
-        // People, Celebrations and Objects, Food and Plants,
-        // Transportation and Places, Symbols heart, ASCII ;-)
+        // The same category identifiers drive both layouts and touch handling.
         iconStroke(color)
-        when (cat) {
-            0 -> {
+        when (EmojiData.sectionIds.getOrNull(cat)) {
+            "favorites" -> {
                 canvas.drawCircle(cx, cy, r, strokePaint)
                 canvas.drawLine(cx, cy, cx, cy - r * 0.6f, strokePaint)
                 canvas.drawLine(cx, cy, cx + r * 0.45f, cy, strokePaint)
             }
-            1 -> drawSmileyIcon(canvas, cx, cy, r, color)
-            2 -> {
+            "smileys" -> drawSmileyIcon(canvas, cx, cy, r, color)
+            "animals_nature" -> { // paw, drawn with the original icon style
+                canvas.drawOval(RectF(cx - r * 0.52f, cy + r * 0.05f,
+                    cx + r * 0.52f, cy + r * 0.82f), strokePaint)
+                for (toe in 0..3) {
+                    val tx = cx + (toe - 1.5f) * r * 0.49f
+                    val ty = cy - if (toe == 0 || toe == 3) r * 0.36f else r * 0.65f
+                    canvas.drawOval(RectF(tx - r * 0.19f, ty - r * 0.23f,
+                        tx + r * 0.19f, ty + r * 0.23f), strokePaint)
+                }
+            }
+            "people" -> {
                 canvas.drawCircle(cx, cy - r * 0.45f, r * 0.42f, strokePaint)
                 canvas.drawArc(RectF(cx - r * 0.85f, cy - r * 0.1f,
                     cx + r * 0.85f, cy + r * 1.15f), 180f, 180f, false, strokePaint)
             }
-            3 -> { // gift box
+            "celebrations_objects" -> { // gift box
                 canvas.drawRect(cx - r * 0.8f, cy - r * 0.2f,
                     cx + r * 0.8f, cy + r * 0.9f, strokePaint)
                 canvas.drawRect(cx - r * 0.95f, cy - r * 0.55f,
@@ -2854,7 +2856,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 canvas.drawCircle(cx - r * 0.35f, cy - r * 0.8f, r * 0.28f, strokePaint)
                 canvas.drawCircle(cx + r * 0.35f, cy - r * 0.8f, r * 0.28f, strokePaint)
             }
-            4 -> { // apple/food
+            "food_plants" -> { // apple/food
                 canvas.drawCircle(cx - r * 0.38f, cy + r * 0.25f, r * 0.55f, strokePaint)
                 canvas.drawCircle(cx + r * 0.38f, cy + r * 0.25f, r * 0.55f, strokePaint)
                 canvas.drawPath(Path().apply {
@@ -2862,12 +2864,12 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     quadTo(cx + r * 0.1f, cy - r * 0.7f, cx + r * 0.45f, cy - r * 0.95f)
                 }, strokePaint)
             }
-            5 -> canvas.drawPath(Path().apply { // plane
+            "transport_places" -> canvas.drawPath(Path().apply { // plane
                 moveTo(cx - r, cy + r * 0.6f); lineTo(cx + r, cy - r * 0.9f)
                 lineTo(cx + r * 0.25f, cy + r * 0.95f); lineTo(cx - r * 0.1f, cy + r * 0.25f)
                 close()
             }, strokePaint)
-            6 -> { // heart (Symbols)
+            "symbols" -> { // heart (Symbols)
                 val path = Path().apply {
                     moveTo(cx, cy + r * 0.85f)
                     cubicTo(cx - r * 1.25f, cy, cx - r * 0.75f, cy - r * 1.05f,
@@ -3772,21 +3774,12 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     .coerceAtMost(model.maxScroll(grid.height())))
                 buzz()
             }
-            if (isWpReplica()) {
-                val cells = sections.size + 2
-                val idx = ((x - tabs.left) / (tabs.width() / cells)).toInt()
-                    .coerceIn(0, cells - 1)
-                when (idx) {
-                    0 -> { page = Page.ALPHA; buzz() }
-                    cells - 1 -> { listener?.onKey(Layouts.BACK); buzz() }
-                    else -> jump(idx - 1)
-                }
-            } else {
-                val idx = ((x - tabs.left) /
-                    (tabs.width() / sections.size)).toInt()
-                    .coerceIn(0, sections.size - 1)
-                jump(idx)
-            }
+            val cells = EmojiData.tabCount(isWpReplica())
+            val idx = ((x - tabs.left) / (tabs.width() / cells)).toInt()
+                .coerceIn(0, cells - 1)
+            val section = EmojiData.tabSection(idx)
+            if (section != null) jump(section)
+            else if (isWpReplica()) { listener?.onKey(Layouts.BACK); buzz() }
             invalidate(); return
         }
         panelScrollStart = emojiScroll

@@ -362,7 +362,7 @@ fun main(args: Array<String>) {
     check("learned clear", lw.learnedCount == 0)
 
     // ---- Emoji data ----
-    check("emoji anniversary categories 7 + favorites", EmojiData.categories.size == 7)
+    check("emoji categories 8 + favorites", EmojiData.categories.size == 8)
     check("emoji categories non-empty", EmojiData.categories.all { it.emojis.isNotEmpty() })
     check("emoji no dupes in category",
         EmojiData.categories.all { it.emojis.toSet().size == it.emojis.size })
@@ -698,7 +698,15 @@ fun main(args: Array<String>) {
     check("emoji fire", EmojiKeywords.suggestions("fire", true) == listOf("🔥"))
     check("emoji unknown none", EmojiKeywords.suggestions("zxqwv", true).isEmpty())
     check("emoji toggle off none", EmojiKeywords.suggestions("crunch", false).isEmpty())
-    check("emoji map broad", EmojiKeywords.map.size > 200)
+    check("emoji map broad", EmojiKeywords.map.size > 1000)
+    check("emoji expanded everyday aliases", EmojiKeywords.suggestions("lobster", true) == listOf("🦞") &&
+        EmojiKeywords.suggestions("clipboard", true) == listOf("📋") &&
+        EmojiKeywords.suggestions("hugs", true) == listOf("🤗"))
+    check("emoji prefix same glyph aliases", EmojiKeywords.suggestions("pengu", true) == listOf("🐧"))
+    check("emoji ambiguous prefix suppressed", EmojiKeywords.suggestions("car", true) == listOf("🚗") &&
+        EmojiKeywords.suggestions("sta", true).isEmpty())
+    check("emoji non-English exact alias", EmojiKeywords.suggestions("螃蟹", true) == listOf("🦀") &&
+        EmojiKeywords.suggestions("perro", true) == listOf("🐶"))
     check("crunch strip CRONCH plus emoji slot",
         stripSuggestions(wl.corrections("crunch"), listOf("cronch"), "crunch", 2)
             .firstOrNull() == "CRONCH" &&
@@ -935,8 +943,18 @@ fun main(args: Array<String>) {
     val shiftLong = ShiftState(); shiftLong.longPressLock()
     check("long-press shift caps lock", shiftLong.mode == ShiftMode.LOCK)
     check("emoji anniversary order", EmojiData.categories.map { it.id } ==
-        listOf("smileys_animals", "people", "celebrations_objects",
+        listOf("smileys", "animals_nature", "people", "celebrations_objects",
             "food_plants", "transport_places", "symbols", "ascii"))
+    check("favorites first in every mode", EmojiData.sectionIds.first() == "favorites")
+    check("animals separate", EmojiData.categories[1].emojis.contains("🐔") &&
+        !EmojiData.categories[0].emojis.contains("🐔"))
+    check("emoji sections contain no ABC key", "abc" !in EmojiData.sectionIds)
+    check("flat tabs nine categories plus backspace", EmojiData.tabCount(true) == 10 &&
+        EmojiData.tabSection(9) == null)
+    check("modern tabs nine categories", EmojiData.tabCount(false) == 9)
+    check("tab indexes map directly to same sections in every mode",
+        EmojiData.sectionIds.indices.all { EmojiData.tabSection(it) == it })
+    check("invalid tab index", EmojiData.tabSection(-1) == null)
     check("add word offer", offerAddWord("cronchy", false, false) &&
         !offerAddWord("hello", true, false) && !offerAddWord("hi", false, false))
 
