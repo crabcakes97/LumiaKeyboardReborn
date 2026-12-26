@@ -960,19 +960,21 @@ class KeyboardView(ctx: Context) : View(ctx) {
         // even while dragging — the cursor moves, the nub does not.
         val (cx, cy) = nubAnchor(nubSide, contentX, contentW,
             stripHeight + dp(3f), nubRowH(), nubNumExtra())
-        if (archaeologyActive && uiMode == KbUiMode.LUMIA && !isPanel && page != Page.NUMBER) {
-            // Reference junction is between the first two letters of row three.
-            // Use real row heights; per-row height adjustments cannot detach the dot.
-            val keyRow = rows
-            val rowStart = keyRow[0].size + keyRow[1].size
-            val rowSize = keyRow[2].size
+        if (uiMode == KbUiMode.LUMIA && !isPanel && page != Page.NUMBER && rows.size >= 3) {
+            // Shared reference anchor in all styles, including optional
+            // number rows and adjusted heights: use the actual junction.
+            val rowIndex = rows.size - 2
+            val rowStart = rows.take(rowIndex).sumOf { it.size }
+            val rowSize = rows[rowIndex].size
             val leftIndex = rowStart + if (nubSide == NubSide.LEFT) 1 else rowSize - 3
             val leftKey = rects.getOrNull(leftIndex)?.rect
             val rightKey = rects.getOrNull(leftIndex + 1)?.rect
+            val bottomRowTop = rects.getOrNull(rowStart+rowSize)?.rect?.top
             nubCx = if (leftKey != null && rightKey != null)
                 (leftKey.right + rightKey.left) / 2f
             else Archaeology.nubBoundary(contentX, contentW, nubSide)
-            nubCy = stripHeight + dp(3f) + (0..2).sumOf { rowHeight(it).toDouble() }.toFloat()
+            nubCy = if (leftKey != null && bottomRowTop != null)
+                (leftKey.bottom + bottomRowTop) / 2f else cy
         } else { nubCx = cx; nubCy = cy }
     }
 
@@ -1751,7 +1753,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private fun drawNub(canvas: Canvas) {
         val r = dp(Adjust.nubRadiusDp(nubDragging, adjNubSizePct))
         val nubAlpha = Adjust.nubAlpha(adjNubOpacityPct)
-        val historicalNub = archaeologyActive && uiMode == KbUiMode.LUMIA
+        val historicalNub = uiMode == KbUiMode.LUMIA
         if (historicalNub) {
             val g = Archaeology.nubGeometry(contentW / GRID_UNITS, adjNubSizePct)
             val pal = palette()
@@ -3243,7 +3245,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 }
                 if (nubShown &&
                     (page == Page.ALPHA || page == Page.SYM || page == Page.SYM2) &&
-                    nubHit(x, y, nubCx, nubCy, if (archaeologyActive && uiMode == KbUiMode.LUMIA)
+                    nubHit(x, y, nubCx, nubCy, if (uiMode == KbUiMode.LUMIA)
                         Archaeology.nubGeometry(contentW / GRID_UNITS, adjNubSizePct).grab
                         else dp(Adjust.nubGrabRadiusDp(adjNubSizePct)))) {
                     // Nub owns this touch from DOWN (1.1.4 P0):
