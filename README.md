@@ -1,4 +1,5 @@
-# Lumia Keyboard Reborn
+Lumia Keyboard Reborn
+=====================
 
 **CRONCH Labs — Engineering meets ✨fashion✨**
 
@@ -8,9 +9,10 @@ It brings back the clean, flat, fast typing feel people loved, then adds the too
 
 No account. No cloud typing. Your words stay on your phone.
 
-## Editions
+Editions
+--------
 
-### Modern
+**Modern**
 The full build.
 
 **Download size: ~304 MB.** Most of that size is bundled language packs and the three offline Whisper models, so voice typing works without downloading models separately.
@@ -25,7 +27,7 @@ The full build.
 - Full toolbar
 - 11 languages
 
-### Legacy
+**Legacy**
 The lightweight build for older Android devices. **Download size: ~3.3 MB.**
 
 - Small install size
@@ -35,7 +37,8 @@ The lightweight build for older Android devices. **Download size: ~3.3 MB.**
 - Compatible dictionaries
 - No models, no native code, no network permission
 
-## Highlights
+Highlights
+----------
 
 - Windows Phone inspired flat design
 - WP 7, 8, 8.1, Windows 10 Mobile, Windows 8 Touch, Split, and Full PC modes
@@ -52,5 +55,44 @@ Other keyboards ask, "Did you mean crunch?"
 Lumia Keyboard Reborn says, "No. He meant CRONCH." 🐔
 
 Made by CRONCH Labs · github.com/crabcakes97
+
+Built With
+----------
+
+Lumia Keyboard Reborn is written from scratch. No Microsoft code, fonts, sounds, or assets are used.
+
+- **Kotlin** — keyboard, settings, suggestions, swipe decoder, clipboard, themes, and input logic
+- **Custom Canvas rendering** — keys, panels, animations, and layouts drawn directly for speed and control
+- **C++ / JNI** — native voice engine bridge in Modern
+- **whisper.cpp** — offline Whisper transcription in Modern
+- **OpenAI Whisper models** — tiny, base, and small bundled in Modern
+- **Python** — dictionary building and prebuilt word-blob generation
+- **Bash** — one build script for both editions, no Gradle
+- **Android SDK 34** — targetSdk 34
+- **JDK 21 + kotlinc** — build toolchain
+
+Edition comparison
+------------------
+
+| | Legacy | Modern |
+|---|---|---|
+| Android | 4.0+ | 8.0+ |
+| Package | `com.cronch.wpkeyboard.legacy` | `com.cronch.wpkeyboard` |
+| Voice | Android recognizer | Offline Whisper |
+| Dictionary | Lightweight | 2,000,000 English words |
+| Native code | None | Yes, voice only |
+| Network | No network permission | No cloud typing |
+| Download size | ~3.3 MB | ~304 MB |
+
+Build
+-----
+
+Requires JDK 21, Android SDK 34 (build-tools and platform), and kotlinc. Set `LUMIA_SIGNING_PASSWORD` privately for your local development keystore; never commit a keystore or its credentials.
+
+```sh
+./build.sh all
+./build.sh modern
+./build.sh legacy
+```
 
 [Detailed v1.1.12 documentation, build instructions, and third-party licenses](docs/DETAILED_README.md)
