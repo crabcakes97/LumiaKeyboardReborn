@@ -1,0 +1,3848 @@
+package com.cronch.wpkeyboard
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.content.res.Configuration
+import android.graphics.Typeface
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+enum class Page { ALPHA, SYM, SYM2, NUMBER, EMOJI, CLIPBOARD, EDIT, VOICE, UNICODE, TRANSLATE }
+
+enum class VoicePanelState { IDLE, PREPARING, RECORDING, TRANSCRIBING, ERROR }
+
+/** One clipboard image shown in the panel. Bitmap is a thumbnail. */
+data class ClipImageItem(val id: String, val thumb: Bitmap?, val label: String)
+
+/**
+ * Original canvas keyboard, studied WP10M behavior: flat keys, accent
+ * pressed state, preview popup, long-press alternates, suggestion strip
+ * (suggestions only, no keep slot) with small edge toolbar icons,
+ * fixed cursor nub anchored low-left (or low-right by the delete
+ * key): dragging from it moves the text cursor, the nub stays put.
+ * WP flat style is an almost-exact WP10M replica pass (1.1.1).
+ * Clipboard/emoji/edit panels are WP flat. All icons drawn in code,
+ * monochrome. No Microsoft assets.
+ */
+class KeyboardView(ctx: Context) : View(ctx) {
+
+    interface Listener {
+        fun onKey(code: String)
+        fun onText(text: String)
+        fun onEmoji(text: String)
+        fun onSuggestion(word: String)
+        fun onLearnWord(word: String)
+        fun onRevert()
+        fun onCursorMove(steps: Int)
+        fun onCursorLine(steps: Int)
+        fun onToolbar(action: String)
+        fun onClipPaste(text: String)
+        fun onClipPin(text: String)
+        fun onClipDelete(text: String)
+        fun onClipClear()
+        fun onClipImagePaste(id: String)
+        fun onClipImageDelete(id: String)
+        fun onGallery()
+        fun onEditAction(action: String)
+        fun onEmojiSuggestion(emoji: String)
+        fun onDisableEmojiSuggestions()
+        fun onVoicePanel(action: String)
+        fun onDiag(event: String)
+        /** Spacebar Move mode: persist new bottom padding dp. */
+        fun onKeyboardMove(bottomDp: Int)
+        fun onUnicodeRecent(glyph: String)
+        fun onClipChip(action: String) // PASTE | DISMISS
+        /** Glide finished: path + letter centers + key unit, px. */
+        fun onSwipe(points: List<SwipePoint>,
+                    centers: Map<Char, SwipePoint>, unitPx: Float)
+    }
+
+    companion object {
+        const val TB_CLIPBOARD = "TB_CLIPBOARD"
+        const val TB_PASTE = "TB_PASTE"
+        const val TB_VOICE = "TB_VOICE"
+        const val TB_EDIT = "TB_EDIT"
+        const val TB_EMOJI = "TB_EMOJI"
+        const val TB_ENG_PICKER = "TB_ENG_PICKER"
+        const val TB_COPY = "TB_COPY"
+        const val TB_CUT = "TB_CUT"
+        const val TB_SELECT_ALL = "TB_SELECT_ALL"
+        const val TB_SETTINGS = "TB_SETTINGS"
+        const val TB_LANGUAGE = "TB_LANGUAGE"
+        const val TB_ELLIPSIS = "TB_ELLIPSIS"
+        const val TB_UNICODE = "TB_UNICODE"
+        const val TB_TRANSLATE = "TB_TRANSLATE"
+        const val TB_GALLERY = "TB_GALLERY"
+        /** Emoji scroll position, kept while the session lasts. */
+        val emojiMemory = EmojiScrollMemory()
+    }
+
+    var listener: Listener? = null
+    var page: Page = Page.ALPHA
+        set(v) {
+            if (v != field) {
+                pageChangedAtMs = System.currentTimeMillis()
+                if (v == Page.CLIPBOARD) clipFirstDrawPending = true
+                else stopClipFling()
+            }
+            field = v; requestLayout(); updateVoiceAnim(); invalidate()
+        }
+    var shiftMode: ShiftMode = ShiftMode.OFF
+        set(v) { field = v; invalidate() }
+    var enterKind: EnterKind = EnterKind.RETURN
+        set(v) { field = v; invalidate() }
+    var theme: KbTheme = KbTheme.BLUE
+        set(v) { field = v; invalidate() }
+    var style: KbStyle = KbStyle.WP
+        set(v) { field = v; invalidate() }
+    var accent: Int = Accents.default
+        set(v) { field = v; invalidate() }
+    var keyHeightDp: Int = 56
+        set(v) { field = v; requestLayout(); invalidate() }
+    var suggestionsEnabled: Boolean = true
+        set(v) { field = v; invalidate() }
+    var vibrationEnabled: Boolean = true
+    var nubEnabled: Boolean = true
+        set(v) { field = v; invalidate() }
+    /** Fixed nub anchor side. The nub never moves from its anchor. */
+    var nubSide: NubSide = NubSide.LEFT
+        set(v) { field = v; invalidate() }
+    var spaceDragEnabled: Boolean = true
+    /** Swipe/shape gesture typing (1.1.5). Service gates by field. */
+    var swipeEnabled: Boolean = true
+    var longPressDelayMs: Long = 350L
+    var numberRowEnabled: Boolean = true
+        set(v) { field = v; requestLayout(); invalidate() }
+    var oneHand: Int = 0
+        set(v) { field = v; requestLayout(); invalidate() }
+    var pasteAvailable: Boolean = false
+        set(v) { field = v; invalidate() }
+    /** Active language pack; layout + ENG label + spacebar name. */
+    var language: KbLanguage = KbLanguage.EN
+        set(v) { field = v; invalidate() }
+    /** Keyboard UI mode (Lumia default; WP7/WP8/Win8/PC no nub). */
+    var uiMode: KbUiMode = KbUiMode.LUMIA
+        set(v) {
+            field = v
+            // Typography approximation, no Segoe bundled: Lumia/
+            // Win8 light sans, WP7/WP8 regular system sans.
+            textPaint.typeface = Typeface.create(
+                if (isWp7Era(v) || isWp8Era(v))
+                    "sans-serif" else "sans-serif-light",
+                Typeface.NORMAL)
+            toolbarMenuOpen = false
+            requestLayout(); invalidate()
+        }
+    var spacebarMode: SpacebarMode = SpacebarMode.CURSOR
+    var toolbarStyle: ToolbarStyle = ToolbarStyle.AUTO
+        set(v) { field = v; toolbarMenuOpen = false; invalidate() }
+    var metroAnim: Boolean = true
+    var hasSelection: Boolean = false
+        set(v) { field = v; invalidate() }
+    /** 8.1 ellipsis app-bar menu expanded state. */
+    var toolbarMenuOpen: Boolean = false
+        private set
+    private var pageChangedAtMs: Long = 0L
+    private var spaceMoveStartBottom: Int = 0
+    private var spaceLangFired: Boolean = false
+    var unicodeEnabled: Boolean = true
+    var translateEnabled: Boolean = false
+    var translateTargetLabel: String = "Español"
+    var unicodeRecents: List<String> = emptyList()
+    var gradientAccent: Boolean = false
+    var gradientPair: Pair<Int, Int> = Accents.gradientPairs[0].second
+    /** Live partial transcript while recording (tiny model). */
+    var voicePartial: String = ""
+        set(v) { field = v; if (page == Page.VOICE) invalidate() }
+    private var unicodeCat: Int = 0
+    private var unicodeScroll: Float = 0f
+    private var unicodeDownY: Float = 0f
+    private var unicodeMoved: Boolean = false
+    val circlesMode: Boolean
+        get() = circlesToolbar(toolbarStyle, uiMode)
+    val nubShown: Boolean
+        get() = nubEnabled && nubVisibleInMode(uiMode)
+    /** Show language name on spacebar (multi-language enabled). */
+    var spaceLangLabel: String? = null
+        set(v) { field = v; invalidate() }
+    /** Fresh-copy chip preview; null = no chip. Takes the strip. */
+    var clipChipPreview: String? = null
+        set(v) { field = v; invalidate() }
+    var clipChipThumb: android.graphics.Bitmap? = null
+    /** Inline autofill chips overlay the strip; yield strip drawing. */
+    var autofillActive: Boolean = false
+        set(v) { field = v; invalidate() }
+    var voiceEnabled: Boolean = true
+        set(v) { field = v; invalidate() }
+    var passwordField: Boolean = false
+        set(v) { field = v; invalidate() }
+    /** Email/URL field: bottom slot becomes the .com key. */
+    var emailField: Boolean = false
+        set(v) { field = v; invalidate() }
+    // Voice panel state (service drives recording/transcription).
+    var voiceState: VoicePanelState = VoicePanelState.IDLE
+        set(v) { field = v; updateVoiceAnim(); invalidate() }
+    var voiceMessage: String = ""
+        set(v) { field = v; invalidate() }
+    var voiceElapsedSec: Int = 0
+        set(v) { field = v; invalidate() }
+    // Speaking animation (1.1.5): real mic amplitude (RMS from
+    // the recording buffer, values only, nothing stored/logged)
+    // smoothed fast-attack/smooth-decay, scrolling bars in the
+    // meter band + pulse rings around the mic. Ticker runs only
+    // while the voice panel is recording/transcribing/preparing,
+    // ~30fps, invalidating only the panel rect. Idle/error static.
+    private val voiceTargetLevels = ArrayDeque<Float>()
+    private val voiceDisplayed = FloatArray(32)
+    private val voiceSmoother = VoiceLevelSmoother()
+    private var voiceAnimPhase = 0f
+    private var lastVoiceLevelMs = 0L
+    private var voiceAnimRunning = false
+    private val voiceAnimRunnable = object : Runnable {
+        override fun run() {
+            if (page != Page.VOICE ||
+                (voiceState != VoicePanelState.RECORDING &&
+                    voiceState != VoicePanelState.TRANSCRIBING &&
+                    voiceState != VoicePanelState.PREPARING)) {
+                voiceAnimRunning = false; return
+            }
+            voiceAnimPhase = (voiceAnimPhase + 0.045f) % 1f
+            val now = System.currentTimeMillis()
+            if (voiceState == VoicePanelState.RECORDING &&
+                now - lastVoiceLevelMs > 350L) {
+                // No amplitude callbacks (recognizer panel route):
+                // gentle synthetic pulse while listening.
+                val gentle = 0.28f + 0.16f *
+                    kotlin.math.sin(now / 300.0).toFloat()
+                voiceTargetLevels.addLast(voiceSmoother.push(gentle))
+                while (voiceTargetLevels.size > 32)
+                    voiceTargetLevels.removeFirst()
+                lastVoiceLevelMs = now
+            } else if (voiceState == VoicePanelState.RECORDING) {
+                voiceSmoother.decayTick()
+            }
+            val targets = voiceTargetLevels.toList()
+            for (i in voiceDisplayed.indices) {
+                val t = targets.getOrNull(
+                    i - (voiceDisplayed.size - targets.size)) ?: 0f
+                voiceDisplayed[i] = smoothVoiceLevel(voiceDisplayed[i], t)
+            }
+            val r = voicePanelRect()
+            invalidate(r.left.toInt(), r.top.toInt(),
+                r.right.toInt(), r.bottom.toInt())
+            handler.postDelayed(this, 33L)
+        }
+    }
+    private fun updateVoiceAnim() {
+        val want = page == Page.VOICE &&
+            (voiceState == VoicePanelState.RECORDING ||
+                voiceState == VoicePanelState.TRANSCRIBING ||
+                voiceState == VoicePanelState.PREPARING)
+        if (want && !voiceAnimRunning) {
+            voiceAnimRunning = true
+            handler.post(voiceAnimRunnable)
+        } else if (!want && voiceAnimRunning) {
+            voiceAnimRunning = false
+            handler.removeCallbacks(voiceAnimRunnable)
+        }
+    }
+    fun pushVoiceLevel(level: Float) {
+        voiceTargetLevels.addLast(voiceSmoother.push(level))
+        while (voiceTargetLevels.size > 32) voiceTargetLevels.removeFirst()
+        lastVoiceLevelMs = System.currentTimeMillis()
+        updateVoiceAnim()
+    }
+    fun clearVoiceLevels() {
+        voiceTargetLevels.clear(); voiceSmoother.reset()
+        voiceDisplayed.fill(0f); invalidate()
+    }
+    var clipHistoryEnabled: Boolean = true
+        set(v) { field = v; clearClipCache(); invalidate() }
+    var suggestions: List<String> = emptyList()
+        set(v) {
+            field = v; stripScroll = 0f
+            stripVelocity = 0f; handler.removeCallbacks(stripFlingRunnable)
+            invalidate()
+        }
+    /** Horizontal scroll offset for swipe-left-for-more strip. */
+    private var stripScroll = 0f
+    private var stripDownX = 0f
+    private var stripScrollStart = 0f
+    private var stripMoved = false
+    private var stripDownEntry: String? = null
+    /** Emoji slot(s) at the strip end, e.g. crunch -> chicken. */
+    var emojiSuggestions: List<String> = emptyList()
+        set(v) { field = v; invalidate() }
+    var revertWord: String? = null
+        set(v) { field = v; invalidate() }
+    var clipboardEntries: List<ClipEntry> = emptyList()
+        set(v) { field = v; clearClipCache(); invalidate() }
+    var currentClip: String? = null
+        set(v) { field = v; clearClipCache(); invalidate() }
+    var clipImages: List<ClipImageItem> = emptyList()
+        set(v) { field = v; clearClipCache(); invalidate() }
+    // Clipboard rows cached until data changes (1.1.10): rebuilding
+    // rows + display strings every frame fed the panel ANR.
+    private var clipRowsCache: List<ClipRow>? = null
+    private var clipLayoutCache: ClipScrollLayout? = null
+    private fun clearClipCache() {
+        clipRowsCache = null; clipLayoutCache = null; stopClipFling()
+    }
+    private var clipFirstDrawPending = false
+    private var clipLastDrawLogMs = 0L
+    var recentEmojis: List<String> = emptyList()
+        set(v) {
+            field = v; emojiCache.clear(); emojiSectionsCache = null
+            invalidate()
+        }
+
+    // Size adjustments (Adjust ranges/defaults), WP interface.
+    var adjHeightPct: Int = Adjust.HEIGHT_DEF
+        set(v) { field = Adjust.clampHeight(v); requestLayout(); invalidate() }
+    var adjGapDp: Int = Adjust.GAP_DEF
+        set(v) { field = Adjust.clampGap(v); invalidate() }
+    var adjLabelPct: Int = Adjust.LABEL_DEF
+        set(v) { field = Adjust.clampLabel(v); invalidate() }
+    var adjBottomDp: Int = Adjust.BOTTOM_DEF
+        set(v) { field = Adjust.clampBottom(v); requestLayout(); invalidate() }
+    var adjStripDp: Int = Adjust.STRIP_DEF
+        set(v) { field = Adjust.clampStrip(v); requestLayout(); invalidate() }
+    var adjShowToolbar: Boolean = true
+        set(v) { field = v; invalidate() }
+    var adjPopupOn: Boolean = true
+    var adjPopupPct: Int = Adjust.POPUP_DEF
+        set(v) { field = Adjust.clampPopup(v); invalidate() }
+    var adjBorders: Boolean = false
+        set(v) { field = v; invalidate() }
+    var adjNubSizePct: Int = Adjust.NUB_DEF
+        set(v) { field = Adjust.clampNub(v); invalidate() }
+    var adjNubOpacityPct: Int = Adjust.NUB_ALPHA_DEF
+        set(v) { field = Adjust.clampNubAlpha(v); invalidate() }
+    var adjSpaceWide: Boolean = false
+        set(v) { field = v; invalidate() }
+    /** Cursor speed 50-200% (Adjust slider). Rebuilds step sizes. */
+    var adjCursorSpeedPct: Int = Adjust.CURSOR_SPEED_DEF
+        set(v) {
+            val nv = Adjust.clampCursorSpeed(v)
+            if (nv != field) {
+                field = nv
+                if (!cursor.active) cursor = makeCursor()
+            }
+        }
+
+    // Per-key + row adjustments (Keys editor in Adjust).
+    var keyOverrides: Map<String, KeyOverride> = emptyMap()
+        set(v) { field = v; invalidate() }
+    var rowHeightPcts: Map<String, Int> = emptyMap()
+        set(v) { field = v; requestLayout(); invalidate() }
+    /** Adjust preview: tap a key to select it instead of typing. */
+    /** Settings preview: scale uniformly to fit container + height cap. */
+    var autoScaleToContainer: Boolean = false
+        set(v) { field = v; requestLayout(); invalidate() }
+    var previewMaxHeightDp: Int = 320
+    private var previewScaleFactor: Float = 1f
+    var editorMode: Boolean = false
+        set(v) { field = v; invalidate() }
+    var selectedKeyCode: String? = null
+        set(v) { field = v; invalidate() }
+    var keySelectListener: ((String) -> Unit)? = null
+
+    /** Apply every adjustment from prefs at once (service + preview). */
+    fun applyAdjustments(p: android.content.SharedPreferences) {
+        adjHeightPct = Prefs.adjHeight(p); adjGapDp = Prefs.adjGap(p)
+        adjLabelPct = Prefs.adjLabel(p); adjBottomDp = Prefs.adjBottom(p)
+        adjStripDp = Prefs.adjStrip(p); adjShowToolbar = Prefs.adjToolbar(p)
+        adjPopupOn = Prefs.adjPopupOn(p); adjPopupPct = Prefs.adjPopup(p)
+        adjBorders = Prefs.adjBorders(p); adjNubSizePct = Prefs.adjNubSize(p)
+        adjNubOpacityPct = Prefs.adjNubAlpha(p)
+        adjSpaceWide = Prefs.adjSpaceWide(p)
+        adjCursorSpeedPct = Prefs.adjCursorSpeed(p)
+        keyOverrides = Prefs.keyOverrides(p)
+        rowHeightPcts = Prefs.rowHeights(p)
+        requestLayout(); invalidate()
+    }
+
+    private val density = resources.displayMetrics.density
+    private fun dp(v: Float) = v * density
+
+    private data class Palette(val bg: Int, val key: Int, val func: Int,
+        val text: Int, val sub: Int, val divider: Int, val strip: Int)
+
+    private fun sysColor(id: Int, fallback: Int): Int =
+        try { @Suppress("DEPRECATION") resources.getColor(id) } catch (e: Throwable) { fallback }
+
+    private fun materialPalette(): Palette {
+        // Material You / Monet dynamic color, Android 12-17 (SDK 31+).
+        // System palette resources, no AndroidX needed. Dark/light
+        // follows the system uiMode.
+        val night = (resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        return if (night) Palette(
+            bg = sysColor(android.R.color.system_neutral1_900, 0xFF1C1B1F.toInt()),
+            key = sysColor(android.R.color.system_neutral2_800, 0xFF2B2930.toInt()),
+            func = sysColor(android.R.color.system_neutral2_900, 0xFF211F26.toInt()),
+            text = sysColor(android.R.color.system_neutral1_50, Color.WHITE),
+            sub = sysColor(android.R.color.system_neutral2_200, 0xFFCAC4D0.toInt()),
+            divider = sysColor(android.R.color.system_neutral2_700, 0xFF49454F.toInt()),
+            strip = sysColor(android.R.color.system_neutral1_900, 0xFF1C1B1F.toInt())
+        ) else Palette(
+            bg = sysColor(android.R.color.system_neutral1_50, 0xFFFEF7FF.toInt()),
+            key = sysColor(android.R.color.system_neutral2_100, 0xFFE8DEF8.toInt()),
+            func = sysColor(android.R.color.system_neutral2_200, 0xFFCAC4D0.toInt()),
+            text = sysColor(android.R.color.system_neutral1_900, 0xFF1C1B1F.toInt()),
+            sub = sysColor(android.R.color.system_neutral2_700, 0xFF49454F.toInt()),
+            divider = sysColor(android.R.color.system_neutral2_200, 0xFFCAC4D0.toInt()),
+            strip = sysColor(android.R.color.system_neutral1_50, 0xFFFEF7FF.toInt())
+        )
+    }
+
+    /** Effective accent: Material You uses the system dynamic accent. */
+    fun effectiveAccent(): Int =
+        if (Edition.MODERN && resolveTheme(theme, Build.VERSION.SDK_INT) == KbTheme.MATERIAL) {
+            val night = (resources.configuration.uiMode and
+                Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            if (night) sysColor(android.R.color.system_accent1_200, accent)
+            else sysColor(android.R.color.system_accent1_600, accent)
+        } else accent
+
+    private var paletteCache: Palette? = null
+    private var paletteCacheKey: String = ""
+    private fun palette(): Palette {
+        val night = (resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val key = "$theme|$night|$accent"
+        paletteCache?.let { if (paletteCacheKey == key) return it }
+        val pal = computePalette()
+        paletteCache = pal; paletteCacheKey = key
+        return pal
+    }
+
+    private fun computePalette(): Palette = when (if (Edition.MODERN) resolveTheme(theme, Build.VERSION.SDK_INT) else if (theme == KbTheme.MATERIAL) KbTheme.BLUE else theme) {
+        KbTheme.MATERIAL -> materialPalette()
+        // WP flat replica: letter keys one flat tone, function keys sit
+        // directly on the background (shift/back/&123/enter/emoji),
+        // strip shares the background, thin dividers.
+        KbTheme.BLUE -> Palette(0xFF000D1A.toInt(), 0xFF1E344D.toInt(),
+            0xFF33475E.toInt(), Color.WHITE, 0xFF9DB8D6.toInt(),
+            0xFF2A4E7A.toInt(), 0xFF000D1A.toInt())
+        // Stock pics: black bg/gaps, dark slate letter keys,
+        // lighter slate function keys, white lowercase labels.
+        KbTheme.DARK -> Palette(Color.BLACK, 0xFF2E343B.toInt(),
+            0xFF4A525C.toInt(), Color.WHITE, 0xFF9AA3AD.toInt(),
+            0xFF3A4149.toInt(), Color.BLACK)
+        // Kyle's photo: white key faces, light gray gaps/background,
+        // dark labels, function keys on the gray, strip matches.
+        KbTheme.LIGHT -> Palette(0xFFD9D9D9.toInt(), Color.WHITE,
+            0xFFD9D9D9.toInt(), 0xFF1A1A1A.toInt(), 0xFF666666.toInt(),
+            0xFFBFBFBF.toInt(), 0xFFD9D9D9.toInt())
+        // High contrast: black bg, white keys/strip, yellow
+        // function keys, black text (21:1 key text).
+        KbTheme.CONTRAST -> Palette(Color.BLACK, Color.WHITE,
+            0xFFFFE600.toInt(), Color.BLACK, 0xFF444444.toInt(),
+            Color.BLACK, Color.WHITE)
+        // Original theme packs (1.1.7), accent-compatible.
+        KbTheme.MIDNIGHT -> Palette(0xFF050510.toInt(), 0xFF16162E.toInt(),
+            0xFF23234A.toInt(), Color.WHITE, 0xFF9A9AC4.toInt(),
+            0xFF2E2E5E.toInt(), 0xFF050510.toInt())
+        KbTheme.STRAWBERRY -> Palette(0xFF1A0A12.toInt(),
+            0xFF3A1424.toInt(), 0xFF571F38.toInt(), 0xFFFFE3EE.toInt(),
+            0xFFD98CA8.toInt(), 0xFF6E2A48.toInt(), 0xFF1A0A12.toInt())
+        KbTheme.RANCH -> Palette(0xFF0A1408.toInt(), 0xFF1C3318.toInt(),
+            0xFF2C4D26.toInt(), 0xFFE8F5E0.toInt(), 0xFF9CC48C.toInt(),
+            0xFF3A6334.toInt(), 0xFF0A1408.toInt())
+        KbTheme.MOAI -> Palette(0xFF141414.toInt(), 0xFF333333.toInt(),
+            0xFF4A4A4A.toInt(), 0xFFF0EDE8.toInt(), 0xFFA8A29A.toInt(),
+            0xFF555049.toInt(), 0xFF141414.toInt())
+        KbTheme.KITTY -> Palette(0xFFFFE3F0.toInt(), Color.WHITE,
+            0xFFFFC7DE.toInt(), 0xFF57102E.toInt(), 0xFFA64D73.toInt(),
+            0xFFF2A8C6.toInt(), 0xFFFFE3F0.toInt())
+        // Modern OLED: true black, tonal dark keys.
+        KbTheme.OLED -> Palette(Color.BLACK, 0xFF1C1C1E.toInt(),
+            0xFF2C2C2E.toInt(), Color.WHITE, 0xFFAEAEB2.toInt(),
+            0xFF3A3A3C.toInt(), Color.BLACK)
+    }
+
+    private data class KeyRect(val def: KeyDef, val rect: RectF)
+    private var keyRects: List<KeyRect> = emptyList()
+    private var contentX = 0f
+    private var contentW = 0f
+    private var stripHeight = 0f
+    private var nubCx = 0f
+    private var nubCy = 0f
+
+    private var pressed: KeyRect? = null
+    private var pressedToolbar: String? = null
+    private var toolbarFiredOnDown = false
+    private var toolbarDownMs = 0L
+    private var pressedPanelBtn: String? = null
+    private var downX = 0f
+    private var downY = 0f
+    private var lastTouchX = 0f
+    private var lastTouchY = 0f
+    private var longPressFired = false
+    private var alternates: List<String> = emptyList()
+    private var alternateSel = 0
+    private var altPopupLeft = 0f
+    private var altSegW = 1f
+
+    // Single cursor-control state machine (1.1.4 rebuild): owns
+    // nub + spacebar drag. Routing priority: nub zone >
+    // spacebar drag > swipe (1.1.5) > key > long-press popup.
+    private fun makeCursor(): CursorControl = CursorControl(
+        dp(Adjust.cursorStepDp(Adjust.CURSOR_STEP_X_DP, adjCursorSpeedPct)),
+        dp(Adjust.cursorStepDp(Adjust.CURSOR_STEP_Y_DP, adjCursorSpeedPct)),
+        holdMs = 120L, moveIntentPx = dp(10f), moveIntentMs = 35L)
+    private var cursor: CursorControl = makeCursor()
+    private val nubPotential: Boolean
+        get() = cursor.active && cursor.source == CursorSource.NUB
+    private val nubDragging: Boolean
+        get() = nubPotential && cursor.engaged
+    private val spaceCursorMode: Boolean
+        get() = cursor.active && cursor.source == CursorSource.SPACE &&
+            cursor.engaged
+    private var nubPointerId = -1
+    private val nubEngageRunnable = Runnable {
+        if (cursor.tryEngage(System.currentTimeMillis())) {
+            listener?.onDiag("cursor engage source=${cursor.source} after " +
+                "${System.currentTimeMillis() - nubDownMs}ms")
+            buzz(); invalidate()
+        }
+    }
+    // Edge auto-repeat (1.1.6): engaged + finger held in an edge
+    // zone inside the keyboard keeps the cursor moving, so the
+    // finger never needs to leave the window (log-proven close:
+    // exit top y=-255..-321, then system hides the IME).
+    private var edgeDir: EdgeDir = EdgeDir.NONE
+    private var cursorDownX = 0f
+    private var cursorDownY = 0f
+    private val edgeRepeatRunnable = object : Runnable {
+        override fun run() {
+            if (edgeDir == EdgeDir.NONE || !cursor.engaged) {
+                edgeDir = EdgeDir.NONE
+                return
+            }
+            when (edgeDir) {
+                EdgeDir.LEFT -> listener?.onCursorMove(-1)
+                EdgeDir.RIGHT -> listener?.onCursorMove(1)
+                EdgeDir.UP -> listener?.onCursorLine(-1)
+                EdgeDir.DOWN -> listener?.onCursorLine(1)
+                EdgeDir.NONE -> Unit
+            }
+            buzz()
+            val depth = edgeDepth01(lastTouchX, lastTouchY,
+                width.toFloat(), height.toFloat(), dp(40f), edgeDir)
+            handler.postDelayed(this,
+                edgeRepeatIntervalMs(adjCursorSpeedPct, depth))
+        }
+    }
+    private fun updateEdgeRepeat(x: Float, y: Float) {
+        val dir = if (cursor.engaged) edgeRepeatDir(x, y,
+            width.toFloat(), height.toFloat(), dp(40f),
+            cursorDownX, cursorDownY, dp(24f)) else EdgeDir.NONE
+        if (dir == edgeDir) return
+        val was = edgeDir
+        edgeDir = dir
+        handler.removeCallbacks(edgeRepeatRunnable)
+        if (dir != EdgeDir.NONE) {
+            listener?.onDiag("cursor edge-repeat start dir=$dir " +
+                nubPosTag(x, y))
+            buzz() // haptic tick at edge-repeat start
+            val depth = edgeDepth01(x, y, width.toFloat(),
+                height.toFloat(), dp(40f), dir)
+            handler.postDelayed(edgeRepeatRunnable,
+                edgeRepeatIntervalMs(adjCursorSpeedPct, depth))
+        } else if (was != EdgeDir.NONE) {
+            listener?.onDiag("cursor edge-repeat stop dir=$was")
+        }
+        invalidate()
+    }
+    private fun stopEdgeRepeat(reason: String) {
+        if (edgeDir != EdgeDir.NONE) {
+            listener?.onDiag("cursor edge-repeat stop dir=$edgeDir " +
+                "reason=$reason")
+        }
+        edgeDir = EdgeDir.NONE
+        handler.removeCallbacks(edgeRepeatRunnable)
+    }
+    private fun claimTouch() {
+        // Stop HyperOS/system swipe-to-dismiss stealing the drag:
+        // claim on every ancestor, not just the direct parent.
+        var p = parent
+        while (p != null) {
+            p.requestDisallowInterceptTouchEvent(true)
+            p = p.parent
+        }
+    }
+    private fun releaseTouch() {
+        var p = parent
+        while (p != null) {
+            p.requestDisallowInterceptTouchEvent(false)
+            p = p.parent
+        }
+    }
+    private var nubDragDx = 0f
+    private var nubDragDy = 0f
+
+    // Swipe typing state. Routing priority (cursorRoute table):
+    // nub zone > spacebar drag > swipe > key > long-press popup.
+    // A glide starts only on a letter key, past the movement
+    // threshold, with 3+ distinct keys or a long path; finger
+    // staying put still gets the long-press popup. Nub zone is
+    // claimed earlier in DOWN, so glide can never steal it.
+    private var swipeCandidate = false
+    private var swiping = false
+    private var swipePointerId = -1
+    private val swipePoints = ArrayList<SwipePoint>()
+    private val swipeDistinctKeys = mutableSetOf<String>()
+    // Spacebar slide-to-cursor candidate: horizontal slide past
+    // 18dp after a brief touch engages cursor control without
+    // waiting for long-press. Tap still types space; vertical
+    // slide still reaches letters above.
+    private var spaceCandidate = false
+    private var nubDownMsForSpace = 0L
+    private fun resetSwipe() {
+        swipeCandidate = false; swiping = false
+        swipePointerId = -1; swipePoints.clear(); swipeDistinctKeys.clear()
+    }
+    private fun swipeCentersPx(): Map<Char, SwipePoint> {
+        val out = LinkedHashMap<Char, SwipePoint>()
+        for (kr in keyRects) {
+            val code = kr.def.code
+            if (code.length == 1 && code[0].isLetter()) {
+                out[code[0]] = SwipePoint(kr.rect.centerX(), kr.rect.centerY())
+            }
+        }
+        return out
+    }
+    private fun drawSwipeTrail(canvas: Canvas) {
+        if (!swiping || swipePoints.size < 2) return
+        strokePaint.color = effectiveAccent()
+        strokePaint.alpha = 170
+        strokePaint.strokeWidth = dp(5f)
+        strokePaint.style = Paint.Style.STROKE
+        strokePaint.strokeCap = Paint.Cap.ROUND
+        strokePaint.strokeJoin = Paint.Join.ROUND
+        val path = Path()
+        path.moveTo(swipePoints[0].x, swipePoints[0].y)
+        for (i in 1 until swipePoints.size) {
+            path.lineTo(swipePoints[i].x, swipePoints[i].y)
+        }
+        canvas.drawPath(path, strokePaint)
+        paint.color = effectiveAccent(); paint.alpha = 220
+        val head = swipePoints.last()
+        canvas.drawCircle(head.x, head.y, dp(5f), paint)
+        paint.alpha = 255; strokePaint.alpha = 255
+    }
+
+    private var backspaceRepeating = false
+    private var repeatDelay = 90L
+    private var editRepeatAction: String? = null
+
+    private var emojiCategory = 0
+    // Continuous scroll across all sections; remembered for the
+    // keyboard session (companion survives view recreation).
+    private var emojiScroll: Float = emojiMemory.restore(Float.MAX_VALUE)
+    private var emojiVelocity = 0f
+    private var emojiLastMoveY = 0f
+    private var emojiLastMoveMs = 0L
+    private var emojiThumbDragging = false
+    private var emojiScrollActiveUntil = 0L
+    private var panelDownSection = -1
+    private var panelDownIndex = -1
+    private var emojiSectionsCache: List<Pair<String, List<String>>>? = null
+    private var stripVelocity = 0f
+    private var stripLastMoveX = 0f
+    private var stripLastMoveMs = 0L
+    private var stripFlinging = false
+    private var clipScroll = 0f
+    private var clipVelocity = 0f
+    private var clipLastMoveY = 0f
+    private var clipLastMoveMs = 0L
+    private var clipDragActive = false
+    private val clipFlingRunnable = object : Runnable {
+        override fun run() {
+            if (page != Page.CLIPBOARD || clipVelocity == 0f) return
+            val listRect = clipListRect()
+            val maxS = clipLayout().maxScroll(listRect.height())
+            val (next, vel) = clipFlingStep(clipScroll, clipVelocity,
+                0.016f, maxS, dp(24f))
+            clipScroll = next; clipVelocity = vel
+            invalidateClipList()
+            if (clipVelocity != 0f) handler.postDelayed(this, 16L)
+        }
+    }
+    private fun stopClipFling() {
+        clipVelocity = 0f
+        handler.removeCallbacks(clipFlingRunnable)
+    }
+    /** Redraw only the clipboard list, not strip/keys/panel head. */
+    private fun invalidateClipList() {
+        val r = clipListRect()
+        invalidate(r.left.toInt(), r.top.toInt(),
+            r.right.toInt() + 1, r.bottom.toInt() + 1)
+    }
+    private var panelDownY = 0f
+    private var panelScrollStart = 0f
+    private var panelMoved = false
+    private var panelDownItem: String? = null
+    private val emojiCache = HashMap<Int, List<String>>()
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val emojiFlingRunnable = object : Runnable {
+        override fun run() {
+            if (page != Page.EMOJI || emojiVelocity == 0f) return
+            val grid = emojiGridRect()
+            val model = emojiScrollModel()
+            val maxS = model.maxScroll(grid.height())
+            emojiScroll = (emojiScroll + emojiVelocity * 0.016f)
+                .coerceIn(0f, maxS)
+            emojiVelocity *= 0.92f
+            if (emojiScroll <= 0f || emojiScroll >= maxS ||
+                abs(emojiVelocity) < dp(24f)) emojiVelocity = 0f
+            emojiMemory.save(emojiScroll)
+            emojiScrollActiveUntil = System.currentTimeMillis() + 900
+            invalidate()
+            if (emojiVelocity != 0f) handler.postDelayed(this, 16L)
+        }
+    }
+    private val stripFlingRunnable = object : Runnable {
+        override fun run() {
+            if (stripVelocity == 0f) { stripFlinging = false; return }
+            val area = suggestionArea()
+            val widths = stripEntryWidths(stripEntries())
+            val (next, vel) = stripFlingStep(stripScroll, stripVelocity,
+                0.016f, widths, area.width())
+            stripScroll = next; stripVelocity = vel
+            stripFlinging = vel != 0f
+            invalidate()
+            if (stripFlinging) handler.postDelayed(this, 16L)
+        }
+    }
+    private var emojiAnimTarget: Float? = null
+    private val emojiAnimRunnable = object : Runnable {
+        override fun run() {
+            val target = emojiAnimTarget ?: return
+            val diff = target - emojiScroll
+            if (abs(diff) < dp(2f)) {
+                emojiScroll = target; emojiAnimTarget = null
+            } else {
+                emojiScroll += diff * 0.28f
+                handler.postDelayed(this, 16L)
+            }
+            emojiMemory.save(emojiScroll)
+            emojiScrollActiveUntil = System.currentTimeMillis() + 900
+            invalidate()
+        }
+    }
+    private fun stopEmojiMotion() {
+        emojiVelocity = 0f; emojiAnimTarget = null
+        handler.removeCallbacks(emojiFlingRunnable)
+        handler.removeCallbacks(emojiAnimRunnable)
+    }
+    private fun animateEmojiTo(target: Float) {
+        stopEmojiMotion()
+        emojiAnimTarget = target
+        handler.post(emojiAnimRunnable)
+    }
+    private val longPressRunnable = Runnable { onLongPress() }
+    private var stripLongAction: (() -> Unit)? = null
+    private val stripLongRunnable = Runnable {
+        stripLongAction?.invoke(); stripLongAction = null; longPressFired = true; buzz()
+    }
+    private var clipLongAction: (() -> Unit)? = null
+    private val clipLongRunnable = Runnable {
+        clipLongAction?.invoke(); clipLongAction = null; longPressFired = true; buzz()
+    }
+    private val repeatRunnable = object : Runnable {
+        override fun run() {
+            if (backspaceRepeating) {
+                listener?.onKey(Layouts.BACK)
+                repeatDelay = max(35L, (repeatDelay * 0.85f).toLong())
+                handler.postDelayed(this, repeatDelay)
+            } else if (editRepeatAction != null) {
+                listener?.onEditAction(editRepeatAction!!)
+                handler.postDelayed(this, 110L)
+            }
+        }
+    }
+
+    // Cached typefaces (1.1.11 perf): Typeface.create ran per
+    // draw at 13 sites. Resolve once, reuse every frame.
+    private val lightTypeface: Typeface by lazy {
+        Typeface.create("sans-serif-light", Typeface.NORMAL) }
+    private val boldTypeface: Typeface by lazy {
+        Typeface.create("sans-serif", Typeface.BOLD) }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = lightTypeface
+    }
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+    private val isPanel get() = page == Page.EMOJI || page == Page.CLIPBOARD || page == Page.EDIT || page == Page.VOICE || page == Page.UNICODE || page == Page.TRANSLATE
+
+    private fun alphaRows(): List<List<KeyDef>> {
+        if (uiMode == KbUiMode.PC) return Layouts.pcRows(language)
+        // WP7 era: emoticon key on bottom row (non-flat layout),
+        // no ENG slot, no mic. Other modes keep WP flat replica.
+        val flat = isWpReplica() && !isWp7Era(uiMode)
+        val base = Layouts.alphaFor(language, flat, emailField)
+        return if (numberRowEnabled)
+            listOf(Layouts.numberRowFor(language)) + base else base
+    }
+
+    private val rows: List<List<KeyDef>>
+        get() = when (page) {
+            Page.ALPHA -> alphaRows()
+            Page.SYM -> if (isWpReplica()) Layouts.symbolsFlat else Layouts.symbols
+            Page.SYM2 -> if (isWpReplica()) Layouts.symbols2Flat else Layouts.symbols2
+            Page.NUMBER -> Layouts.numberPad
+            else -> emptyList()
+        }
+
+    private fun panelBottomRow() = listOf(
+        KeyDef("abc", Layouts.ABC, 1.5f),
+        when {
+            emailField -> Layouts.dotComKey
+            isWpReplica() -> KeyDef(language.keyLabel, Layouts.ENG, 1.0f)
+            else -> KeyDef("", Layouts.EMOJI, 1.0f)
+        },
+        KeyDef(",", ",", 0.75f, longPress = Layouts.commaLongPress(language)),
+        KeyDef(language.displayName, Layouts.SPACE, 4.5f),
+        KeyDef(".", ".", 0.75f, longPress = Layouts.periodLongPress(language)),
+        KeyDef("", Layouts.ENTER, 1.5f)
+    )
+
+    private fun baseRowDp(): Float =
+        Adjust.scaledRowDp(keyHeightDp.toFloat(), adjHeightPct)
+
+    // Number row on: rows compress slightly instead of ballooning.
+    // Letter rows 0.90x, slim number row 0.60x (total 4.20 vs 4.00).
+    private fun letterRowH(): Float =
+        dp(baseRowDp()) * modeRowScale(uiMode) *
+            if (uiMode == KbUiMode.PC) 0.82f
+            else if (numberRowEnabled) 0.90f else 1f
+    private fun numRowH(): Float = dp(baseRowDp()) * 0.60f
+    private fun nubRowH(): Float =
+        if (page == Page.ALPHA) letterRowH() else dp(baseRowDp())
+    private fun nubNumExtra(): Float =
+        if (page == Page.ALPHA && numberRowEnabled) numRowH() else 0f
+
+    private fun rowHeight(index: Int): Float {
+        val base = when {
+            page == Page.ALPHA && uiMode == KbUiMode.PC && index < 2 ->
+                numRowH()
+            page == Page.ALPHA && numberRowEnabled && index == 0 -> numRowH()
+            page == Page.ALPHA -> letterRowH()
+            else -> dp(baseRowDp())
+        }
+        if (page != Page.ALPHA || uiMode == KbUiMode.PC) return base
+        val pct = rowHeightPcts[RowHeights.alphaRowId(index, numberRowEnabled)]
+            ?: 100
+        return base * RowHeights.clamp(pct) / 100f
+    }
+
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        val w = MeasureSpec.getSize(widthSpec)
+        stripHeight = dp(adjStripDp.toFloat())
+        val keysH = if (isPanel) {
+            letterRowH() * 4f + if (numberRowEnabled) numRowH() else 0f
+        } else rows.indices.sumOf { rowHeight(it).toDouble() }.toFloat()
+        val naturalH = stripHeight + keysH + dp(6f) +
+            dp(adjBottomDp.toFloat())
+        if (autoScaleToContainer && w > 0) {
+            // Fit container width (400dp design) + height cap,
+            // aspect preserved. Transform scales keys/labels/nub
+            // together; Android inverse-maps touches, so Keys
+            // editor tap-to-select stays exact under the scale.
+            previewScaleFactor = previewScale(w.toFloat(), naturalH,
+                dp(400f), dp(previewMaxHeightDp.toFloat()))
+            setMeasuredDimension(w, (naturalH * previewScaleFactor).toInt())
+        } else {
+            previewScaleFactor = 1f
+            setMeasuredDimension(w, naturalH.toInt())
+        }
+        applyPreviewTransform()
+    }
+
+    private fun applyPreviewTransform() {
+        if (!autoScaleToContainer) {
+            scaleX = 1f; scaleY = 1f; translationX = 0f; return
+        }
+        pivotX = 0f; pivotY = 0f
+        scaleX = previewScaleFactor; scaleY = previewScaleFactor
+        translationX = (width - width * previewScaleFactor) / 2f
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        applyPreviewTransform()
+    }
+
+    private var layoutCacheKey: String = ""
+    private fun layoutKeys() {
+        // Cached (1.1.11): key rects rebuilt every onDraw frame.
+        // Rebuild only when a geometry input changes; signature
+        // covers size, page, mode, style, adjustments, overrides.
+        val sig = "$width|$height|$page|$uiMode|$style|$oneHand|" +
+            "$numberRowEnabled|$language|$emailField|$keyHeightDp|" +
+            "$adjHeightPct|$adjGapDp|$adjBottomDp|$adjStripDp|" +
+            "$adjSpaceWide|$nubSide|$stripHeight|" +
+            "${keyOverrides.hashCode()}|${rowHeightPcts.hashCode()}"
+        if (sig == layoutCacheKey && keyRects.isNotEmpty()) return
+        layoutCacheKey = sig
+        val (cw0, ox0) = oneHandGeometry(width.toFloat(), oneHand)
+        // Modern/Material floating card margin (simulated, no blur).
+        val margin = if (oneHand == 0) dp(styleFloatMarginDp(style))
+            else 0f
+        contentW = cw0 - margin * 2; contentX = ox0 + margin
+        val rects = ArrayList<KeyRect>()
+        if (isPanel) {
+            val rowH = dp(baseRowDp()) * 0.92f
+            addRow(rects, panelBottomRow(),
+                height - dp(adjBottomDp.toFloat()) - rowH - dp(3f), rowH, grid = true)
+        } else {
+            var y = stripHeight + dp(3f)
+            rows.forEachIndexed { i, row ->
+                addRow(rects, row, y, rowHeight(i),
+                    grid = page == Page.ALPHA || page == Page.SYM ||
+                        page == Page.SYM2)
+                y += rowHeight(i)
+            }
+        }
+        // Split mode lays out per row in addRow (1.1.12); the
+        // old whole-rect transform stretched center keys.
+        keyRects = rects
+        // Fixed anchor: small dot low-left at the z/x/comma junction
+        // (or mirrored low-right by the delete key). Always here,
+        // even while dragging — the cursor moves, the nub does not.
+        val (cx, cy) = nubAnchor(nubSide, contentX, contentW,
+            stripHeight + dp(3f), nubRowH(), nubNumExtra())
+        nubCx = cx; nubCy = cy
+    }
+
+    /**
+     * WP grid: rows live on 10 units (A row offset half a unit,
+     * same key width as Q row). Per-key width overrides renormalize
+     * inside the row's available units, so nothing overflows.
+     * Per-key height override insets the key face inside its row.
+     */
+    private fun addRow(rects: ArrayList<KeyRect>, row: List<KeyDef>,
+                       y: Float, rowH: Float, grid: Boolean = false) {
+        val gapDp = max(adjGapDp.toFloat(), modeKeyGapDp(uiMode) - 1f)
+        val gapX = dp(gapDp); val gapY = dp(gapDp + 1f)
+        fun wOf(def: KeyDef): Float = if (!adjSpaceWide) def.weight else when (def.code) {
+            Layouts.SPACE -> def.weight + 1.6f
+            ",", "." -> max(0.55f, def.weight - 0.25f)
+            else -> def.weight
+        }
+        val weights = row.map { wOf(it) }
+        val sum = weights.sum()
+        val units: List<Float>
+        var x: Float
+        if (grid && uiMode == KbUiMode.WIN8_SPLIT) {
+            // Thumb split: two anchored halves, uniform unit,
+            // constant center gap, spacebar in both halves.
+            units = renormalizedUnits(weights,
+                row.map { keyOverrides[it.code]?.widthPct ?: 100 },
+                gridAvailableUnits(sum))
+            for (span in splitRowSpans(units, gridOffsetUnits(sum))) {
+                val def = row[span.keyIndex]
+                val kw = span.widthFrac * contentW
+                val kx = contentX + span.leftFrac * contentW
+                val hPct = keyOverrides[def.code]?.heightPct ?: 100
+                val kh = rowH * KeyOverride.clampHeight(hPct) / 100f
+                val top = y + (rowH - kh) / 2f
+                rects.add(KeyRect(def, RectF(kx + gapX / 2,
+                    top + gapY / 2, kx + kw - gapX / 2,
+                    top + kh - gapY / 2)))
+            }
+        } else if (grid) {
+            val unit = contentW / GRID_UNITS
+            units = renormalizedUnits(weights,
+                row.map { keyOverrides[it.code]?.widthPct ?: 100 },
+                gridAvailableUnits(sum))
+            x = contentX + gridOffsetUnits(sum) * unit
+            for ((i, def) in row.withIndex()) {
+                val kw = units[i] * unit
+                val hPct = keyOverrides[def.code]?.heightPct ?: 100
+                val kh = rowH * KeyOverride.clampHeight(hPct) / 100f
+                val top = y + (rowH - kh) / 2f
+                rects.add(KeyRect(def, RectF(x + gapX / 2, top + gapY / 2,
+                    x + kw - gapX / 2, top + kh - gapY / 2)))
+                x += kw
+            }
+        } else {
+            val eff = renormalizedUnits(weights,
+                row.map { keyOverrides[it.code]?.widthPct ?: 100 }, sum)
+            x = contentX
+            for ((i, def) in row.withIndex()) {
+                val kw = contentW * eff[i] / sum
+                val hPct = keyOverrides[def.code]?.heightPct ?: 100
+                val kh = rowH * KeyOverride.clampHeight(hPct) / 100f
+                val top = y + (rowH - kh) / 2f
+                rects.add(KeyRect(def, RectF(x + gapX / 2, top + gapY / 2,
+                    x + kw - gapX / 2, top + kh - gapY / 2)))
+                x += kw
+            }
+        }
+    }
+
+    private fun isFunc(code: String) = code in setOf(Layouts.SHIFT, Layouts.BACK,
+        Layouts.SYM, Layouts.SYM2, Layouts.ABC, Layouts.EMOJI, Layouts.ENTER,
+        Layouts.ENG) || code.startsWith("PC_")
+
+    private fun displayLabel(def: KeyDef): String = when (def.code) {
+        Layouts.SPACE -> if (spaceCursorMode) "Cursor" else (spaceLangLabel ?: "")
+        Layouts.SHIFT, Layouts.BACK, Layouts.EMOJI, Layouts.ENTER -> ""
+        else -> keyLabelCase(def.label, def.code, shiftMode,
+            language, uiMode)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        layoutKeys()
+        val pal = palette()
+        // Scroll fast path (1.1.12): a list-only dirty rect
+        // redraws just the list. Full invalidate used to record
+        // strip + toolbar + header + bottom keys every move.
+        if (page == Page.CLIPBOARD && !toolbarMenuOpen) {
+            val listRect = clipListRect()
+            val dirty = canvas.clipBounds
+            if (dirty.top >= listRect.top.toInt() &&
+                dirty.bottom <= listRect.bottom.toInt() + 1 &&
+                dirty.height() < height) {
+                canvas.drawColor(pal.bg)
+                drawClipboardPanel(canvas, pal)
+                return
+            }
+        }
+        canvas.drawColor(pal.bg)
+        drawStrip(canvas, pal)
+        when (page) {
+            Page.EMOJI -> drawEmojiPanel(canvas, pal)
+            Page.CLIPBOARD -> drawClipboardPanel(canvas, pal)
+            Page.EDIT -> drawEditPanel(canvas, pal)
+            Page.VOICE -> drawVoicePanel(canvas, pal)
+            Page.UNICODE -> drawUnicodePanel(canvas, pal)
+            Page.TRANSLATE -> drawTranslatePanel(canvas, pal)
+            else -> Unit
+        }
+        // Metro turnstile: brief slide-in on page change.
+        val animMs = System.currentTimeMillis() - pageChangedAtMs
+        if (metroAnim && animMs in 1..179) {
+            val p = animMs / 180f
+            canvas.save()
+            canvas.translate((1f - p) * width * 0.06f, 0f)
+            drawKeys(canvas, pal)
+            canvas.restore()
+            postInvalidateDelayed(16L)
+        } else drawKeys(canvas, pal)
+        drawSwipeTrail(canvas)
+        if (toolbarMenuOpen) drawToolbarMenu(canvas, pal)
+        if (nubShown && (page == Page.ALPHA || page == Page.SYM || page == Page.SYM2))
+            drawNub(canvas)
+        drawPopups(canvas, pal)
+        if (oneHand != 0) drawOneHandSide(canvas, pal)
+    }
+
+    /** WP flat + WP theme = replica mode (Material style/theme opt out). */
+    private fun isWpReplica(): Boolean =
+        style == KbStyle.WP &&
+            resolveTheme(theme, Build.VERSION.SDK_INT) != KbTheme.MATERIAL
+
+    private var toolbarCache: List<Pair<String, RectF>> = emptyList()
+    private var toolbarCacheKey: String = ""
+    private fun toolbarButtons(): List<Pair<String, RectF>> {
+        // Cached (1.1.11): RectF/list allocation ran every draw
+        // and touch. Geometry inputs key the cache.
+        val key = "$contentX|$contentW|$stripHeight|$adjShowToolbar|" +
+            "$circlesMode|$uiMode|$style|$density"
+        if (key == toolbarCacheKey) return toolbarCache
+        val buttons = computeToolbarButtons()
+        toolbarCache = buttons; toolbarCacheKey = key
+        return buttons
+    }
+
+    private fun computeToolbarButtons(): List<Pair<String, RectF>> {
+        if (!adjShowToolbar) return emptyList()
+        if (circlesMode) {
+            // 8.1 app-bar circles: mic left (era permitting),
+            // copy/paste/emoji/clipboard/edit + ... at right.
+            val bw = dp(36f)
+            val right = listOf(TB_COPY, TB_PASTE, TB_EMOJI,
+                TB_CLIPBOARD, TB_EDIT, TB_ELLIPSIS)
+            val startX = contentX + contentW - bw * right.size
+            val mic = if (micInStrip(uiMode))
+                listOf(TB_VOICE to RectF(contentX, 0f,
+                    contentX + bw, stripHeight)) else emptyList()
+            return mic + right.mapIndexed { i, a ->
+                a to RectF(startX + i * bw, 0f,
+                    startX + (i + 1) * bw, stripHeight)
+            }
+        }
+        return if (isWpReplica()) {
+            // WP-clean strip: small thin line icons tucked at the
+            // right edge. No boxes, no chips. Paste lives in the
+            // clipboard and edit panels.
+            // Mic at the left like the stock pics; emoji, clipboard,
+            // and edit tucked at the right edge.
+            val bw = dp(32f)
+            val right = listOf(TB_EMOJI, TB_CLIPBOARD, TB_EDIT)
+            val startX = contentX + contentW - bw * right.size
+            (if (micInStrip(uiMode))
+                listOf(TB_VOICE to RectF(contentX, 0f,
+                    contentX + bw, stripHeight)) else emptyList()) +
+                right.mapIndexed { i, a ->
+                    a to RectF(startX + i * bw, 0f,
+                        startX + (i + 1) * bw, stripHeight)
+                }
+        } else {
+            // Modern pill toolbar: mic in accent circle left,
+            // suggestions center, emoji/clipboard/edit/ellipsis
+            // right at even 40dp targets. Paste/copy/cut live
+            // in the ellipsis menu.
+            val bw = dp(40f)
+            val layout = modernToolbarLayout(
+                (contentW / density).toInt())
+            val rightAll = listOf(TB_EMOJI, TB_CLIPBOARD,
+                TB_EDIT, TB_ELLIPSIS)
+            val right = when (layout.rightIcons) {
+                4 -> rightAll
+                3 -> listOf(TB_EMOJI, TB_CLIPBOARD, TB_ELLIPSIS)
+                else -> listOf(TB_EMOJI, TB_ELLIPSIS)
+            }
+            val startX = contentX + contentW - bw * right.size
+            (if (micInStrip(uiMode))
+                listOf(TB_VOICE to RectF(contentX, 0f,
+                    contentX + bw, stripHeight)) else emptyList()) +
+                right.mapIndexed { i, a ->
+                    a to RectF(startX + i * bw, 0f,
+                        startX + (i + 1) * bw, stripHeight)
+                }
+        }
+    }
+
+    private fun suggestionArea(): RectF {
+        if (!adjShowToolbar)
+            return RectF(contentX + dp(2f), 0f, contentX + contentW, stripHeight)
+        if (circlesMode) {
+            val left = if (micInStrip(uiMode)) dp(38f) else dp(2f)
+            return RectF(contentX + left, 0f,
+                contentX + contentW - dp(36f) * 6 - dp(2f), stripHeight)
+        }
+        return if (isWpReplica())
+            RectF(contentX + if (micInStrip(uiMode)) dp(34f) else dp(2f),
+                0f, contentX + contentW - dp(32f) * 3 - dp(2f),
+                stripHeight)
+        else {
+            val layout = modernToolbarLayout(
+                (contentW / density).toInt())
+            RectF(contentX + if (micInStrip(uiMode)) dp(42f)
+                    else dp(2f), 0f,
+                contentX + contentW - dp(40f) * layout.rightIcons -
+                    dp(2f), stripHeight)
+        }
+    }
+
+    /** Strip entries: word suggestions, then emoji slot entries. */
+    private fun stripEntries(): List<String> = suggestions + emojiSuggestions
+
+    private var stripWidthsCache: List<Float> = emptyList()
+    private var stripWidthsKey: List<String> = emptyList()
+    private var stripWidthsDensity: Float = 0f
+    private fun stripEntryWidths(entries: List<String>): List<Float> {
+        // Cached (1.1.11): measureText per entry ran every draw
+        // and every strip touch. Same entries + density, reuse.
+        if (entries == stripWidthsKey && density == stripWidthsDensity)
+            return stripWidthsCache
+        textPaint.textSize = dp(16f)
+        textPaint.typeface = Typeface.SANS_SERIF
+        val widths = entries.map { word ->
+            max(dp(58f), textPaint.measureText(word) + dp(30f))
+        }
+        stripWidthsKey = entries; stripWidthsDensity = density
+        stripWidthsCache = widths
+        return widths
+    }
+
+    private fun stripEntryAt(x: Float): String? {
+        val area = suggestionArea()
+        if (x < area.left || x >= area.right) return null
+        val entries = stripEntries()
+        val widths = stripEntryWidths(entries)
+        var ex = area.left + centeredStripStart(
+            area.width(), widths.sum(), stripScroll)
+        for (i in entries.indices) {
+            if (x >= ex && x < ex + widths[i]) return entries[i]
+            ex += widths[i]
+        }
+        return null
+    }
+
+    private fun drawStrip(canvas: Canvas, pal: Palette) {
+        paint.color = pal.strip
+        canvas.drawRect(contentX, 0f, contentX + contentW, stripHeight, paint)
+        if (style != KbStyle.WP && !circlesMode) {
+            // Floating pill container matching the Modern card.
+            val pill = RectF(contentX + dp(6f), dp(4f),
+                contentX + contentW - dp(6f), stripHeight - dp(4f))
+            paint.color = pal.func
+            drawRoundRectCompat(canvas, pill, pill.height() / 2,
+                pill.height() / 2, paint)
+            strokePaint.color = pal.divider
+            strokePaint.strokeWidth = dp(1f)
+            strokePaint.style = Paint.Style.STROKE
+            drawRoundRectCompat(canvas, pill, pill.height() / 2,
+                pill.height() / 2, strokePaint)
+        } else {
+            paint.color = pal.divider
+            canvas.drawRect(contentX, stripHeight - dp(1f),
+                contentX + contentW, stripHeight, paint)
+        }
+        for ((action, rect) in toolbarButtons()) {
+            if (pressedToolbar == action && !isWpReplica()) {
+                paint.color = effectiveAccent(); canvas.drawRect(rect, paint)
+            }
+            val enabled = toolbarActionEnabled(action, pasteAvailable,
+                hasSelection, passwordField, voiceEnabled)
+            val panelActive = (action == TB_CLIPBOARD && page == Page.CLIPBOARD) ||
+                (action == TB_EDIT && page == Page.EDIT) ||
+                (action == TB_EMOJI && page == Page.EMOJI)
+            val color = when {
+                style != KbStyle.WP && !circlesMode &&
+                    action == TB_VOICE && enabled -> Color.WHITE
+                pressedToolbar == action && isWpReplica() -> effectiveAccent()
+                pressedToolbar == action -> Color.WHITE
+                !enabled -> pal.sub
+                panelActive -> effectiveAccent()
+                else -> pal.text
+            }
+            val cx = rect.centerX(); val cy = rect.centerY()
+            val ir = if (circlesMode) dp(8f)
+                else if (isWpReplica()) dp(8.5f) else dp(11f)
+            if (style != KbStyle.WP && !circlesMode &&
+                action == TB_VOICE) {
+                // Mic in accent circle, gradient when enabled.
+                if (gradientAccent) {
+                    val grad = android.graphics.LinearGradient(
+                        cx - dp(15f), cy, cx + dp(15f), cy,
+                        gradientPair.first, gradientPair.second,
+                        android.graphics.Shader.TileMode.CLAMP)
+                    paint.shader = grad
+                    canvas.drawCircle(cx, cy, dp(15f), paint)
+                    paint.shader = null
+                } else {
+                    paint.color = effectiveAccent()
+                    canvas.drawCircle(cx, cy, dp(15f), paint)
+                }
+            }
+            if (circlesMode) {
+                // 8.1 circle outline, thin line, accent when active.
+                strokePaint.color = if (panelActive ||
+                    (action == TB_ELLIPSIS && toolbarMenuOpen))
+                    effectiveAccent() else color
+                strokePaint.strokeWidth = dp(1.4f)
+                strokePaint.style = Paint.Style.STROKE
+                canvas.drawCircle(cx, cy, dp(13.5f), strokePaint)
+            }
+            drawToolbarIcon(canvas, action, cx, cy, ir, color)
+        }
+        val area = suggestionArea()
+        if (!isWpReplica()) {
+            paint.color = pal.divider
+            canvas.drawRect(area.left, dp(8f), area.left + dp(1f),
+                stripHeight - dp(8f), paint)
+        }
+
+        if (autofillActive) return // provider chips overlay the strip
+        val chipPreview = clipChipPreview
+        if (chipPreview != null && revertWord == null) {
+            drawClipChip(canvas, pal, area, chipPreview)
+            return
+        }
+        val revert = revertWord
+        if (revert != null) {
+            val chip = RectF(area.left + dp(6f), dp(6f), area.right - dp(6f), stripHeight - dp(6f))
+            paint.color = effectiveAccent(); canvas.drawRect(chip, paint)
+            textPaint.color = Color.WHITE; textPaint.textSize = dp(15f)
+            textPaint.typeface = Typeface.SANS_SERIF
+            val cy = chip.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
+            canvas.drawText("Undo  $revert", chip.centerX(), cy, textPaint)
+            textPaint.typeface = lightTypeface
+            return
+        }
+        // Suggestions only, no keep slot. WP strip scrolls: swipe
+        // left for more candidates, variable widths, first entry
+        // bold (CRONCH entries in accent). Emoji entry rides at end.
+        if (!suggestionsEnabled ||
+            (suggestions.isEmpty() && emojiSuggestions.isEmpty())) return
+        val entries = stripEntries()
+        val widths = stripEntryWidths(entries)
+        val totalW = widths.sum()
+        stripScroll = stripScroll.coerceIn(0f, max(0f, totalW - area.width()))
+        canvas.save(); canvas.clipRect(area)
+        // Centered like WP flat, Modern too: group centered in
+        // the zone between mic and icon cluster; overflow
+        // scrolls with edge fade.
+        var ex = area.left + centeredStripStart(
+            area.width(), totalW, stripScroll)
+        entries.forEachIndexed { i, word ->
+            val w = widths[i]
+            if (ex + w >= area.left && ex <= area.right) {
+                val isEmoji = word in emojiSuggestions && i >= suggestions.size
+                textPaint.textSize = if (isEmoji) dp(20f) else dp(16f)
+                textPaint.color = when {
+                    i == 0 && word.startsWith("CRONCH") -> effectiveAccent()
+                    i == 0 && !isWpReplica() -> effectiveAccent()
+                    i == 0 -> pal.text
+                    word.startsWith("+") -> effectiveAccent()
+                    else -> pal.sub
+                }
+                textPaint.typeface = Typeface.create("sans-serif",
+                    if (i == 0) Typeface.BOLD else Typeface.NORMAL)
+                val cy = stripHeight / 2 -
+                    (textPaint.descent() + textPaint.ascent()) / 2
+                if (style != KbStyle.WP) {
+                    // Modern/Material suggestion pills; first
+                    // pill accent outline, rest tonal.
+                    val pill = RectF(ex + dp(4f), dp(7f),
+                        ex + w - dp(4f), stripHeight - dp(7f))
+                    paint.color = pal.strip
+                    drawRoundRectCompat(canvas, pill,
+                        pill.height() / 2, pill.height() / 2, paint)
+                    if (i == 0) {
+                        strokePaint.color = effectiveAccent()
+                        strokePaint.strokeWidth = dp(1.5f)
+                        strokePaint.style = Paint.Style.STROKE
+                        drawRoundRectCompat(canvas, pill,
+                            pill.height() / 2, pill.height() / 2,
+                            strokePaint)
+                    }
+                }
+                canvas.drawText(ellipsize(word, w - dp(10f)), ex + w / 2, cy, textPaint)
+                if (i > 0 && !isWpReplica()) {
+                    paint.color = pal.divider
+                    canvas.drawRect(ex, dp(9f), ex + dp(1f),
+                        stripHeight - dp(9f), paint)
+                }
+            }
+            ex += w
+        }
+        canvas.restore()
+        // Edge fade + thin indicator when more suggestions are
+        // off-screen either way (long entries swipe fully in).
+        val maxScroll = stripMaxScroll(widths, area.width())
+        if (maxScroll > 0f) {
+            val fadeW = dp(26f)
+            for (i in 0 until 6) {
+                paint.color = pal.strip
+                paint.alpha = (200 * (6 - i) / 6)
+                if (stripScroll > 1f) {
+                    val fx = area.left + fadeW * i / 6
+                    canvas.drawRect(fx, 0f, fx + fadeW / 6, stripHeight, paint)
+                }
+                if (stripScroll < maxScroll - 1f) {
+                    val fx = area.right - fadeW * (i + 1) / 6
+                    canvas.drawRect(fx, 0f, fx + fadeW / 6, stripHeight, paint)
+                }
+            }
+            paint.alpha = 255
+            paint.color = effectiveAccent()
+            val trackW = area.width() - dp(16f)
+            val thumbW = max(dp(28f), trackW * area.width() / totalW)
+            val thumbX = area.left + dp(8f) +
+                (trackW - thumbW) * (stripScroll / maxScroll)
+            canvas.drawRect(thumbX, stripHeight - dp(3f),
+                thumbX + thumbW, stripHeight - dp(1f), paint)
+        }
+        textPaint.typeface = lightTypeface
+    }
+
+    /** Original thin-line toolbar icons (no copied assets). */
+    private fun drawToolbarIcon(canvas: Canvas, action: String,
+                                cx: Float, cy: Float, r: Float,
+                                color: Int) {
+        strokePaint.color = color; strokePaint.strokeWidth = dp(1.5f)
+        strokePaint.style = Paint.Style.STROKE
+        when (action) {
+            TB_EMOJI -> drawSmileyIcon(canvas, cx, cy, r, color)
+            TB_CLIPBOARD -> drawClipboardIcon(canvas, cx, cy, r, color, false)
+            TB_PASTE -> drawClipboardIcon(canvas, cx, cy, r, color, true)
+            TB_VOICE -> drawMicIcon(canvas, cx, cy, r, color)
+            TB_EDIT -> drawEditIcon(canvas, cx, cy, r, color)
+            TB_COPY -> {
+                canvas.drawRect(cx - r * 0.7f, cy - r * 0.4f,
+                    cx + r * 0.4f, cy + r * 0.8f, strokePaint)
+                canvas.drawRect(cx - r * 0.3f, cy - r * 0.8f,
+                    cx + r * 0.8f, cy + r * 0.4f, strokePaint)
+            }
+            TB_CUT -> {
+                canvas.drawCircle(cx - r * 0.55f, cy + r * 0.6f,
+                    r * 0.34f, strokePaint)
+                canvas.drawCircle(cx + r * 0.55f, cy + r * 0.6f,
+                    r * 0.34f, strokePaint)
+                canvas.drawLine(cx - r * 0.4f, cy + r * 0.35f,
+                    cx + r * 0.7f, cy - r * 0.8f, strokePaint)
+                canvas.drawLine(cx + r * 0.4f, cy + r * 0.35f,
+                    cx - r * 0.7f, cy - r * 0.8f, strokePaint)
+            }
+            TB_SELECT_ALL -> {
+                canvas.drawRect(cx - r * 0.85f, cy - r * 0.6f,
+                    cx + r * 0.85f, cy + r * 0.6f, strokePaint)
+                canvas.drawLine(cx - r * 0.4f, cy, cx - r * 0.05f,
+                    cy + r * 0.4f, strokePaint)
+                canvas.drawLine(cx - r * 0.05f, cy + r * 0.4f,
+                    cx + r * 0.55f, cy - r * 0.35f, strokePaint)
+            }
+            TB_GALLERY -> {
+                canvas.drawRect(cx - r * 0.85f, cy - r * 0.7f,
+                    cx + r * 0.85f, cy + r * 0.7f, strokePaint)
+                canvas.drawCircle(cx - r * 0.4f, cy - r * 0.32f,
+                    r * 0.16f, strokePaint)
+                val path = android.graphics.Path()
+                path.moveTo(cx - r * 0.85f, cy + r * 0.7f)
+                path.lineTo(cx - r * 0.25f, cy - r * 0.05f)
+                path.lineTo(cx + r * 0.15f, cy + r * 0.35f)
+                path.lineTo(cx + r * 0.45f, cy + r * 0.05f)
+                path.lineTo(cx + r * 0.85f, cy + r * 0.7f)
+                canvas.drawPath(path, strokePaint)
+            }
+            TB_SETTINGS -> {
+                canvas.drawCircle(cx, cy, r * 0.42f, strokePaint)
+                for (i in 0 until 6) {
+                    val a = Math.toRadians(i * 60.0)
+                    canvas.drawLine(
+                        cx + (Math.cos(a) * r * 0.62f).toFloat(),
+                        cy + (Math.sin(a) * r * 0.62f).toFloat(),
+                        cx + (Math.cos(a) * r * 0.95f).toFloat(),
+                        cy + (Math.sin(a) * r * 0.95f).toFloat(),
+                        strokePaint)
+                }
+            }
+            TB_LANGUAGE -> {
+                canvas.drawCircle(cx, cy, r * 0.85f, strokePaint)
+                canvas.drawLine(cx - r * 0.85f, cy, cx + r * 0.85f,
+                    cy, strokePaint)
+                canvas.drawLine(cx, cy - r * 0.85f, cx,
+                    cy + r * 0.85f, strokePaint)
+            }
+            TB_UNICODE -> {
+                textPaint.color = color; textPaint.textSize = r * 1.7f
+                textPaint.typeface = Typeface.SANS_SERIF
+                canvas.drawText("Ω", cx,
+                    cy - (textPaint.descent() + textPaint.ascent()) / 2,
+                    textPaint)
+            }
+            TB_TRANSLATE -> {
+                textPaint.color = color; textPaint.textSize = r * 1.25f
+                textPaint.typeface = boldTypeface
+                canvas.drawText("文A", cx,
+                    cy - (textPaint.descent() + textPaint.ascent()) / 2,
+                    textPaint)
+                textPaint.typeface = lightTypeface
+            }
+            TB_ELLIPSIS -> {
+                paint.color = color
+                for (i in -1..1)
+                    canvas.drawCircle(cx + i * r * 0.62f, cy,
+                        dp(1.7f), paint)
+            }
+        }
+    }
+
+    private val toolbarMenuItems: List<Pair<String, String>>
+        get() = listOf(
+            TB_COPY to "Copy", TB_PASTE to "Paste", TB_CUT to "Cut",
+            TB_SELECT_ALL to "Select all", TB_CLIPBOARD to "Clipboard",
+            TB_VOICE to "Voice", TB_EMOJI to "Emoji", TB_EDIT to "Edit",
+            TB_SETTINGS to "Settings", TB_LANGUAGE to "Language",
+            TB_GALLERY to "Photos") +
+            (if (unicodeEnabled) listOf(TB_UNICODE to "Symbols")
+             else emptyList()) +
+            (if (translateEnabled) listOf(TB_TRANSLATE to "Translate")
+             else emptyList())
+
+    private fun toolbarMenuRect(): RectF = RectF(contentX,
+        stripHeight, contentX + contentW,
+        stripHeight + dp(if (toolbarMenuItems.size > 10) 162f else 108f))
+
+    private fun toolbarMenuCell(i: Int): RectF {
+        val r = toolbarMenuRect()
+        val cw = r.width() / 5f
+        val ch = r.height() / ((toolbarMenuItems.size + 4) / 5)
+        val col = i % 5; val row = i / 5
+        return RectF(r.left + col * cw, r.top + row * ch,
+            r.left + (col + 1) * cw, r.top + (row + 1) * ch)
+    }
+
+    /** 8.1 app-bar expanded menu: circles + labels, slide-up. */
+    private fun drawToolbarMenu(canvas: Canvas, pal: Palette) {
+        val r = toolbarMenuRect()
+        paint.color = pal.bg; paint.alpha = 245
+        canvas.drawRect(r, paint); paint.alpha = 255
+        paint.color = pal.divider
+        canvas.drawRect(r.left, r.bottom - dp(1f), r.right, r.bottom, paint)
+        toolbarMenuItems.forEachIndexed { i, (action, label) ->
+            val cell = toolbarMenuCell(i)
+            val enabled = toolbarActionEnabled(action, pasteAvailable,
+                hasSelection, passwordField, voiceEnabled)
+            val color = if (enabled) pal.text else pal.sub
+            val cx = cell.centerX(); val cy = cell.top + dp(24f)
+            strokePaint.color = color; strokePaint.strokeWidth = dp(1.4f)
+            strokePaint.style = Paint.Style.STROKE
+            canvas.drawCircle(cx, cy, dp(15f), strokePaint)
+            drawToolbarIcon(canvas, action, cx, cy, dp(8.5f), color)
+            textPaint.color = color; textPaint.textSize = dp(11f)
+            textPaint.typeface = Typeface.SANS_SERIF
+            canvas.drawText(label, cx, cell.bottom - dp(7f), textPaint)
+        }
+        textPaint.typeface = lightTypeface
+    }
+
+    private fun clipChipRect(area: RectF): RectF =
+        RectF(area.left + dp(6f), dp(6f), area.right - dp(6f), stripHeight - dp(6f))
+
+    /** WP-clean fresh-copy chip: thin outline, accent icon, x to dismiss. */
+    private fun drawClipChip(canvas: Canvas, pal: Palette, area: RectF,
+                             preview: String) {
+        val chip = clipChipRect(area)
+        if (isWpReplica()) {
+            strokePaint.color = pal.divider; strokePaint.strokeWidth = dp(1f)
+            strokePaint.style = Paint.Style.STROKE
+            canvas.drawRect(chip, strokePaint)
+        } else {
+            paint.color = pal.func
+            drawRoundRectCompat(canvas, chip, dp(16f), dp(16f), paint)
+        }
+        val thumb = clipChipThumb?.takeIf {
+            bitmapUsable(it.isRecycled, it.width, it.height) }
+        var textLeft = chip.left + dp(38f)
+        if (thumb != null) {
+            val size = chip.height() - dp(8f)
+            val dst = RectF(chip.left + dp(6f), chip.top + dp(4f),
+                chip.left + dp(6f) + size, chip.bottom - dp(4f))
+            canvas.drawBitmap(thumb, null, dst, paint)
+            textLeft = dst.right + dp(8f)
+        } else {
+            drawClipboardIcon(canvas, chip.left + dp(20f), chip.centerY(),
+                dp(9f), effectiveAccent(), true)
+        }
+        textPaint.color = pal.text; textPaint.textSize = dp(15f)
+        textPaint.typeface = Typeface.SANS_SERIF
+        textPaint.textAlign = Paint.Align.LEFT
+        val cy = chip.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
+        val maxW = chip.right - dp(36f) - textLeft
+        canvas.drawText(ellipsize(preview, maxW), textLeft, cy, textPaint)
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.color = pal.sub; textPaint.textSize = dp(17f)
+        canvas.drawText("×", chip.right - dp(18f), cy, textPaint)
+        textPaint.typeface = lightTypeface
+    }
+
+    /** Canvas.drawRoundRect is API 21+; square corners before that. */
+    private fun drawRoundRectCompat(canvas: Canvas, rect: RectF,
+                                    rx: Float, ry: Float, paint: Paint) {
+        if (Build.VERSION.SDK_INT >= 21) canvas.drawRoundRect(rect, rx, ry, paint)
+        else canvas.drawRect(rect, paint)
+    }
+
+    private fun ellipsize(text: String, maxWidth: Float): String =
+        // Binary search, O(log n) measures (1.1.10). The old
+        // drop-one-char loop was O(n^2) measureText on the UI
+        // thread per row per frame: the clipboard ANR suspect.
+        ellipsizeToWidth(text, maxWidth) { textPaint.measureText(it) }
+
+    private fun drawKeys(canvas: Canvas, pal: Palette) {
+        for (kr in keyRects) {
+            val def = kr.def
+            val isPressed = kr == pressed
+            val shiftActive = def.code == Layouts.SHIFT && shiftMode == ShiftMode.LOCK
+            val shiftOnce = def.code == Layouts.SHIFT && shiftMode == ShiftMode.ONCE
+            val enterPrimary = def.code == Layouts.ENTER && enterKind != EnterKind.RETURN
+            paint.color = when {
+                isPressed -> effectiveAccent()
+                spaceCursorMode && def.code == Layouts.SPACE -> effectiveAccent()
+                shiftActive -> effectiveAccent()
+                enterPrimary -> effectiveAccent()
+                isFunc(def.code) -> pal.func
+                else -> pal.key
+            }
+            // Metro key-press tilt/scale: pressed face insets a
+            // touch (scale feel) when animations are on.
+            val face = if (isPressed && metroAnim) RectF(
+                kr.rect.left + kr.rect.width() * 0.03f,
+                kr.rect.top + kr.rect.height() * 0.04f,
+                kr.rect.right - kr.rect.width() * 0.03f,
+                kr.rect.bottom - kr.rect.height() * 0.04f)
+            else kr.rect
+            if (gradientAccent && style != KbStyle.WP &&
+                (enterPrimary || isPressed)) {
+                paint.shader = android.graphics.LinearGradient(
+                    face.left, face.top, face.right, face.bottom,
+                    gradientPair.first, gradientPair.second,
+                    android.graphics.Shader.TileMode.CLAMP)
+                drawStyledRect(canvas, face)
+                paint.shader = null
+            } else drawStyledRect(canvas, face)
+            if (editorMode && def.code == selectedKeyCode) {
+                strokePaint.color = effectiveAccent()
+                strokePaint.strokeWidth = dp(2.5f)
+                strokePaint.style = Paint.Style.STROKE
+                canvas.drawRect(kr.rect.left + dp(1f), kr.rect.top + dp(1f),
+                    kr.rect.right - dp(1f), kr.rect.bottom - dp(1f), strokePaint)
+            }
+            if (adjBorders) {
+                strokePaint.color = pal.divider; strokePaint.strokeWidth = dp(1f)
+                strokePaint.style = Paint.Style.STROKE
+                val rad = dp(styleCornerRadiusDp(style))
+                if (rad > 0f) drawRoundRectCompat(canvas, kr.rect, rad, rad, strokePaint)
+                else canvas.drawRect(kr.rect, strokePaint)
+            }
+            val fg = if (isPressed || shiftActive || enterPrimary ||
+                (spaceCursorMode && def.code == Layouts.SPACE)) Color.WHITE
+                else if (shiftOnce) effectiveAccent() else pal.text
+            when (def.code) {
+                Layouts.SHIFT -> drawShiftIcon(canvas, kr.rect, fg)
+                Layouts.BACK -> drawBackspaceIcon(canvas, kr.rect, fg)
+                Layouts.EMOJI -> drawSmileyIcon(canvas, kr.rect.centerX(),
+                    kr.rect.centerY(), dp(12f), fg)
+                Layouts.ENTER -> drawEnterIcon(canvas, kr.rect, fg)
+                else -> {
+                    textPaint.color = fg
+                    textPaint.textSize = dp(Adjust.scaledLabelDp(when {
+                        def.code == Layouts.SPACE ->
+                            spaceLabelTextDp(displayLabel(def),
+                                kr.rect.width() / density)
+                        def.label.length > 2 -> 15f
+                        def.code.length == 1 && def.code[0].isLetterOrDigit() -> 20f
+                        else -> 19f
+                    }, adjLabelPct)) *
+                        (keyOverrides[def.code]?.labelPct ?: 100) / 100f
+                    val cy = kr.rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
+                    // Language name ellipsizes to the key (one-hand
+                    // narrow spacebar) instead of overflowing.
+                    val label = if (def.code == Layouts.SPACE)
+                        ellipsize(displayLabel(def), kr.rect.width() - dp(16f))
+                    else displayLabel(def)
+                    canvas.drawText(label, kr.rect.centerX(), cy, textPaint)
+                    // Small = mark only when no language name is
+                    // drawn (1.1.7: they collided at center).
+                    if (def.code == Layouts.SPACE &&
+                        spaceMarkVisible(spaceLangLabel, spaceCursorMode,
+                            isWpReplica())) {
+                        // Small = mark at spacebar center, like the pics.
+                        paint.color = pal.sub
+                        canvas.drawRect(kr.rect.centerX() - dp(6f),
+                            kr.rect.centerY() - dp(3f), kr.rect.centerX() + dp(6f),
+                            kr.rect.centerY() - dp(1.5f), paint)
+                        canvas.drawRect(kr.rect.centerX() - dp(6f),
+                            kr.rect.centerY() + dp(1.5f), kr.rect.centerX() + dp(6f),
+                            kr.rect.centerY() + dp(3f), paint)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun drawStyledRect(canvas: Canvas, rect: RectF) {
+        val radius = dp(styleCornerRadiusDp(style))
+        if (radius > 0f) drawRoundRectCompat(canvas, rect, radius, radius, paint)
+        else canvas.drawRect(rect, paint)
+    }
+
+    /**
+     * Cursor nub per Kyle's photo: a SMALL accent dot (blue default)
+     * with a dark ring, FIXED at its anchor (low-left z/x/comma, or
+     * low-right by the delete key). Dragging from it moves the text
+     * cursor; the dot stays put and shows a pressed halo.
+     */
+    private fun drawNub(canvas: Canvas) {
+        val r = dp(Adjust.nubRadiusDp(nubDragging, adjNubSizePct))
+        val nubAlpha = Adjust.nubAlpha(adjNubOpacityPct)
+        // Dark ring around the small accent dot, like the stock pics.
+        paint.color = Color.BLACK
+        paint.alpha = (nubAlpha * 0.65f).toInt()
+        canvas.drawCircle(nubCx, nubCy, r + dp(3.5f), paint)
+        strokePaint.color = Color.WHITE
+        strokePaint.alpha = (nubAlpha * 0.35f).toInt()
+        strokePaint.strokeWidth = dp(1f)
+        strokePaint.style = Paint.Style.STROKE
+        canvas.drawCircle(nubCx, nubCy, r + dp(3.5f), strokePaint)
+        // Pressed state while dragging: accent halo ring. The dot
+        // itself stays at the anchor.
+        if (nubDragging) {
+            strokePaint.color = effectiveAccent()
+            strokePaint.alpha = nubAlpha
+            strokePaint.strokeWidth = dp(2f)
+            strokePaint.style = Paint.Style.STROKE
+            canvas.drawCircle(nubCx, nubCy, r + dp(6f), strokePaint)
+        }
+        // Accent dot.
+        paint.color = effectiveAccent(); paint.alpha = nubAlpha
+        canvas.drawCircle(nubCx, nubCy, r, paint)
+        paint.alpha = 255; strokePaint.alpha = 255
+        // Edge glow while edge-repeat is running.
+        if (edgeDir != EdgeDir.NONE) {
+            paint.color = effectiveAccent(); paint.alpha = 90
+            val t = dp(4f)
+            when (edgeDir) {
+                EdgeDir.UP -> canvas.drawRect(0f, 0f, width.toFloat(), t, paint)
+                EdgeDir.DOWN -> canvas.drawRect(0f, height - t,
+                    width.toFloat(), height.toFloat(), paint)
+                EdgeDir.LEFT -> canvas.drawRect(0f, 0f, t, height.toFloat(), paint)
+                EdgeDir.RIGHT -> canvas.drawRect(width - t, 0f,
+                    width.toFloat(), height.toFloat(), paint)
+                EdgeDir.NONE -> Unit
+            }
+            paint.alpha = 255
+        }
+        // Four arrows while engaged (WP hold-to-engage). The
+        // edge-repeat direction arrow highlights white + larger.
+        if (nubDragging) {
+            val d = dp(26f); val a = dp(6f)
+            fun arrow(cx: Float, cy: Float, dx: Float, dy: Float,
+                      dir: EdgeDir) {
+                val hot = edgeDir == dir
+                paint.color = if (hot) Color.WHITE else effectiveAccent()
+                val aa = if (hot) a * 1.5f else a
+                val path = Path().apply {
+                    moveTo(cx + dx * aa, cy + dy * aa)
+                    lineTo(cx - dy * aa * 0.7f - dx * aa * 0.4f,
+                        cy + dx * aa * 0.7f - dy * aa * 0.4f)
+                    lineTo(cx + dy * aa * 0.7f - dx * aa * 0.4f,
+                        cy - dx * aa * 0.7f - dy * aa * 0.4f)
+                    close()
+                }
+                canvas.drawPath(path, paint)
+            }
+            arrow(nubCx - d, nubCy, -1f, 0f, EdgeDir.LEFT)
+            arrow(nubCx + d, nubCy, 1f, 0f, EdgeDir.RIGHT)
+            arrow(nubCx, nubCy - d, 0f, -1f, EdgeDir.UP)
+            arrow(nubCx, nubCy + d, 0f, 1f, EdgeDir.DOWN)
+        }
+    }
+
+    private fun drawOneHandSide(canvas: Canvas, pal: Palette) {
+        val side = if (oneHand == 1)
+            RectF(contentX + contentW, stripHeight, width.toFloat(), height.toFloat())
+        else RectF(0f, stripHeight, contentX, height.toFloat())
+        paint.color = pal.strip
+        canvas.drawRect(side, paint)
+        val cx = side.centerX(); val cy = side.centerY()
+        strokePaint.color = effectiveAccent(); strokePaint.strokeWidth = dp(3f)
+        strokePaint.style = Paint.Style.STROKE
+        val dir = if (oneHand == 1) 1f else -1f
+        canvas.drawPath(Path().apply {
+            moveTo(cx - dir * dp(7f), cy - dp(14f))
+            lineTo(cx + dir * dp(7f), cy)
+            lineTo(cx - dir * dp(7f), cy + dp(14f))
+        }, strokePaint)
+    }
+
+    private fun drawPopups(canvas: Canvas, pal: Palette) {
+        val p = pressed
+        if (adjPopupOn && p != null && alternates.isEmpty() && !spaceCursorMode &&
+            !nubDragging && p.def.code.length == 1) {
+            val ps = adjPopupPct / 100f
+            val pw = max(p.rect.width() * 1.25f, dp(52f)) * ps; val ph = dp(56f) * ps
+            var left = p.rect.centerX() - pw / 2
+            left = min(max(left, contentX + dp(2f)), contentX + contentW - pw - dp(2f))
+            val top = max(stripHeight + dp(2f), p.rect.top - ph - dp(6f))
+            paint.color = effectiveAccent()
+            canvas.drawRect(left, top, left + pw, top + ph, paint)
+            textPaint.color = Color.WHITE; textPaint.textSize = dp(28f) * ps
+            val cy = top + ph / 2 - (textPaint.descent() + textPaint.ascent()) / 2
+            canvas.drawText(displayLabel(p.def), left + pw / 2, cy, textPaint)
+        }
+        if (alternates.isNotEmpty() && p != null) {
+            val segW = dp(44f); val pw = segW * alternates.size; val ph = dp(54f)
+            var left = p.rect.centerX() - pw / 2
+            left = min(max(left, contentX + dp(2f)),
+                max(contentX + dp(2f), contentX + contentW - pw - dp(2f)))
+            val top = max(stripHeight + dp(2f), p.rect.top - ph - dp(6f))
+            // Long-press row: light cells, selected cell full accent.
+            paint.color = if (isWpReplica() || theme == KbTheme.LIGHT)
+                0xFFF2F2F2.toInt() else pal.key
+            canvas.drawRect(left, top, left + pw, top + ph, paint)
+            textPaint.textSize = dp(22f)
+            alternates.forEachIndexed { i, alt ->
+                if (i == alternateSel) {
+                    paint.color = effectiveAccent()
+                    canvas.drawRect(left + i * segW, top, left + (i + 1) * segW, top + ph, paint)
+                    textPaint.color = Color.WHITE
+                } else textPaint.color =
+                    if (isWpReplica()) 0xFF1A1A1A.toInt() else pal.text
+                val cy = top + ph / 2 - (textPaint.descent() + textPaint.ascent()) / 2
+                canvas.drawText(alt, left + i * segW + segW / 2, cy, textPaint)
+            }
+            altPopupLeft = left; altSegW = segW
+        }
+    }
+
+    // ---------- emoji panel ----------
+    // One continuous vertical scroll through every section (WP
+    // Anniversary order, ASCII/kaomoji last): sticky section
+    // header, bottom bar jumps + highlights current section,
+    // fling momentum, thin accent scrollbar with edge drag,
+    // position remembered for the session. Only visible rows
+    // draw; glyph filtering is cached per category, never
+    // per frame.
+    private fun emojiListFor(cat: Int): List<String> {
+        emojiCache[cat]?.let { return it }
+        val raw = if (cat == 0) recentEmojis else EmojiData.categories[cat - 1].emojis
+        // ASCII emoticons are plain text; glyph filter would drop them.
+        val filtered = if (cat > 0 && EmojiData.isAsciiCategory(cat - 1)) raw
+            else if (Build.VERSION.SDK_INT >= 23) raw.filter { textPaint.hasGlyph(it) }
+            else raw // no hasGlyph before Android 6; font decides
+        emojiCache[cat] = filtered
+        return filtered
+    }
+
+    private fun emojiSections(): List<Pair<String, List<String>>> {
+        emojiSectionsCache?.let { return it }
+        val sections = listOf("Favorites" to emojiListFor(0)) +
+            EmojiData.categories.mapIndexed { i, cat ->
+                cat.label to emojiListFor(i + 1)
+            }
+        emojiSectionsCache = sections
+        return sections
+    }
+
+    private fun emojiCols(section: Int): Int =
+        if (section == emojiSections().lastIndex) 4 else 8
+
+    private fun emojiScrollModel(): EmojiScrollModel {
+        val sections = emojiSections()
+        return EmojiScrollModel(
+            sections.mapIndexed { i, (_, items) ->
+                EmojiSectionSpec(items.size, emojiCols(i))
+            },
+            headerH = dp(28f), cellH = dp(54f))
+    }
+
+    private fun emojiBottomRowH() = dp(baseRowDp()) * 0.92f
+    private fun emojiTabsRect(): RectF =
+        if (isWpReplica()) {
+            // Stock pics: category bar at the bottom, above abc row.
+            val bottom = height - dp(adjBottomDp.toFloat()) - emojiBottomRowH() - dp(3f)
+            RectF(contentX, bottom - dp(44f), contentX + contentW, bottom)
+        } else RectF(contentX, stripHeight, contentX + contentW,
+            stripHeight + dp(42f))
+    private fun emojiGridRect(): RectF {
+        val bottomH = emojiBottomRowH()
+        return if (isWpReplica())
+            RectF(contentX, stripHeight, contentX + contentW,
+                emojiTabsRect().top)
+        else RectF(contentX, stripHeight + dp(42f), contentX + contentW,
+            height - bottomH - dp(6f))
+    }
+
+    private fun drawEmojiPanel(canvas: Canvas, pal: Palette) {
+        val grid = emojiGridRect()
+        val sections = emojiSections()
+        val model = emojiScrollModel()
+        emojiScroll = model.clampScroll(emojiScroll, grid.height())
+        emojiMemory.save(emojiScroll)
+        val current = model.sectionAt(emojiScroll)
+        emojiCategory = current
+
+        // Bottom/top category bar: tap jumps, current highlighted.
+        val tabs = emojiTabsRect()
+        if (isWpReplica()) {
+            val cells = sections.size + 2
+            val cellW = tabs.width() / cells
+            for (i in 0 until cells) {
+                val r = RectF(tabs.left + i * cellW + dp(1f), tabs.top + dp(1f),
+                    tabs.left + (i + 1) * cellW - dp(1f), tabs.bottom - dp(1f))
+                val selected = i in 1..sections.size && current == i - 1
+                paint.color = if (selected) effectiveAccent() else pal.func
+                canvas.drawRect(r, paint)
+                val fg = if (selected) Color.WHITE else pal.text
+                when (i) {
+                    0 -> {
+                        textPaint.color = fg; textPaint.textSize = dp(14f)
+                        val cy = r.centerY() -
+                            (textPaint.descent() + textPaint.ascent()) / 2
+                        canvas.drawText("abc", r.centerX(), cy, textPaint)
+                    }
+                    cells - 1 -> drawBackspaceIcon(canvas, r, fg)
+                    else -> drawCategoryIcon(canvas, i - 1, r.centerX(),
+                        r.centerY(), dp(9f), fg)
+                }
+            }
+        } else {
+            val tabW = tabs.width() / sections.size
+            for (i in sections.indices) {
+                val r = RectF(tabs.left + i * tabW, tabs.top,
+                    tabs.left + (i + 1) * tabW, tabs.bottom)
+                if (i == current) {
+                    paint.color = effectiveAccent()
+                    canvas.drawRect(r.left, r.bottom - dp(3f), r.right, r.bottom, paint)
+                }
+                drawCategoryIcon(canvas, i, r.centerX(), r.centerY() - dp(2f), dp(10f),
+                    if (i == current) effectiveAccent() else pal.sub)
+            }
+            paint.color = pal.divider
+            canvas.drawRect(tabs.left, tabs.bottom, tabs.right, tabs.bottom + dp(1f), paint)
+        }
+
+        // Continuous sections; only visible rows draw.
+        canvas.save(); canvas.clipRect(grid)
+        paint.color = pal.bg; canvas.drawRect(grid, paint)
+        for (sec in sections.indices) {
+            val (label, items) = sections[sec]
+            val secTop = grid.top + model.sectionTops[sec] - emojiScroll
+            val secBottom = secTop + model.sectionHeights[sec]
+            if (secBottom < grid.top || secTop > grid.bottom) continue
+            // In-flow header (sticky copy drawn after).
+            drawEmojiHeader(canvas, pal, label, secTop, grid)
+            val cols = emojiCols(sec)
+            val cellW = grid.width() / cols
+            val cellH = model.cellH
+            val ascii = sec == sections.lastIndex
+            if (items.isEmpty()) {
+                textPaint.color = pal.sub; textPaint.textSize = dp(15f)
+                textPaint.textAlign = Paint.Align.LEFT
+                canvas.drawText(
+                    if (sec == 0) "No recent emojis yet."
+                    else "No emojis your font can show.",
+                    grid.left + dp(16f),
+                    secTop + model.headerH + cellH / 2 -
+                        (textPaint.descent() + textPaint.ascent()) / 2,
+                    textPaint)
+                textPaint.textAlign = Paint.Align.CENTER
+                continue
+            }
+            for (row in model.visibleRows(sec, emojiScroll, grid.height())) {
+                val cyTop = grid.top + model.sectionTops[sec] +
+                    model.headerH + row * cellH - emojiScroll
+                if (cyTop + cellH < grid.top || cyTop > grid.bottom) continue
+                for (col in 0 until cols) {
+                    val idx = row * cols + col
+                    if (idx >= items.size) break
+                    val emoji = items[idx]
+                    val cx = grid.left + col * cellW + cellW / 2
+                    if (isWpReplica()) {
+                        paint.color = pal.key
+                        canvas.drawRect(grid.left + col * cellW + dp(1f), cyTop + dp(1f),
+                            grid.left + (col + 1) * cellW - dp(1f), cyTop + cellH - dp(1f), paint)
+                    }
+                    if (panelDownSection == sec && panelDownIndex == idx &&
+                        !panelMoved) {
+                        paint.color = effectiveAccent()
+                        canvas.drawRect(grid.left + col * cellW + dp(2f), cyTop + dp(2f),
+                            grid.left + (col + 1) * cellW - dp(2f), cyTop + cellH - dp(2f), paint)
+                    }
+                    textPaint.color = pal.text
+                    textPaint.textSize = if (ascii) dp(16f) else dp(25f)
+                    if (ascii) {
+                        var size = dp(16f)
+                        while (size > dp(9f) &&
+                            textPaint.measureText(emoji) > cellW - dp(8f)) {
+                            size -= dp(1f); textPaint.textSize = size
+                        }
+                    }
+                    val cy = cyTop + cellH / 2 -
+                        (textPaint.descent() + textPaint.ascent()) / 2
+                    canvas.drawText(emoji, cx, cy, textPaint)
+                }
+            }
+        }
+        // Sticky header for the current section.
+        drawEmojiHeader(canvas, pal, sections[current].first, grid.top, grid)
+        canvas.restore()
+
+        // Thin accent scrollbar; drag the right edge to fast-scroll.
+        val maxS = model.maxScroll(grid.height())
+        if (maxS > 0f) {
+            val active = emojiThumbDragging ||
+                System.currentTimeMillis() < emojiScrollActiveUntil
+            val trackH = grid.height() - dp(8f)
+            val thumbH = max(dp(36f),
+                trackH * grid.height() / model.contentHeight)
+            val thumbTop = grid.top + dp(4f) +
+                (trackH - thumbH) * (emojiScroll / maxS)
+            paint.color = effectiveAccent()
+            paint.alpha = if (active) 220 else 110
+            val w = if (emojiThumbDragging) dp(6f) else dp(3f)
+            canvas.drawRect(grid.right - w - dp(2f), thumbTop,
+                grid.right - dp(2f), thumbTop + thumbH, paint)
+            paint.alpha = 255
+        }
+    }
+
+    private fun drawEmojiHeader(canvas: Canvas, pal: Palette,
+                                label: String, top: Float, grid: RectF) {
+        paint.color = pal.bg
+        canvas.drawRect(grid.left, top, grid.right, top + dp(28f), paint)
+        textPaint.color = effectiveAccent()
+        textPaint.textSize = dp(13f)
+        textPaint.textAlign = Paint.Align.LEFT
+        textPaint.typeface = boldTypeface
+        val cy = top + dp(14f) -
+            (textPaint.descent() + textPaint.ascent()) / 2
+        canvas.drawText(label.uppercase(), grid.left + dp(16f), cy, textPaint)
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.typeface =
+            lightTypeface
+    }
+
+    // ---------- voice panel (Whisper on-device) ----------
+    private fun voicePanelRect(): RectF {
+        val bottomH = dp(baseRowDp()) * 0.92f
+        return RectF(contentX, stripHeight, contentX + contentW,
+            height - dp(adjBottomDp.toFloat()) - bottomH - dp(3f))
+    }
+    private fun voiceButtons(): List<Pair<String, RectF>> {
+        val r = voicePanelRect()
+        val bw = r.width() / 3f
+        val labels = when (voiceState) {
+            VoicePanelState.RECORDING -> listOf("Cancel", "Stop", "Close")
+            VoicePanelState.TRANSCRIBING -> listOf("Cancel", "", "Close")
+            VoicePanelState.PREPARING -> listOf("Cancel", "", "Close")
+            VoicePanelState.ERROR -> listOf("Settings", "Retry", "Close")
+            VoicePanelState.IDLE -> listOf("Cancel", "Record", "Close")
+        }
+        return labels.mapIndexed { i, label ->
+            label to RectF(r.left + i * bw, r.bottom - dp(44f),
+                r.left + (i + 1) * bw, r.bottom)
+        }.filter { it.first.isNotEmpty() }
+    }
+
+    // ---------- Unicode symbol panel ----------
+    private fun unicodePanelRect(): RectF {
+        val bottomH = dp(baseRowDp()) * 0.92f
+        return RectF(contentX, stripHeight, contentX + contentW,
+            height - dp(adjBottomDp.toFloat()) - bottomH - dp(3f))
+    }
+    private fun unicodeItems(): List<UnicodeSymbol> {
+        val cats = listOf("Recent") +
+            UnicodeSymbols.categories.map { it.first }
+        val name = cats[unicodeCat.coerceIn(0, cats.lastIndex)]
+        val items = if (name == "Recent")
+            unicodeRecents.map { g ->
+                UnicodeSymbols.all.firstOrNull { it.glyph == g }
+                    ?: UnicodeSymbol(g, "recent symbol", "Recent")
+            }
+        else UnicodeSymbols.categories
+            .first { it.first == name }.second
+        // Glyph filter where the platform supports it (API 23+).
+        return if (Build.VERSION.SDK_INT >= 23) {
+            val p = Paint()
+            items.filter { p.hasGlyph(it.glyph) }
+        } else items
+    }
+    private fun drawUnicodePanel(canvas: Canvas, pal: Palette) {
+        val r = unicodePanelRect()
+        paint.color = pal.bg; canvas.drawRect(r, paint)
+        val cats = listOf("Recent") +
+            UnicodeSymbols.categories.map { it.first }
+        val tabW = r.width() / cats.size
+        cats.forEachIndexed { i, name ->
+            val cx = r.left + tabW * (i + 0.5f)
+            textPaint.textSize = dp(11f)
+            textPaint.color = if (i == unicodeCat)
+                effectiveAccent() else pal.sub
+            textPaint.typeface = Typeface.create("sans-serif",
+                if (i == unicodeCat) Typeface.BOLD else Typeface.NORMAL)
+            canvas.drawText(ellipsize(name, tabW - dp(4f)), cx,
+                r.top + dp(22f), textPaint)
+            if (i == unicodeCat) {
+                paint.color = effectiveAccent()
+                canvas.drawRect(r.left + tabW * i + dp(6f),
+                    r.top + dp(28f), r.left + tabW * (i + 1) - dp(6f),
+                    r.top + dp(30f), paint)
+            }
+        }
+        val gridTop = r.top + dp(34f)
+        val cols = 8
+        val cellW = r.width() / cols
+        val cellH = dp(46f)
+        val items = unicodeItems()
+        val maxScroll = max(0f,
+            ((items.size + cols - 1) / cols) * cellH -
+                (r.bottom - gridTop))
+        unicodeScroll = unicodeScroll.coerceIn(0f, maxScroll)
+        canvas.save(); canvas.clipRect(r.left, gridTop, r.right, r.bottom)
+        textPaint.typeface = Typeface.SANS_SERIF
+        items.forEachIndexed { i, sym ->
+            val cx = r.left + cellW * (i % cols + 0.5f)
+            val cy = gridTop + cellH * (i / cols + 0.5f) - unicodeScroll
+            if (cy < gridTop - cellH || cy > r.bottom + cellH)
+                return@forEachIndexed
+            textPaint.color = pal.text
+            textPaint.textSize = if (sym.glyph.length > 1)
+                dp(16f) else dp(21f)
+            canvas.drawText(sym.glyph, cx,
+                cy - (textPaint.descent() + textPaint.ascent()) / 2,
+                textPaint)
+        }
+        if (items.isEmpty()) {
+            textPaint.color = pal.sub; textPaint.textSize = dp(14f)
+            canvas.drawText("No symbols here yet.", r.centerX(),
+                gridTop + dp(40f), textPaint)
+        }
+        canvas.restore()
+        textPaint.typeface = lightTypeface
+    }
+    private fun handleUnicodeDown(x: Float, y: Float) {
+        val r = unicodePanelRect()
+        val cats = listOf("Recent") +
+            UnicodeSymbols.categories.map { it.first }
+        if (y < r.top + dp(34f)) {
+            val idx = ((x - r.left) / (r.width() / cats.size)).toInt()
+                .coerceIn(0, cats.lastIndex)
+            unicodeCat = idx; unicodeScroll = 0f; buzz()
+            invalidate(); return
+        }
+        unicodeDownY = y; unicodeMoved = false
+        val cols = 8
+        val cellW = r.width() / cols; val cellH = dp(46f)
+        val col = ((x - r.left) / cellW).toInt().coerceIn(0, cols - 1)
+        val row = ((y - (r.top + dp(34f)) + unicodeScroll) / cellH)
+            .toInt()
+        val items = unicodeItems()
+        val idx = row * cols + col
+        panelDownItem = if (idx in items.indices && row >= 0)
+            items[idx].glyph else null
+    }
+
+    // ---------- Live translate panel (offline-gated shell) ----------
+    private fun drawTranslatePanel(canvas: Canvas, pal: Palette) {
+        val r = unicodePanelRect()
+        paint.color = pal.bg; canvas.drawRect(r, paint)
+        val cx = r.centerX()
+        textPaint.color = pal.text; textPaint.textSize = dp(20f)
+        textPaint.typeface = lightTypeface
+        canvas.drawText("Live translate", cx, r.top + dp(44f), textPaint)
+        textPaint.color = pal.sub; textPaint.textSize = dp(14f)
+        val lines = wrapPanelText(
+            "Offline translate models are not in this build yet. " +
+            "They will download per language pair, only when you " +
+            "tap. No text leaves this phone.", 42)
+        lines.forEachIndexed { i, line ->
+            canvas.drawText(line, cx, r.top + dp(76f + i * 20f),
+                textPaint)
+        }
+        textPaint.color = effectiveAccent(); textPaint.textSize = dp(16f)
+        canvas.drawText("Target: $translateTargetLabel  (tap to change)",
+            cx, r.bottom - dp(28f), textPaint)
+    }
+
+    private fun drawVoicePanel(canvas: Canvas, pal: Palette) {
+        val r = voicePanelRect()
+        paint.color = pal.bg; canvas.drawRect(r, paint)
+        val cx = r.centerX()
+        val status = when (voiceState) {
+            VoicePanelState.IDLE -> "Tap Record and speak."
+            VoicePanelState.PREPARING ->
+                voiceMessage.ifBlank { "Preparing voice model…" }
+            VoicePanelState.RECORDING ->
+                if (voicePartial.isNotBlank()) voicePartial
+                else "Listening… %d:%02d".format(
+                    voiceElapsedSec / 60, voiceElapsedSec % 60)
+            VoicePanelState.TRANSCRIBING -> "Transcribing on this phone…"
+            VoicePanelState.ERROR -> voiceMessage.ifBlank { "Voice did not work." }
+        }
+        textPaint.textSize = dp(16f)
+        val maxChars = maxOf(12,
+            ((r.width() - dp(48f)) / (dp(16f) * 0.52f)).toInt())
+        var lines = wrapPanelText(status, maxChars)
+        // Band layout (1.1.5): status / mic+ring pad / meter /
+        // privacy / buttons, allocated so no bounds intersect at
+        // any panel height or font scale. Mic shrinks instead of
+        // overlapping; meter is contained, never a full-width line.
+        val layout = voicePanelLayout(r.height() / density, 44f,
+            statusLines = minOf(2, maxOf(1, lines.size)),
+            fontScale = resources.configuration.fontScale)
+        if (lines.size > layout.maxStatusLines) {
+            lines = lines.take(layout.maxStatusLines).toMutableList()
+            lines[lines.lastIndex] =
+                ellipsize(lines.last(), r.width() - dp(48f))
+        }
+        // Status band.
+        textPaint.color = pal.text
+        lines.forEachIndexed { i, line ->
+            val baseline = r.top + dp(layout.statusTop +
+                layout.statusLineH * (i + 0.78f))
+            canvas.drawText(line, cx, baseline, textPaint)
+        }
+        // Mic circle + amplitude pulse rings (recording only).
+        val micCy = r.top + dp(layout.micCenterY)
+        val micR = dp(layout.micRadius)
+        val recording = voiceState == VoicePanelState.RECORDING
+        if (recording) {
+            for (ring in 0..1) {
+                val phase = (voiceAnimPhase + ring * 0.5f) % 1f
+                val alpha = voicePulseAlpha(voiceSmoother.current, phase)
+                if (alpha > 0) {
+                    strokePaint.color = effectiveAccent()
+                    strokePaint.alpha = alpha
+                    strokePaint.strokeWidth = dp(2.5f)
+                    strokePaint.style = Paint.Style.STROKE
+                    canvas.drawCircle(cx, micCy,
+                        dp(voicePulseRadius(layout.micRadius,
+                            layout.ringPad, voiceSmoother.current, phase)),
+                        strokePaint)
+                }
+            }
+            strokePaint.alpha = 255
+        }
+        paint.color = if (recording) effectiveAccent() else pal.func
+        paint.alpha = if (voiceState == VoicePanelState.TRANSCRIBING ||
+            voiceState == VoicePanelState.PREPARING) 150 else 255
+        canvas.drawCircle(cx, micCy, micR, paint)
+        paint.alpha = 255
+        drawMicIcon(canvas, cx, micCy, micR * 0.55f, Color.WHITE)
+        // Meter band: scrolling waveform bars while recording,
+        // moving dots while transcribing/preparing, static empty
+        // when idle/error. Contained width, centered.
+        val meterTop = r.top + dp(layout.meterTop)
+        val meterH = dp(layout.meterBottom - layout.meterTop)
+        val meterCy = meterTop + meterH / 2f
+        when (voiceState) {
+            VoicePanelState.RECORDING -> {
+                val totalW = minOf(dp(176f), r.width() - dp(64f))
+                val slot = totalW / voiceDisplayed.size
+                val barW = maxOf(dp(2f), slot * 0.62f)
+                var bx = cx - totalW / 2f
+                paint.color = effectiveAccent()
+                for (level in voiceDisplayed) {
+                    val h = maxOf(dp(3f),
+                        voiceBarFraction(level) * meterH)
+                    canvas.drawRect(bx, meterCy - h / 2f,
+                        bx + barW, meterCy + h / 2f, paint)
+                    bx += slot
+                }
+            }
+            VoicePanelState.TRANSCRIBING,
+            VoicePanelState.PREPARING -> {
+                paint.color = effectiveAccent()
+                for (i in 0..2) {
+                    val wave = kotlin.math.sin(
+                        (voiceAnimPhase * 6.283f - i * 1.1f).toDouble()
+                    ).toFloat()
+                    val rad = dp(3.5f) + dp(1.8f) * (0.5f + 0.5f * wave)
+                    paint.alpha = (140 + 90 * (0.5f + 0.5f * wave)).toInt()
+                    canvas.drawCircle(cx + dp((i - 1) * 20f), meterCy,
+                        rad, paint)
+                }
+                paint.alpha = 255
+            }
+            else -> Unit // idle/error: static, no stray meter marks
+        }
+        // Privacy line, only when the band exists.
+        if (layout.privacyH > 0f) {
+            textPaint.color = pal.sub; textPaint.textSize = dp(12f)
+            val privacy = if (Edition.MODERN)
+                "Whisper runs on this phone. Audio is not saved."
+            else "Android voice recognition."
+            canvas.drawText(ellipsize(privacy, r.width() - dp(32f)), cx,
+                r.top + dp(layout.privacyBottom) - dp(3f), textPaint)
+        }
+        for ((label, rect) in voiceButtons()) {
+            if (pressedPanelBtn == "VOICE:$label") {
+                paint.color = effectiveAccent(); canvas.drawRect(rect, paint)
+            }
+            textPaint.color = if (pressedPanelBtn == "VOICE:$label")
+                Color.WHITE else pal.text
+            textPaint.textSize = dp(16f)
+            val by = rect.centerY() -
+                (textPaint.descent() + textPaint.ascent()) / 2
+            canvas.drawText(label, rect.centerX(), by, textPaint)
+        }
+    }
+
+    private fun handleVoiceDown(x: Float, y: Float) {
+        val btn = voiceButtons().firstOrNull { it.second.contains(x, y) }
+        if (btn != null) {
+            pressedPanelBtn = "VOICE:" + btn.first
+            listener?.onVoicePanel(btn.first.uppercase())
+            buzz(); invalidate(); return
+        }
+        // Tap the mic circle toggles record/stop.
+        val r = voicePanelRect()
+        val cx = r.centerX()
+        val layout = voicePanelLayout(r.height() / density, 44f, 1,
+            resources.configuration.fontScale)
+        val cy = r.top + dp(layout.micCenterY)
+        val tapR = maxOf(dp(44f), dp(layout.micRadius + layout.ringPad))
+        val dx = x - cx; val dy = y - cy
+        if (dx * dx + dy * dy <= tapR * tapR) {
+            if (voiceState == VoicePanelState.PREPARING ||
+                voiceState == VoicePanelState.TRANSCRIBING) return
+            listener?.onVoicePanel(
+                if (voiceState == VoicePanelState.RECORDING) "STOP" else "RECORD")
+            buzz()
+        }
+        invalidate()
+    }
+
+    // ---------- clipboard panel ----------
+    private sealed class ClipRow {
+        data class Header(val text: String) : ClipRow()
+        data class Item(val entry: ClipEntry, val isCurrent: Boolean,
+                        val display: String) : ClipRow() {
+            // Ellipsized text cached per width (1.1.12): binary-
+            // search measureText ran per visible row per frame.
+            var shown: String? = null
+            var shownKey: String = ""
+        }
+        data class Image(val item: ClipImageItem) : ClipRow()
+    }
+
+    private fun clipRows(): List<ClipRow> {
+        clipRowsCache?.let { return it }
+        val rows = ArrayList<ClipRow>()
+        val cur = currentClip?.takeIf { it.isNotBlank() }
+        val pinned = clipboardEntries.filter { it.pinned }
+        val history = clipboardEntries.filter { !it.pinned }
+        if (cur != null && clipboardEntries.none { it.text == cur }) {
+            rows.add(ClipRow.Header("Current clipboard"))
+            rows.add(ClipRow.Item(ClipEntry(cur, false, 0L), true,
+                clipDisplayText(cur)))
+        }
+        if (pinned.isNotEmpty()) {
+            rows.add(ClipRow.Header("Pinned"))
+            pinned.forEach { rows.add(ClipRow.Item(it, false,
+                clipDisplayText(it.text))) }
+        }
+        if (clipImages.isNotEmpty()) {
+            rows.add(ClipRow.Header("Images. Tap to paste. Hold to delete."))
+            clipImages.forEach { rows.add(ClipRow.Image(it)) }
+        }
+        if (history.isNotEmpty()) {
+            rows.add(ClipRow.Header("History. Tap to paste. Hold to pin."))
+            history.forEach { rows.add(ClipRow.Item(it, false,
+                clipDisplayText(it.text))) }
+        }
+        clipRowsCache = rows
+        return rows
+    }
+
+    private fun clipLayout(): ClipScrollLayout {
+        clipLayoutCache?.let { return it }
+        val layout = ClipScrollLayout(
+            clipRows().map { clipRowHeight(it) })
+        clipLayoutCache = layout
+        return layout
+    }
+
+    private fun clipHeaderRect() =
+        RectF(contentX, stripHeight, contentX + contentW, stripHeight + dp(46f))
+    private fun clipListRect(): RectF {
+        val bottomH = dp(keyHeightDp.toFloat()) * 0.92f
+        return RectF(contentX, stripHeight + dp(46f), contentX + contentW,
+            height - bottomH - dp(6f))
+    }
+    private var clipHeaderCache: List<Pair<String, RectF>> = emptyList()
+    private var clipHeaderCacheKey: String = ""
+    private fun clipHeaderButtons(): List<Pair<String, RectF>> {
+        // Cached (1.1.12): list + 6 RectF allocated per frame.
+        val header = clipHeaderRect()
+        val key = "${header.left}|${header.top}|${header.right}|" +
+            "${header.bottom}"
+        if (key == clipHeaderCacheKey) return clipHeaderCache
+        val labels = listOf("Copy", "Cut", "Paste", "All", "Gallery", "Clear")
+        val bw = header.width() / labels.size
+        val buttons = labels.mapIndexed { i, label ->
+            label to RectF(header.left + i * bw, header.top,
+                header.left + (i + 1) * bw, header.bottom)
+        }
+        clipHeaderCache = buttons; clipHeaderCacheKey = key
+        return buttons
+    }
+    // Scratch rects reused every frame (no per-row allocation).
+    private val clipRowRect = RectF()
+    private val clipThumbRect = RectF()
+    private val clipDstRect = RectF()
+    private fun clipRowHeight(row: ClipRow): Float = when (row) {
+        is ClipRow.Header -> dp(28f)
+        is ClipRow.Image -> dp(76f)
+        is ClipRow.Item -> dp(54f)
+    }
+
+    private fun drawClipboardPanel(canvas: Canvas, pal: Palette) {
+        val drawT0 = System.nanoTime()
+        drawClipboardPanelInner(canvas, pal)
+        val ms = (System.nanoTime() - drawT0) / 1_000_000L
+        val now = System.currentTimeMillis()
+        // First draw after open always logs; slow frames throttled
+        // so diagnostics never become the jank. Counts only.
+        if (clipFirstDrawPending ||
+            (ms >= 24L && now - clipLastDrawLogMs >= 2_000L)) {
+            clipFirstDrawPending = false
+            clipLastDrawLogMs = now
+            listener?.onDiag("[CLIPBOARD] panel draw ms=" + ms +
+                " rows=" + (clipRowsCache?.size ?: 0) +
+                " entries=" + clipboardEntries.size +
+                " images=" + clipImages.size +
+                " thumbs=" + clipImages.count { it.thumb != null })
+        }
+    }
+
+    private fun drawClipboardPanelInner(canvas: Canvas, pal: Palette) {
+        for ((label, rect) in clipHeaderButtons()) {
+            val enabled = when (label) {
+                "Copy", "Cut" -> !passwordField
+                "Paste" -> pasteAvailable
+                "Clear" -> clipboardEntries.any { !it.pinned } || clipImages.isNotEmpty()
+                else -> true
+            }
+            if (pressedPanelBtn == label && enabled) {
+                paint.color = effectiveAccent(); canvas.drawRect(rect, paint)
+            }
+            textPaint.color = when {
+                pressedPanelBtn == label && enabled -> Color.WHITE
+                !enabled -> pal.sub
+                else -> pal.text
+            }
+            textPaint.textSize = dp(15f)
+            val cy = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
+            canvas.drawText(label, rect.centerX(), cy, textPaint)
+        }
+        val header = clipHeaderRect()
+        paint.color = pal.divider
+        canvas.drawRect(header.left, header.bottom, header.right, header.bottom + dp(1f), paint)
+        val listRect = clipListRect()
+        val rows = clipRows()
+        if (rows.isEmpty()) {
+            textPaint.color = pal.sub; textPaint.textSize = dp(15f)
+            canvas.drawText("Nothing copied yet.", listRect.centerX(),
+                listRect.centerY() - dp(10f), textPaint)
+            textPaint.textSize = dp(13f)
+            canvas.drawText(if (clipHistoryEnabled)
+                "Copy text or an image in any app." else "Clipboard history is off.",
+                listRect.centerX(), listRect.centerY() + dp(14f), textPaint)
+            return
+        }
+        // Visible rows only (1.1.12): cached offsets, no walk
+        // over all rows, no per-frame height sum.
+        val layout = clipLayout()
+        clipScroll = layout.clampScroll(clipScroll, listRect.height())
+        canvas.save(); canvas.clipRect(listRect)
+        for (i in layout.visibleRange(clipScroll, listRect.height())) {
+            val row = rows[i]
+            val rh = layout.heights[i]
+            val y = listRect.top - clipScroll + layout.tops[i]
+            when (row) {
+                is ClipRow.Header -> {
+                    textPaint.color = effectiveAccent(); textPaint.textSize = dp(12f)
+                    textPaint.textAlign = Paint.Align.LEFT
+                    canvas.drawText(row.text, listRect.left + dp(14f),
+                        y + rh - dp(8f), textPaint)
+                    textPaint.textAlign = Paint.Align.CENTER
+                }
+                is ClipRow.Item -> {
+                    val r = clipRowRect.apply { set(
+                        listRect.left + dp(8f), y + dp(3f),
+                        listRect.right - dp(8f), y + rh - dp(3f)) }
+                    paint.color = if (panelDownItem == row.entry.text && !panelMoved)
+                        effectiveAccent() else pal.key
+                    drawStyledRect(canvas, r)
+                    if (row.entry.pinned) {
+                        paint.color = effectiveAccent()
+                        canvas.drawRect(r.left, r.top, r.left + dp(4f), r.bottom, paint)
+                    }
+                    textPaint.color = pal.text; textPaint.textSize = dp(15f)
+                    textPaint.textAlign = Paint.Align.LEFT
+                    val textW = r.width() - dp(64f)
+                    val shownKey = "$textW|$uiMode|$density"
+                    if (row.shown == null || row.shownKey != shownKey) {
+                        row.shown = ellipsize(row.display, textW)
+                        row.shownKey = shownKey
+                    }
+                    val cy = r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
+                    canvas.drawText(row.shown!!, r.left + dp(14f), cy, textPaint)
+                    textPaint.textAlign = Paint.Align.CENTER
+                    if (!row.isCurrent) drawDeleteX(canvas, r, pal)
+                }
+                is ClipRow.Image -> {
+                    val r = clipRowRect.apply { set(
+                        listRect.left + dp(8f), y + dp(3f),
+                        listRect.right - dp(8f), y + rh - dp(3f)) }
+                    paint.color = if (panelDownItem == "img:" + row.item.id && !panelMoved)
+                        effectiveAccent() else pal.key
+                    drawStyledRect(canvas, r)
+                    val thumbRect = clipThumbRect.apply { set(
+                        r.left + dp(6f), r.top + dp(6f),
+                        r.left + dp(64f), r.bottom - dp(6f)) }
+                    val bmp = row.item.thumb?.takeIf {
+                        bitmapUsable(it.isRecycled, it.width,
+                            it.height) }
+                    if (bmp != null) {
+                        // Cached ~96px thumb, center-crop draw.
+                        // No decode or scale work in draw.
+                        val scale = max(thumbRect.width() / bmp.width,
+                            thumbRect.height() / bmp.height)
+                        val dw = bmp.width * scale; val dh = bmp.height * scale
+                        val dst = clipDstRect.apply { set(
+                            thumbRect.centerX() - dw / 2,
+                            thumbRect.centerY() - dh / 2,
+                            thumbRect.centerX() + dw / 2,
+                            thumbRect.centerY() + dh / 2) }
+                        canvas.save(); canvas.clipRect(thumbRect)
+                        canvas.drawBitmap(bmp, null, dst, bitmapPaint)
+                        canvas.restore()
+                    } else {
+                        paint.color = pal.func; canvas.drawRect(thumbRect, paint)
+                        drawImageIcon(canvas, thumbRect.centerX(),
+                            thumbRect.centerY(), dp(14f), pal.sub)
+                    }
+                    textPaint.color = pal.text; textPaint.textSize = dp(15f)
+                    textPaint.textAlign = Paint.Align.LEFT
+                    val cy = r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
+                    canvas.drawText(row.item.label, thumbRect.right + dp(14f), cy, textPaint)
+                    textPaint.textAlign = Paint.Align.CENTER
+                    drawDeleteX(canvas, r, pal)
+                }
+            }
+        }
+        // Thin scrollbar thumb when the list overflows, like
+        // the emoji panel. Position only; rows keep their taps.
+        val maxS = layout.maxScroll(listRect.height())
+        if (maxS > 0f) {
+            val trackH = listRect.height() - dp(8f)
+            val thumbH = max(dp(28f),
+                trackH * listRect.height() / layout.totalHeight)
+            val thumbTop = listRect.top + dp(4f) +
+                (trackH - thumbH) * (clipScroll / maxS)
+            paint.color = effectiveAccent(); paint.alpha = 170
+            canvas.drawRect(listRect.right - dp(4f), thumbTop,
+                listRect.right - dp(1f), thumbTop + thumbH, paint)
+            paint.alpha = 255
+        }
+        canvas.restore()
+    }
+
+    private fun drawDeleteX(canvas: Canvas, r: RectF, pal: Palette) {
+        strokePaint.color = pal.sub; strokePaint.strokeWidth = dp(2f)
+        strokePaint.style = Paint.Style.STROKE
+        val dx = r.right - dp(22f); val dy = r.centerY(); val s = dp(6f)
+        canvas.drawLine(dx - s, dy - s, dx + s, dy + s, strokePaint)
+        canvas.drawLine(dx - s, dy + s, dx + s, dy - s, strokePaint)
+    }
+
+    private fun drawImageIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, color: Int) {
+        iconStroke(color)
+        canvas.drawRect(cx - r, cy - r * 0.8f, cx + r, cy + r * 0.8f, strokePaint)
+        paint.color = color
+        canvas.drawCircle(cx - r * 0.45f, cy - r * 0.35f, dp(2.5f), paint)
+        val path = Path().apply {
+            moveTo(cx - r, cy + r * 0.8f)
+            lineTo(cx - r * 0.2f, cy - r * 0.1f)
+            lineTo(cx + r * 0.35f, cy + r * 0.45f)
+            lineTo(cx + r * 0.65f, cy + r * 0.1f)
+            lineTo(cx + r, cy + r * 0.8f)
+        }
+        canvas.drawPath(path, strokePaint)
+    }
+
+    // ---------- text edit panel ----------
+    private fun editButtons(): List<Pair<String, String>> = listOf(
+        "←" to "LEFT", "→" to "RIGHT", "↑" to "UP", "↓" to "DOWN",
+        "Home" to "HOME", "End" to "END", "Word ←" to "WORD_LEFT", "Word →" to "WORD_RIGHT",
+        "Select all" to "SELECT_ALL", "Copy" to "COPY", "Cut" to "CUT", "Paste" to "PASTE",
+        "Undo" to "UNDO", "Redo" to "REDO", "Globe" to "GLOBE", "One hand" to "ONE_HAND"
+    )
+    private fun editGridRect(): RectF {
+        val bottomH = dp(keyHeightDp.toFloat()) * 0.92f
+        return RectF(contentX, stripHeight, contentX + contentW, height - bottomH - dp(6f))
+    }
+
+    private fun drawEditPanel(canvas: Canvas, pal: Palette) {
+        val grid = editGridRect(); val cols = 4; val btns = editButtons()
+        val rowsN = (btns.size + cols - 1) / cols
+        val cellW = grid.width() / cols; val cellH = grid.height() / rowsN
+        btns.forEachIndexed { i, (label, action) ->
+            val col = i % cols; val row = i / cols
+            val r = RectF(grid.left + col * cellW + dp(3f), grid.top + row * cellH + dp(3f),
+                grid.left + (col + 1) * cellW - dp(3f), grid.top + (row + 1) * cellH - dp(3f))
+            val enabled = when (action) {
+                "COPY", "CUT" -> !passwordField
+                "PASTE" -> pasteAvailable
+                else -> true
+            }
+            paint.color = if (pressedPanelBtn == action && enabled) effectiveAccent() else pal.key
+            drawStyledRect(canvas, r)
+            if (action == "GLOBE") {
+                drawGlobeIcon(canvas, r.centerX(), r.centerY() - dp(8f), dp(11f),
+                    if (pressedPanelBtn == action) Color.WHITE else pal.text)
+                textPaint.color = if (pressedPanelBtn == action) Color.WHITE else pal.sub
+                textPaint.textSize = dp(11f)
+                canvas.drawText("Switch", r.centerX(), r.bottom - dp(8f), textPaint)
+            } else {
+                textPaint.color = when {
+                    pressedPanelBtn == action && enabled -> Color.WHITE
+                    !enabled -> pal.sub
+                    else -> pal.text
+                }
+                textPaint.textSize = if (label.length <= 2) dp(22f) else dp(15f)
+                val cy = r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
+                canvas.drawText(label, r.centerX(), cy, textPaint)
+            }
+        }
+    }
+
+    // ---------- monochrome line icons ----------
+    private fun iconStroke(color: Int, widthDp: Float = 2f) {
+        strokePaint.color = color
+        // WP reference icons are thin line style in flat mode.
+        strokePaint.strokeWidth = dp(if (isWpReplica()) widthDp * 0.75f else widthDp)
+        strokePaint.style = Paint.Style.STROKE
+    }
+
+    private fun drawShiftIcon(canvas: Canvas, rect: RectF, color: Int) {
+        // WP stock pics: thin, narrow shift arrow. Flat mode goes
+        // slimmer and lighter-stroked than Material.
+        val cx = rect.centerX(); val cy = rect.centerY()
+        val flat = isWpReplica()
+        val w = dp(if (flat) 8.5f else 11f); val h = dp(if (flat) 11f else 13f)
+        val stem = dp(if (flat) 3.2f else 5f)
+        val shoulder = dp(if (flat) 1f else 2f)
+        val path = Path().apply {
+            moveTo(cx, cy - h); lineTo(cx + w, cy - shoulder)
+            lineTo(cx + stem, cy - shoulder); lineTo(cx + stem, cy + h)
+            lineTo(cx - stem, cy + h); lineTo(cx - stem, cy - shoulder)
+            lineTo(cx - w, cy - shoulder); close()
+        }
+        if (shiftMode != ShiftMode.OFF) { paint.color = color; canvas.drawPath(path, paint) }
+        else { iconStroke(color, if (flat) 1.3f else 2f); canvas.drawPath(path, strokePaint) }
+        if (shiftMode == ShiftMode.LOCK) {
+            paint.color = color
+            canvas.drawCircle(cx, rect.bottom - dp(7f), dp(2.5f), paint)
+        }
+    }
+
+    private fun drawBackspaceIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX(); val cy = rect.centerY()
+        val w = dp(14f); val h = dp(10f)
+        iconStroke(color)
+        canvas.drawPath(Path().apply {
+            moveTo(cx - w, cy); lineTo(cx - w + dp(7f), cy - h)
+            lineTo(cx + w, cy - h); lineTo(cx + w, cy + h)
+            lineTo(cx - w + dp(7f), cy + h); close()
+        }, strokePaint)
+        val s = dp(4.5f); val ox = cx + dp(3f)
+        canvas.drawLine(ox - s, cy - s, ox + s, cy + s, strokePaint)
+        canvas.drawLine(ox - s, cy + s, ox + s, cy - s, strokePaint)
+    }
+
+    private fun drawEnterIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX(); val cy = rect.centerY() - dp(3f)
+        iconStroke(color, if (isWpReplica()) 2.2f else 2.6f)
+        when (enterKind) {
+            EnterKind.RETURN -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(cx + dp(11f), cy - dp(11f))
+                    lineTo(cx + dp(11f), cy + dp(6f))
+                    lineTo(cx - dp(10f), cy + dp(6f))
+                }, strokePaint)
+                canvas.drawPath(Path().apply {
+                    moveTo(cx - dp(3f), cy - dp(1f))
+                    lineTo(cx - dp(11f), cy + dp(6f))
+                    lineTo(cx - dp(3f), cy + dp(13f))
+                }, strokePaint)
+            }
+            EnterKind.SEARCH -> {
+                canvas.drawCircle(cx - dp(3f), cy - dp(3f), dp(8f), strokePaint)
+                canvas.drawLine(cx + dp(3f), cy + dp(3f), cx + dp(11f), cy + dp(11f), strokePaint)
+            }
+            EnterKind.SEND -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(cx - dp(12f), cy + dp(2f)); lineTo(cx + dp(12f), cy - dp(11f))
+                    lineTo(cx + dp(4f), cy + dp(12f)); lineTo(cx - dp(1f), cy + dp(4f)); close()
+                }, strokePaint)
+                canvas.drawLine(cx - dp(1f), cy + dp(4f), cx + dp(12f), cy - dp(11f), strokePaint)
+            }
+            EnterKind.DONE -> canvas.drawPath(Path().apply {
+                moveTo(cx - dp(12f), cy + dp(1f)); lineTo(cx - dp(3f), cy + dp(10f))
+                lineTo(cx + dp(13f), cy - dp(11f))
+            }, strokePaint)
+            EnterKind.GO, EnterKind.NEXT -> {
+                canvas.drawLine(cx - dp(13f), cy, cx + dp(11f), cy, strokePaint)
+                canvas.drawPath(Path().apply {
+                    moveTo(cx + dp(3f), cy - dp(8f)); lineTo(cx + dp(12f), cy)
+                    lineTo(cx + dp(3f), cy + dp(8f))
+                }, strokePaint)
+            }
+            EnterKind.PREV -> {
+                canvas.drawLine(cx + dp(13f), cy, cx - dp(11f), cy, strokePaint)
+                canvas.drawPath(Path().apply {
+                    moveTo(cx - dp(3f), cy - dp(8f)); lineTo(cx - dp(12f), cy)
+                    lineTo(cx - dp(3f), cy + dp(8f))
+                }, strokePaint)
+            }
+        }
+        if (enterKind != EnterKind.RETURN) {
+            textPaint.color = color; textPaint.textSize = dp(10f)
+            textPaint.typeface = Typeface.SANS_SERIF
+            canvas.drawText(when (enterKind) {
+                EnterKind.SEARCH -> "search"; EnterKind.SEND -> "send"
+                EnterKind.DONE -> "done"; EnterKind.GO -> "go"
+                EnterKind.NEXT -> "next"; EnterKind.PREV -> "prev"
+                else -> ""
+            }, cx, rect.bottom - dp(6f), textPaint)
+            textPaint.typeface = lightTypeface
+        }
+    }
+
+    private fun drawSmileyIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, color: Int) {
+        iconStroke(color)
+        canvas.drawCircle(cx, cy, r, strokePaint)
+        paint.color = color
+        canvas.drawCircle(cx - r * 0.38f, cy - r * 0.25f, dp(1.6f), paint)
+        canvas.drawCircle(cx + r * 0.38f, cy - r * 0.25f, dp(1.6f), paint)
+        canvas.drawArc(RectF(cx - r * 0.55f, cy - r * 0.35f, cx + r * 0.55f, cy + r * 0.65f),
+            20f, 140f, false, strokePaint)
+    }
+
+    private fun drawMicIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, color: Int) {
+        iconStroke(color)
+        drawRoundRectCompat(canvas, RectF(cx - dp(4.5f), cy - r, cx + dp(4.5f), cy + dp(3f)),
+            dp(4.5f), dp(4.5f), strokePaint)
+        canvas.drawArc(RectF(cx - dp(8f), cy - dp(6f), cx + dp(8f), cy + dp(8f)),
+            0f, 180f, false, strokePaint)
+        canvas.drawLine(cx, cy + dp(8f), cx, cy + r, strokePaint)
+        canvas.drawLine(cx - dp(5f), cy + r, cx + dp(5f), cy + r, strokePaint)
+    }
+
+    private fun drawClipboardIcon(canvas: Canvas, cx: Float, cy: Float, r: Float,
+                                  color: Int, paste: Boolean) {
+        iconStroke(color)
+        canvas.drawRect(cx - dp(8f), cy - r + dp(3f), cx + dp(8f), cy + r, strokePaint)
+        canvas.drawRect(cx - dp(4f), cy - r, cx + dp(4f), cy - r + dp(6f), strokePaint)
+        if (paste) {
+            canvas.drawLine(cx, cy - dp(1f), cx, cy + dp(7f), strokePaint)
+            canvas.drawPath(Path().apply {
+                moveTo(cx - dp(4f), cy + dp(3f)); lineTo(cx, cy + dp(8f))
+                lineTo(cx + dp(4f), cy + dp(3f))
+            }, strokePaint)
+        } else {
+            canvas.drawLine(cx - dp(4.5f), cy + dp(1f), cx + dp(4.5f), cy + dp(1f), strokePaint)
+            canvas.drawLine(cx - dp(4.5f), cy + dp(6f), cx + dp(4.5f), cy + dp(6f), strokePaint)
+        }
+    }
+
+    private fun drawEditIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, color: Int) {
+        iconStroke(color)
+        canvas.drawLine(cx, cy - r, cx, cy + r, strokePaint)
+        canvas.drawLine(cx - dp(4f), cy - r, cx + dp(4f), cy - r, strokePaint)
+        canvas.drawLine(cx - dp(4f), cy + r, cx + dp(4f), cy + r, strokePaint)
+        canvas.drawPath(Path().apply {
+            moveTo(cx - dp(5f), cy - dp(4f)); lineTo(cx - dp(10f), cy); lineTo(cx - dp(5f), cy + dp(4f))
+        }, strokePaint)
+        canvas.drawPath(Path().apply {
+            moveTo(cx + dp(5f), cy - dp(4f)); lineTo(cx + dp(10f), cy); lineTo(cx + dp(5f), cy + dp(4f))
+        }, strokePaint)
+    }
+
+    private fun drawGlobeIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, color: Int) {
+        iconStroke(color)
+        canvas.drawCircle(cx, cy, r, strokePaint)
+        canvas.drawOval(RectF(cx - r * 0.45f, cy - r, cx + r * 0.45f, cy + r), strokePaint)
+        canvas.drawLine(cx - r, cy, cx + r, cy, strokePaint)
+    }
+
+    private fun drawCategoryIcon(canvas: Canvas, cat: Int, cx: Float, cy: Float,
+                                 r: Float, color: Int) {
+        // Anniversary bar: Favorites clock, Smileys and Animals,
+        // People, Celebrations and Objects, Food and Plants,
+        // Transportation and Places, Symbols heart, ASCII ;-)
+        iconStroke(color)
+        when (cat) {
+            0 -> {
+                canvas.drawCircle(cx, cy, r, strokePaint)
+                canvas.drawLine(cx, cy, cx, cy - r * 0.6f, strokePaint)
+                canvas.drawLine(cx, cy, cx + r * 0.45f, cy, strokePaint)
+            }
+            1 -> drawSmileyIcon(canvas, cx, cy, r, color)
+            2 -> {
+                canvas.drawCircle(cx, cy - r * 0.45f, r * 0.42f, strokePaint)
+                canvas.drawArc(RectF(cx - r * 0.85f, cy - r * 0.1f,
+                    cx + r * 0.85f, cy + r * 1.15f), 180f, 180f, false, strokePaint)
+            }
+            3 -> { // gift box
+                canvas.drawRect(cx - r * 0.8f, cy - r * 0.2f,
+                    cx + r * 0.8f, cy + r * 0.9f, strokePaint)
+                canvas.drawRect(cx - r * 0.95f, cy - r * 0.55f,
+                    cx + r * 0.95f, cy - r * 0.2f, strokePaint)
+                canvas.drawLine(cx, cy - r * 0.55f, cx, cy + r * 0.9f, strokePaint)
+                canvas.drawCircle(cx - r * 0.35f, cy - r * 0.8f, r * 0.28f, strokePaint)
+                canvas.drawCircle(cx + r * 0.35f, cy - r * 0.8f, r * 0.28f, strokePaint)
+            }
+            4 -> { // apple/food
+                canvas.drawCircle(cx - r * 0.38f, cy + r * 0.25f, r * 0.55f, strokePaint)
+                canvas.drawCircle(cx + r * 0.38f, cy + r * 0.25f, r * 0.55f, strokePaint)
+                canvas.drawPath(Path().apply {
+                    moveTo(cx, cy - r * 0.15f)
+                    quadTo(cx + r * 0.1f, cy - r * 0.7f, cx + r * 0.45f, cy - r * 0.95f)
+                }, strokePaint)
+            }
+            5 -> canvas.drawPath(Path().apply { // plane
+                moveTo(cx - r, cy + r * 0.6f); lineTo(cx + r, cy - r * 0.9f)
+                lineTo(cx + r * 0.25f, cy + r * 0.95f); lineTo(cx - r * 0.1f, cy + r * 0.25f)
+                close()
+            }, strokePaint)
+            6 -> { // heart (Symbols)
+                val path = Path().apply {
+                    moveTo(cx, cy + r * 0.85f)
+                    cubicTo(cx - r * 1.25f, cy, cx - r * 0.75f, cy - r * 1.05f,
+                        cx, cy - r * 0.35f)
+                    cubicTo(cx + r * 0.75f, cy - r * 1.05f, cx + r * 1.25f, cy,
+                        cx, cy + r * 0.85f)
+                }
+                canvas.drawPath(path, strokePaint)
+            }
+            else -> { // ASCII ;-)
+                textPaint.color = color; textPaint.textSize = dp(13f)
+                textPaint.typeface = Typeface.SANS_SERIF
+                val ty = cy - (textPaint.descent() + textPaint.ascent()) / 2
+                canvas.drawText(";-)", cx, ty, textPaint)
+                textPaint.typeface = lightTypeface
+            }
+        }
+    }
+
+    // ---------- touch ----------
+    private fun keyAt(x: Float, y: Float): KeyRect? =
+        keyRects.firstOrNull { it.rect.contains(x, y) }
+            ?: keyRects.minByOrNull { kr ->
+                val dx = max(0f, max(kr.rect.left - x, x - kr.rect.right))
+                val dy = max(0f, max(kr.rect.top - y, y - kr.rect.bottom))
+                dx * dx + dy * dy
+            }?.takeIf { y >= stripHeight }
+
+    private var lastBuzzMs = 0L
+    private fun buzz() {
+        // Haptics must never throw into a touch path. Throttled
+        // (1.1.10): view buzz + service vibrate double-fired per
+        // key, superseding each other in the vibrator service.
+        try {
+            val now = System.currentTimeMillis()
+            if (vibrationEnabled && feedbackDue(now, lastBuzzMs, 40L)) {
+                lastBuzzMs = now
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            }
+        } catch (_: Throwable) { }
+    }
+
+    // Nub diagnostics: sequence + end position vs bounds/nav zone.
+    private var nubDownMs = 0L
+    // Rollover typing (1.1.8): second finger down commits the
+    // first key in order instead of being ignored, so fast
+    // two-thumb typing keeps every letter in sequence.
+    private var primaryPointerId = -1
+    private val consumedPointers = mutableSetOf<Int>()
+    private var nubMoveCount = 0
+    private var nubExitedSides = mutableSetOf<String>()
+    private var nubSuppressedKeys = 0
+    private var nubLastSuppressedCode: String? = null
+    private fun countSuppressedKey(x: Float, y: Float) {
+        val code = keyAt(x, y)?.def?.code ?: return
+        if (code != nubLastSuppressedCode) {
+            nubSuppressedKeys++
+            nubLastSuppressedCode = code
+        }
+    }
+    private fun nubPosTag(x: Float, y: Float): String =
+        "x=${x.toInt()}/${width} y=${y.toInt()}/${height} " +
+        "fromBottom=${(height - y).toInt()} " +
+        "bottomPadDp=$adjBottomDp moves=$nubMoveCount " +
+        "exited=${nubExitedSides.joinToString(",").ifEmpty { "none" }}"
+
+    // Last cursor-touch facts, for hide diagnostics (1.1.6): if the
+    // keyboard vanishes mid-drag (Kyle video 2026-12-25), the log
+    // must show whether a nub end event ever fired, where the
+    // finger was vs the bottom nav/hide zone, and pointer count.
+    private var lastPointerCount = 0
+    private var lastCursorEndReason = "none"
+    private var lastCursorEndAtMs = -1L
+
+    fun cursorDiagSnapshot(): String {
+        val now = System.currentTimeMillis()
+        val fromBottomPx = height - lastTouchY
+        val navZonePx = dp(adjBottomDp.toFloat()) + dp(24f)
+        return "cursorActive=${cursor.active} source=${cursor.source} " +
+            "phase=${cursor.phase} engaged=${cursor.engaged} " +
+            "pointers=$lastPointerCount moves=$nubMoveCount " +
+            "lastX=${lastTouchX.toInt()}/${width} " +
+            "lastY=${lastTouchY.toInt()}/${height} " +
+            "fromBottomPx=${fromBottomPx.toInt()} " +
+            "inNavHideZone=${fromBottomPx <= navZonePx} " +
+            "bottomPadDp=$adjBottomDp " +
+            "exited=${nubExitedSides.joinToString(",").ifEmpty { "none" }} " +
+            "lastEnd=$lastCursorEndReason " +
+            "msSinceEnd=${if (lastCursorEndAtMs < 0L) -1L
+                else now - lastCursorEndAtMs} " +
+            "heldMs=${if (cursor.active) now - nubDownMs else -1L}"
+    }
+
+    private fun onLongPress() {
+        val p = pressed ?: return
+        longPressFired = true
+        when {
+            p.def.code == Layouts.SHIFT -> {
+                buzz(); listener?.onKey("SHIFT_LONG")
+            }
+            p.def.code == Layouts.ENG -> {
+                buzz(); listener?.onToolbar(TB_ENG_PICKER)
+            }
+            p.def.code == Layouts.SPACE -> {
+                if (spaceDragEnabled &&
+                    spacebarMode == SpacebarMode.CURSOR)
+                    engageSpaceCursor(lastTouchX, lastTouchY)
+            }
+            p.def.code == Layouts.BACK -> {
+                backspaceRepeating = true
+                repeatDelay = 90L
+                handler.postDelayed(repeatRunnable, 60L)
+            }
+            p.def.longPress != null || p.def.longPressCode != null -> {
+                val opts = ArrayList<String>()
+                p.def.longPressCode?.let { opts.add(it) }
+                val lp = p.def.longPress
+                if (lp != null && ' ' in lp) {
+                    // Token alternates, e.g. .com -> .org .edu .net
+                    opts.addAll(lp.split(' ').filter { it.isNotEmpty() })
+                } else lp?.forEach { ch ->
+                    opts.add(alternateCase(ch.toString(), shiftMode))
+                }
+                if (opts.isNotEmpty()) {
+                    alternates = opts
+                    // Period row - ! : ? . : origin rightmost, preselected.
+                    alternateSel = if (p.def.code == ".") opts.lastIndex else 0
+                    buzz(); invalidate()
+                }
+            }
+        }
+    }
+
+    /** Space drag owns the touch: no space/letter commits. */
+    private fun engageSpaceCursor(x: Float, y: Float) {
+        pressed = null; alternates = emptyList()
+        spaceCandidate = false
+        handler.removeCallbacks(longPressRunnable)
+        nubSuppressedKeys = 1
+        nubLastSuppressedCode = Layouts.SPACE
+        nubDownMs = System.currentTimeMillis()
+        cursorDownX = downX; cursorDownY = downY
+        cursor.down(CursorSource.SPACE, downX, downY, nubDownMs)
+        cursor.engageNow()
+        claimTouch()
+        listener?.onDiag("cursor engage source=SPACE " +
+            "suppressedKeys=1 commits=0")
+        buzz()
+        // Count the slide that engaged it, same event.
+        feedCursorTo(x, y)
+        invalidate()
+    }
+
+    private fun feedCursorTo(x: Float, y: Float): Pair<Int, Int> {
+        val (sx, sy) = cursor.move(x, y, System.currentTimeMillis(),
+            width.toFloat(), height.toFloat())
+        if (sx != 0) listener?.onCursorMove(sx)
+        if (sy != 0) listener?.onCursorLine(sy)
+        if (sx != 0 || sy != 0) buzz() // haptic tick per step
+        return sx to sy
+    }
+
+    /**
+     * Feed every coalesced historical point, then the current
+     * one, so fast drags are not frame-lagged by event batching.
+     * Returns total steps; caller redraws only on step/engage.
+     */
+    private fun feedCursorEvent(event: MotionEvent,
+                                pointerIndex: Int): Pair<Int, Int> {
+        var tx = 0; var ty = 0
+        for (h in 0 until event.historySize) {
+            val (sx, sy) = feedCursorTo(
+                event.getHistoricalX(pointerIndex, h),
+                event.getHistoricalY(pointerIndex, h))
+            tx += sx; ty += sy
+        }
+        val (sx, sy) = feedCursorTo(event.getX(pointerIndex),
+            event.getY(pointerIndex))
+        return (tx + sx) to (ty + sy)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val x = event.x; val y = event.y
+        lastPointerCount = event.pointerCount
+        if (event.actionMasked == MotionEvent.ACTION_MOVE ||
+            event.actionMasked == MotionEvent.ACTION_DOWN) {
+            lastTouchX = x; lastTouchY = y
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                primaryPointerId = event.getPointerId(0)
+                consumedPointers.clear()
+                layoutKeys()
+                downX = x; downY = y; lastTouchX = x; lastTouchY = y
+                nubDownMsForSpace = System.currentTimeMillis()
+                longPressFired = false
+                alternates = emptyList()
+                resetSwipe()
+                spaceCandidate = false
+                stopEdgeRepeat("new-down")
+                cursor.reset()
+                nubDragDx = 0f; nubDragDy = 0f
+                panelMoved = false; panelDownY = y; panelDownItem = null
+
+                if (toolbarMenuOpen) {
+                    val menu = toolbarMenuRect()
+                    if (menu.contains(x, y)) {
+                        val idx = toolbarMenuItems.indices
+                            .firstOrNull { toolbarMenuCell(it).contains(x, y) }
+                        toolbarMenuOpen = ellipsisNext(true,
+                            tappedEllipsis = false, tappedOutside = true)
+                        if (idx != null) {
+                            val a = toolbarMenuItems[idx].first
+                            if (toolbarActionEnabled(a, pasteAvailable,
+                                    hasSelection, passwordField,
+                                    voiceEnabled)) {
+                                listener?.onToolbar(a); buzz()
+                            }
+                        }
+                        invalidate(); return true
+                    }
+                    if (y >= stripHeight) {
+                        // Tap outside collapses, consumes the tap.
+                        toolbarMenuOpen = false
+                        invalidate(); return true
+                    }
+                    // Strip taps fall through (ellipsis toggles).
+                }
+                if (oneHand != 0 && y >= stripHeight &&
+                    (x < contentX || x > contentX + contentW)) {
+                    listener?.onEditAction("ONE_HAND_FLIP"); buzz(); return true
+                }
+                if (editorMode && y >= stripHeight) {
+                    // Keys editor: tap selects, never types.
+                    keyAt(x, y)?.let { kr ->
+                        selectedKeyCode = kr.def.code
+                        keySelectListener?.invoke(kr.def.code)
+                        buzz()
+                    }
+                    invalidate(); return true
+                }
+                if (y < stripHeight) {
+                    val tb = toolbarButtons().firstOrNull { it.second.contains(x, y) }
+                    if (tb != null) {
+                        // Fast path: toolbar acts on DOWN, never
+                        // waits for up or animation (tap delay fix).
+                        pressedToolbar = tb.first
+                        toolbarDownMs = System.currentTimeMillis()
+                        toolbarFiredOnDown = true
+                        val a = tb.first
+                        if (a == TB_ELLIPSIS) {
+                            toolbarMenuOpen = ellipsisNext(
+                                toolbarMenuOpen, tappedEllipsis = true,
+                                tappedOutside = false)
+                            buzz()
+                        } else if (toolbarActionEnabled(a,
+                                pasteAvailable, hasSelection,
+                                passwordField, voiceEnabled)) {
+                            listener?.onToolbar(a); buzz()
+                        }
+                        listener?.onDiag("toolbar tap action=" + a +
+                            " dispatch=down")
+                        invalidate(); return true
+                    }
+                    val area = suggestionArea()
+                    if (x >= area.left && x < area.right) {
+                        stripDownX = x; stripScrollStart = stripScroll
+                        stripMoved = stripFlinging
+                        stripVelocity = 0f; stripFlinging = false
+                        handler.removeCallbacks(stripFlingRunnable)
+                        stripLastMoveX = x
+                        stripLastMoveMs = System.currentTimeMillis()
+                        if (clipChipPreview != null && revertWord == null) {
+                            val chip = clipChipRect(area)
+                            pressedPanelBtn =
+                                if (x >= chip.right - dp(36f)) "CLIPCHIP_X"
+                                else "CLIPCHIP"
+                        }
+                        else if (revertWord != null) pressedPanelBtn = "REVERT"
+                        else if (suggestionsEnabled &&
+                            (suggestions.isNotEmpty() || emojiSuggestions.isNotEmpty())) {
+                            val entry = stripEntryAt(x)
+                            stripDownEntry = entry
+                            if (entry != null && entry in emojiSuggestions &&
+                                entry !in suggestions) {
+                                pressedPanelBtn = "EMOJISUG"
+                                stripLongAction =
+                                    { listener?.onDisableEmojiSuggestions() }
+                                handler.postDelayed(stripLongRunnable, 550L)
+                            } else if (entry != null) {
+                                pressedPanelBtn = "SUG"
+                                if (!entry.startsWith("+")) {
+                                    stripLongAction = { listener?.onLearnWord(entry) }
+                                    handler.postDelayed(stripLongRunnable, 550L)
+                                }
+                            }
+                        }
+                        invalidate()
+                    }
+                    return true
+                }
+                if (page == Page.UNICODE && y < unicodePanelRect().bottom) {
+                    handleUnicodeDown(x, y); return true
+                }
+                if (page == Page.TRANSLATE &&
+                    y < unicodePanelRect().bottom) {
+                    if (y > unicodePanelRect().bottom - dp(56f)) {
+                        listener?.onToolbar(TB_TRANSLATE); buzz()
+                    }
+                    return true
+                }
+                if (page == Page.VOICE && y < voicePanelRect().bottom) {
+                    handleVoiceDown(x, y); return true
+                }
+                if (page == Page.EMOJI && y < emojiTabsRect().bottom &&
+                    (y < emojiGridRect().bottom || isWpReplica())) {
+                    handleEmojiDown(x, y); return true
+                }
+                if (page == Page.CLIPBOARD && y < clipListRect().bottom) {
+                    handleClipDown(x, y, event.eventTime); return true
+                }
+                if (page == Page.EDIT && y < editGridRect().bottom) {
+                    handleEditDown(x, y); return true
+                }
+                if (nubShown &&
+                    (page == Page.ALPHA || page == Page.SYM || page == Page.SYM2) &&
+                    nubHit(x, y, nubCx, nubCy, dp(Adjust.nubGrabRadiusDp(adjNubSizePct)))) {
+                    // Nub owns this touch from DOWN (1.1.4 P0):
+                    // pending key/long-press/alternates cancelled,
+                    // zero letter commits before engage, during
+                    // drag across keys, on release, on cancel.
+                    // Grab circle is dot-sized (13dp, 1.1.7) so
+                    // z/x/comma centers type normally. Dragging
+                    // before engage never types crossed keys.
+                    cursor.reset()
+                    pressed = null; pressedToolbar = null
+                    pressedPanelBtn = null; alternates = emptyList()
+                    backspaceRepeating = false
+                    handler.removeCallbacks(longPressRunnable)
+                    handler.removeCallbacks(stripLongRunnable)
+                    handler.removeCallbacks(clipLongRunnable)
+                    handler.removeCallbacks(repeatRunnable)
+                    nubSuppressedKeys = 0
+                    nubLastSuppressedCode = null
+                    countSuppressedKey(x, y)
+                    nubPointerId = event.getPointerId(0)
+                    cursorDownX = x; cursorDownY = y
+                    nubDownMs = System.currentTimeMillis()
+                    nubMoveCount = 0; nubExitedSides.clear()
+                    cursor.down(CursorSource.NUB, x, y, nubDownMs)
+                    claimTouch()
+                    listener?.onDiag("nub touch claimed side=$nubSide " +
+                        "suppressedKeys=$nubSuppressedKeys " +
+                        "oneHand=$oneHand pointers=${event.pointerCount} " +
+                        nubPosTag(x, y))
+                    handler.postDelayed(nubEngageRunnable, 120L)
+                    invalidate(); return true
+                }
+                pressed = keyAt(x, y)
+                pressed?.let { p ->
+                    if (p.def.code == Layouts.BACK) { listener?.onKey(Layouts.BACK); buzz() }
+                    handler.postDelayed(longPressRunnable, longPressDelayMs)
+                    // Swipe candidate: letter key on the alpha page.
+                    // Nub zone already returned above; spacebar is
+                    // not a letter, so cursor routes keep priority.
+                    if (p.def.code == Layouts.SPACE && spaceDragEnabled &&
+                        page == Page.ALPHA) {
+                        spaceCandidate = true
+                        spaceMoveStartBottom = adjBottomDp
+                        spaceLangFired = false
+                    }
+                    if (swipeEnabled && page == Page.ALPHA &&
+                        p.def.code.length == 1 && p.def.code[0].isLetter()) {
+                        swipeCandidate = true
+                        swipePointerId = event.getPointerId(0)
+                        swipePoints.add(SwipePoint(x, y))
+                        swipeDistinctKeys.add(p.def.code)
+                    }
+                }
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (nubPotential || spaceCursorMode) {
+                    claimTouch()
+                    listener?.onDiag("cursor extra pointer " +
+                        "action=${event.actionMasked} " +
+                        "pointers=${event.pointerCount} " +
+                        nubPosTag(x, y))
+                    return true
+                }
+                if (swiping) { claimTouch(); return true }
+                // Rollover: commit the held key now (order kept),
+                // then the new finger becomes the pressed key.
+                val idx = event.actionIndex
+                val nx = event.getX(idx); val ny = event.getY(idx)
+                val held = pressed
+                if (held != null && alternates.isEmpty() &&
+                    !longPressFired && ny >= stripHeight &&
+                    page == Page.ALPHA) {
+                    handler.removeCallbacks(longPressRunnable)
+                    if (held.def.code != Layouts.BACK)
+                        listener?.onKey(held.def.code)
+                    consumedPointers.add(primaryPointerId)
+                    resetSwipe()
+                    pressed = keyAt(nx, ny)
+                    primaryPointerId = event.getPointerId(idx)
+                    downX = nx; downY = ny
+                    lastTouchX = nx; lastTouchY = ny
+                    spaceCandidate = pressed?.def?.code == Layouts.SPACE &&
+                        spaceDragEnabled
+                    if (swipeEnabled &&
+                        pressed?.def?.code?.length == 1 &&
+                        pressed!!.def.code[0].isLetter()) {
+                        swipeCandidate = true
+                        swipePointerId = primaryPointerId
+                        swipePoints.add(SwipePoint(nx, ny))
+                        swipeDistinctKeys.add(pressed!!.def.code)
+                    }
+                    handler.postDelayed(longPressRunnable,
+                        longPressDelayMs)
+                    listener?.onDiag("rollover commit held key, " +
+                        "pointers=${event.pointerCount}")
+                    invalidate(); return true
+                }
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                val upId = event.getPointerId(event.actionIndex)
+                if (consumedPointers.remove(upId)) return true
+                if (swiping || swipeCandidate || nubPotential ||
+                    spaceCursorMode) { claimTouch(); return true }
+                return true
+            }
+            MotionEvent.ACTION_OUTSIDE -> {
+                if (swiping || swipeCandidate) {
+                    // Glide left the window: cancel it, no commit,
+                    // keyboard stays open.
+                    resetSwipe(); releaseTouch(); invalidate()
+                    return true
+                }
+                // Touch outside the keyboard window during a drag:
+                // end cursor mode cleanly, keyboard stays open.
+                if (nubPotential || spaceCursorMode) {
+                    listener?.onDiag("cursor ACTION_OUTSIDE, " +
+                        "keyboard kept open suppressedKeys=" +
+                        "$nubSuppressedKeys commits=0 " + nubPosTag(x, y))
+                    handler.removeCallbacks(nubEngageRunnable)
+                    cursor.outside()
+                    stopEdgeRepeat("outside")
+                    lastCursorEndReason = "outside"
+                    lastCursorEndAtMs = System.currentTimeMillis()
+                    cursor.end(CursorDragEnd.CANCEL)
+                    nubPointerId = -1
+                    releaseTouch(); invalidate()
+                }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                when {
+                    nubPotential -> {
+                        claimTouch()
+                        // Only the tracked pointer drives the cursor.
+                        val idx = event.findPointerIndex(nubPointerId)
+                        if (idx >= 0) {
+                            nubMoveCount++
+                            countSuppressedKey(event.getX(idx),
+                                event.getY(idx))
+                            val rawX = event.getX(idx)
+                            val rawY = event.getY(idx)
+                            // Leaving bounds (incl. bottom nav zone)
+                            // keeps cursor mode; tracking clamps.
+                            val side = when {
+                                rawX < 0f -> "left"
+                                rawX > width -> "right"
+                                rawY < 0f -> "top"
+                                rawY > height -> "bottom"
+                                else -> null
+                            }
+                            if (side != null &&
+                                nubExitedSides.add(side)) {
+                                listener?.onDiag("nub exit bounds " +
+                                    "side=$side drag continues " +
+                                    nubPosTag(rawX, rawY))
+                            }
+                            // State machine clamps, dominant-axis,
+                            // move-intent engages and counts travel;
+                            // never types crossed keys. Historical
+                            // points fed so batching adds no lag.
+                            val wasEngaged = cursor.engaged
+                            val (stepX, stepY) = feedCursorEvent(event, idx)
+                            lastTouchX = rawX; lastTouchY = rawY
+                            updateEdgeRepeat(rawX, rawY)
+                            if (stepX != 0 || stepY != 0 ||
+                                cursor.engaged != wasEngaged) invalidate()
+                            return true
+                        }
+                        // Not engaged yet: hold still, movement ignored
+                        // so a stray swipe cannot dismiss or type.
+                    }
+                    downY < stripHeight && pressedPanelBtn != null &&
+                        revertWord == null -> {
+                        // Swipe left/right to scroll suggestions.
+                        if (kotlin.math.abs(x - stripDownX) > dp(10f)) {
+                            if (!stripMoved) {
+                                stripMoved = true
+                                handler.removeCallbacks(stripLongRunnable)
+                            }
+                            val entries = stripEntries()
+                            val totalW = stripEntryWidths(entries).sum()
+                            val maxScroll = max(0f,
+                                totalW - suggestionArea().width())
+                            stripScroll = (stripScrollStart -
+                                (x - stripDownX)).coerceIn(0f, maxScroll)
+                            val nowMs = System.currentTimeMillis()
+                            val dt = (nowMs - stripLastMoveMs) / 1000f
+                            if (dt > 0.001f) {
+                                val v = -(x - stripLastMoveX) / dt
+                                stripVelocity =
+                                    stripVelocity * 0.6f + v * 0.4f
+                            }
+                            stripLastMoveX = x; stripLastMoveMs = nowMs
+                            invalidate()
+                        }
+                    }
+                    spaceCursorMode -> {
+                        claimTouch()
+                        countSuppressedKey(x, y)
+                        val (stepX, stepY) = feedCursorEvent(event, 0)
+                        updateEdgeRepeat(x, y)
+                        if (stepX != 0 || stepY != 0) invalidate()
+                    }
+                    spaceCandidate && !longPressFired &&
+                        alternates.isEmpty() -> {
+                        val dx = x - downX; val dy = y - downY
+                        val elapsed = System.currentTimeMillis() -
+                            nubDownMsForSpace
+                        if (spacebarMode == SpacebarMode.LANGUAGE &&
+                            !spaceLangFired && abs(dx) >= dp(40f) &&
+                            abs(dx) > abs(dy)) {
+                            // W10M space swipe switches language.
+                            spaceLangFired = true
+                            longPressFired = true // no space commit
+                            pressed = null; spaceCandidate = false
+                            handler.removeCallbacks(longPressRunnable)
+                            listener?.onKey(Layouts.ENG); buzz()
+                            invalidate()
+                        } else if (spacebarMode == SpacebarMode.MOVE &&
+                            abs(dy) >= dp(10f) && abs(dy) > abs(dx)) {
+                            // WP hold-space vertical move: drag up
+                            // lifts keyboard (bottom padding grows).
+                            longPressFired = true // no space commit
+                            pressed = null
+                            handler.removeCallbacks(longPressRunnable)
+                            adjBottomDp = Adjust.clampBottom(
+                                spaceMoveStartBottom -
+                                    (dy / density).toInt())
+                            invalidate()
+                        } else if (spacebarMode == SpacebarMode.CURSOR &&
+                            elapsed >= 35L && abs(dx) >= dp(18f) &&
+                            abs(dx) > abs(dy)) {
+                            engageSpaceCursor(x, y)
+                        } else if (spacebarMode != SpacebarMode.CURSOR &&
+                            (abs(dx) >= dp(10f) || abs(dy) >= dp(10f))) {
+                            // Dragging in move/language mode: stay
+                            // on space, never slide-type a letter.
+                            Unit
+                        } else {
+                            // Not a cursor slide yet: pressed follows
+                            // finger (slide to a letter still types).
+                            val k = keyAt(x, y)
+                            if (k != null && k != pressed &&
+                                k.def.code != Layouts.BACK) {
+                                if (k.def.code != Layouts.SPACE)
+                                    spaceCandidate = false
+                                pressed = k
+                                handler.removeCallbacks(longPressRunnable)
+                                handler.postDelayed(longPressRunnable,
+                                    longPressDelayMs)
+                                invalidate()
+                            }
+                        }
+                    }
+                    page == Page.UNICODE && panelDownItem != null -> {
+                        val dy = y - unicodeDownY
+                        if (abs(dy) > dp(8f)) unicodeMoved = true
+                        if (unicodeMoved) {
+                            unicodeScroll -= (y - lastTouchY)
+                            lastTouchY = y; invalidate()
+                        }
+                    }
+                    alternates.isNotEmpty() -> {
+                        val idx = ((x - altPopupLeft) / altSegW).toInt()
+                            .coerceIn(0, alternates.size - 1)
+                        if (idx != alternateSel) { alternateSel = idx; invalidate() }
+                    }
+                    page == Page.EMOJI && (emojiThumbDragging ||
+                        (y >= emojiGridRect().top &&
+                            y < emojiGridRect().bottom)) -> {
+                        val grid = emojiGridRect()
+                        val model = emojiScrollModel()
+                        if (emojiThumbDragging) {
+                            panelMoved = true
+                            val frac = ((y - grid.top) / grid.height())
+                                .coerceIn(0f, 1f)
+                            emojiScroll = frac *
+                                model.maxScroll(grid.height())
+                        } else {
+                            if (abs(y - panelDownY) > dp(8f))
+                                panelMoved = true
+                            if (panelMoved) {
+                                emojiScroll = model.clampScroll(
+                                    panelScrollStart - (y - panelDownY),
+                                    grid.height())
+                                val nowMs = System.currentTimeMillis()
+                                val dt = (nowMs - emojiLastMoveMs) / 1000f
+                                if (dt > 0.001f) {
+                                    val v = -(y - emojiLastMoveY) / dt
+                                    emojiVelocity =
+                                        emojiVelocity * 0.6f + v * 0.4f
+                                }
+                                emojiLastMoveY = y
+                                emojiLastMoveMs = nowMs
+                            }
+                        }
+                        emojiMemory.save(emojiScroll)
+                        emojiScrollActiveUntil =
+                            System.currentTimeMillis() + 900
+                        invalidate()
+                    }
+                    page == Page.CLIPBOARD && clipDragActive -> {
+                        // Drag owns the touch wherever the finger
+                        // goes; the old y-gate froze scrolling
+                        // above the header. Velocity feeds fling.
+                        if (abs(y - panelDownY) > dp(8f)) {
+                            if (!panelMoved) {
+                                claimTouch(); invalidateClipList()
+                            }
+                            panelMoved = true
+                            handler.removeCallbacks(clipLongRunnable)
+                        }
+                        if (panelMoved) {
+                            val listRect = clipListRect()
+                            val next = clipLayout().clampScroll(
+                                panelScrollStart - (y - panelDownY),
+                                listRect.height())
+                            val nowMs = event.eventTime
+                            val dt = (nowMs - clipLastMoveMs) / 1000f
+                            clipVelocity = scrollVelocitySample(
+                                clipVelocity, next - clipScroll, dt,
+                                dp(9000f))
+                            clipLastMoveY = y; clipLastMoveMs = nowMs
+                            if (next != clipScroll) {
+                                clipScroll = next
+                                invalidateClipList()
+                            }
+                        }
+                    }
+                    (swiping || swipeCandidate) && !longPressFired &&
+                        alternates.isEmpty() -> {
+                        // Glide tracking. Before the start gate this
+                        // is still a tap: pressed follows the finger
+                        // (slide correction) and long-press can fire
+                        // if the finger stays. Past the gate, swipe
+                        // owns the touch: no key commits, no popup.
+                        val idx = event.findPointerIndex(swipePointerId)
+                        if (idx >= 0) {
+                            val px = event.getX(idx); val py = event.getY(idx)
+                            val last = swipePoints.lastOrNull()
+                            if (last == null ||
+                                kotlin.math.hypot(px - last.x, py - last.y) > dp(2f)) {
+                                swipePoints.add(SwipePoint(px, py))
+                            }
+                            keyAt(px, py)?.let { kr ->
+                                if (kr.def.code.length == 1 &&
+                                    kr.def.code[0].isLetter()) {
+                                    swipeDistinctKeys.add(kr.def.code)
+                                }
+                            }
+                            if (!swiping) {
+                                val unitPx = contentW / GRID_UNITS
+                                val dist = kotlin.math.hypot(
+                                    px - downX, py - downY)
+                                if (swipeShouldStart(dist, dp(22f),
+                                        swipeDistinctKeys.size,
+                                        swipePathLength(swipePoints), unitPx)) {
+                                    swiping = true
+                                    pressed = null
+                                    handler.removeCallbacks(longPressRunnable)
+                                    claimTouch()
+                                    listener?.onDiag("swipe start keys=" +
+                                        "${swipeDistinctKeys.size} points=" +
+                                        "${swipePoints.size}")
+                                } else {
+                                    val k = keyAt(px, py)
+                                    if (k != null && k != pressed &&
+                                        k.def.code != Layouts.BACK) {
+                                        pressed = k
+                                        handler.removeCallbacks(longPressRunnable)
+                                        handler.postDelayed(longPressRunnable,
+                                            longPressDelayMs)
+                                    }
+                                }
+                            }
+                            lastTouchX = px; lastTouchY = py
+                            invalidate()
+                            return true
+                        }
+                    }
+                    pressed != null && !longPressFired -> {
+                        val k = keyAt(x, y)
+                        if (k != null && k != pressed && k.def.code != Layouts.BACK) {
+                            pressed = k
+                            handler.removeCallbacks(longPressRunnable)
+                            handler.postDelayed(longPressRunnable, longPressDelayMs)
+                            invalidate()
+                        }
+                    }
+                }
+                lastTouchX = x; lastTouchY = y
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                handler.removeCallbacks(nubEngageRunnable)
+                handler.removeCallbacks(longPressRunnable)
+                handler.removeCallbacks(stripLongRunnable)
+                handler.removeCallbacks(clipLongRunnable)
+                backspaceRepeating = false
+                editRepeatAction = null
+                handler.removeCallbacks(repeatRunnable)
+                val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
+                if (!cancelled && page == Page.EMOJI && panelMoved &&
+                    !emojiThumbDragging &&
+                    abs(emojiVelocity) > dp(280f)) {
+                    handler.post(emojiFlingRunnable)
+                }
+                if (!cancelled && stripMoved &&
+                    abs(stripVelocity) > dp(280f)) {
+                    stripFlinging = true
+                    handler.post(stripFlingRunnable)
+                }
+                if (!cancelled && page == Page.CLIPBOARD &&
+                    clipDragActive && panelMoved &&
+                    abs(clipVelocity) > dp(280f) &&
+                    event.eventTime - clipLastMoveMs <= 80L) {
+                    handler.post(clipFlingRunnable)
+                } else if (page == Page.CLIPBOARD) {
+                    clipVelocity = 0f
+                }
+                clipDragActive = false
+                emojiThumbDragging = false
+                // Drag end/cancel never hides the keyboard. No hide
+                // call exists in any cursor path (grep-audited).
+                val wasNub = nubPotential
+                val wasSpace = spaceCursorMode
+                val wasSwipe = swiping
+                val wasEngaged = cursor.engaged
+                if (wasSwipe) {
+                    // Lift commits the glide (service decodes);
+                    // cancel commits nothing. Either way no letter
+                    // key fires for this touch.
+                    if (!cancelled) {
+                        val pts = swipePoints.toList() +
+                            SwipePoint(x, y)
+                        listener?.onDiag("swipe end points=${pts.size} " +
+                            "keys=${swipeDistinctKeys.size}")
+                        listener?.onSwipe(pts, swipeCentersPx(),
+                            contentW / GRID_UNITS)
+                    } else {
+                        listener?.onDiag("swipe cancel, no commit")
+                    }
+                }
+                if (wasNub || wasSpace) countSuppressedKey(x, y)
+                if (wasNub) {
+                    listener?.onDiag(
+                        (if (cancelled)
+                            "nub ACTION_CANCEL, cursor mode ends only"
+                        else if (wasEngaged) "nub drag end up"
+                        else "nub tap (no-op)") +
+                        " heldMs=${System.currentTimeMillis() - nubDownMs}" +
+                        " pointers=${event.pointerCount}" +
+                        " suppressedKeys=$nubSuppressedKeys commits=0 " +
+                        nubPosTag(x, y))
+                }
+                if (wasSpace) listener?.onDiag(
+                    (if (cancelled) "space cursor cancel, keyboard kept open"
+                    else "space cursor end") +
+                    " suppressedKeys=$nubSuppressedKeys commits=0 " +
+                    nubPosTag(x, y))
+                if (wasNub || wasSpace) {
+                    stopEdgeRepeat(if (cancelled) "cancel" else "up")
+                    lastCursorEndReason =
+                        (if (wasNub) "nub-" else "space-") +
+                        (if (cancelled) "cancel"
+                         else if (wasEngaged) "drag-end-up" else "tap-up")
+                    lastCursorEndAtMs = System.currentTimeMillis()
+                }
+                cursor.end(if (cancelled) CursorDragEnd.CANCEL
+                    else CursorDragEnd.UP)
+                releaseTouch()
+                if (!cancelled && !wasNub && !wasSpace && !wasSwipe) {
+                    when {
+                        alternates.isNotEmpty() ->
+                            listener?.onText(alternates[alternateSel])
+                        longPressFired -> Unit
+                        pressedToolbar != null && !toolbarFiredOnDown -> {
+                            val a = pressedToolbar!!
+                            if (a == TB_ELLIPSIS) {
+                                toolbarMenuOpen = ellipsisNext(
+                                    toolbarMenuOpen,
+                                    tappedEllipsis = true,
+                                    tappedOutside = false)
+                                buzz()
+                            } else if (toolbarActionEnabled(a,
+                                    pasteAvailable, hasSelection,
+                                    passwordField, voiceEnabled)) {
+                                listener?.onToolbar(a); buzz()
+                            }
+                        }
+                        pressedPanelBtn == "REVERT" -> listener?.onRevert()
+                        pressedPanelBtn == "CLIPCHIP" ->
+                            listener?.onClipChip("PASTE")
+                        pressedPanelBtn == "CLIPCHIP_X" ->
+                            listener?.onClipChip("DISMISS")
+                        pressedPanelBtn == "EMOJISUG" && !stripMoved ->
+                            (stripDownEntry ?: emojiSuggestions.firstOrNull())?.let {
+                                listener?.onEmojiSuggestion(it); buzz()
+                            }
+                        pressedPanelBtn == "SUG" && !stripMoved -> {
+                            stripDownEntry?.let {
+                                listener?.onSuggestion(it); buzz()
+                            }
+                        }
+                        page == Page.UNICODE && panelDownItem != null &&
+                            !unicodeMoved -> {
+                            listener?.onText(panelDownItem!!)
+                            listener?.onUnicodeRecent(panelDownItem!!)
+                            buzz()
+                        }
+                        page == Page.EMOJI && panelDownItem != null && !panelMoved -> {
+                            listener?.onEmoji(panelDownItem!!); buzz()
+                        }
+                        page == Page.CLIPBOARD && panelDownItem != null && !panelMoved ->
+                            handleClipTap(x, y)
+                        pressedPanelBtn != null && page == Page.CLIPBOARD ->
+                            handleClipHeader(pressedPanelBtn!!)
+                        pressedPanelBtn != null && page == Page.EDIT ->
+                            listener?.onEditAction(pressedPanelBtn!!)
+                        pressed != null -> {
+                            val code = pressed!!.def.code
+                            if (code != Layouts.BACK) {
+                                listener?.onKey(code); buzz()
+                            }
+                        }
+                    }
+                }
+                if (spacebarMode == SpacebarMode.MOVE &&
+                    adjBottomDp != spaceMoveStartBottom &&
+                    spaceCandidate)
+                    listener?.onKeyboardMove(adjBottomDp)
+                pressed = null; pressedToolbar = null; pressedPanelBtn = null
+                toolbarFiredOnDown = false
+                spaceCandidate = false
+                panelDownItem = null; panelDownSection = -1
+                panelDownIndex = -1; alternates = emptyList()
+                stripDownEntry = null; stripMoved = false
+                nubPointerId = -1
+                resetSwipe()
+                nubDragDx = 0f; nubDragDy = 0f; longPressFired = false
+                stripLongAction = null; clipLongAction = null
+                invalidate()
+                return true
+            }
+            else -> return true // consume everything; never leak gestures
+        }
+        return true
+    }
+
+    private fun handleEmojiDown(x: Float, y: Float) {
+        stopEmojiMotion()
+        emojiScrollActiveUntil = System.currentTimeMillis() + 900
+        val tabs = emojiTabsRect()
+        val sections = emojiSections()
+        if (y >= tabs.top && y < tabs.bottom) {
+            val grid = emojiGridRect()
+            val model = emojiScrollModel()
+            fun jump(sec: Int) {
+                animateEmojiTo(model.sectionTops[sec]
+                    .coerceAtMost(model.maxScroll(grid.height())))
+                buzz()
+            }
+            if (isWpReplica()) {
+                val cells = sections.size + 2
+                val idx = ((x - tabs.left) / (tabs.width() / cells)).toInt()
+                    .coerceIn(0, cells - 1)
+                when (idx) {
+                    0 -> { page = Page.ALPHA; buzz() }
+                    cells - 1 -> { listener?.onKey(Layouts.BACK); buzz() }
+                    else -> jump(idx - 1)
+                }
+            } else {
+                val idx = ((x - tabs.left) /
+                    (tabs.width() / sections.size)).toInt()
+                    .coerceIn(0, sections.size - 1)
+                jump(idx)
+            }
+            invalidate(); return
+        }
+        panelScrollStart = emojiScroll
+        emojiVelocity = 0f
+        emojiLastMoveY = y
+        emojiLastMoveMs = System.currentTimeMillis()
+        val grid = emojiGridRect()
+        // Right-edge drag = fast scroll thumb.
+        if (x >= grid.right - dp(20f)) {
+            emojiThumbDragging = true
+            panelMoved = true
+            panelDownItem = null
+            val model = emojiScrollModel()
+            val frac = ((y - grid.top) / grid.height()).coerceIn(0f, 1f)
+            emojiScroll = frac * model.maxScroll(grid.height())
+            emojiMemory.save(emojiScroll)
+            invalidate(); return
+        }
+        val model = emojiScrollModel()
+        val contentY = y - grid.top + emojiScroll
+        val sec = model.sectionAt(contentY)
+        val cols = emojiCols(sec)
+        val col = ((x - grid.left) / (grid.width() / cols)).toInt()
+            .coerceIn(0, cols - 1)
+        val hit = model.locate(contentY, col)
+        if (hit != null) {
+            panelDownSection = hit.first
+            panelDownIndex = hit.second
+            panelDownItem = sections[hit.first].second[hit.second]
+        } else {
+            panelDownSection = -1; panelDownIndex = -1
+            panelDownItem = null
+        }
+        invalidate()
+    }
+
+    private fun clipRowAt(y: Float): ClipRow? {
+        val listRect = clipListRect()
+        val idx = clipLayout().rowIndexAt(
+            y - listRect.top + clipScroll)
+        return clipRows().getOrNull(idx)
+    }
+
+    private fun handleClipDown(x: Float, y: Float, eventMs: Long) {
+        stopClipFling()
+        if (y < clipHeaderRect().bottom) {
+            clipDragActive = false
+            pressedPanelBtn = clipHeaderButtons()
+                .firstOrNull { it.second.contains(x, y) }?.first
+            invalidate(); return
+        }
+        clipDragActive = true
+        clipLastMoveY = y
+        clipLastMoveMs = eventMs
+        panelScrollStart = clipScroll
+        when (val row = clipRowAt(y)) {
+            is ClipRow.Item -> {
+                panelDownItem = row.entry.text
+                if (!row.isCurrent) {
+                    val text = row.entry.text
+                    clipLongAction = { listener?.onClipPin(text) }
+                    handler.postDelayed(clipLongRunnable, 480L)
+                }
+            }
+            is ClipRow.Image -> {
+                panelDownItem = "img:" + row.item.id
+                val id = row.item.id
+                clipLongAction = { listener?.onClipImageDelete(id) }
+                handler.postDelayed(clipLongRunnable, 480L)
+            }
+            else -> panelDownItem = null
+        }
+        invalidate()
+    }
+
+    private fun handleClipTap(x: Float, y: Float) {
+        val listRect = clipListRect()
+        when (val row = clipRowAt(y)) {
+            is ClipRow.Item -> {
+                if (!row.isCurrent && x > listRect.right - dp(48f)) {
+                    listener?.onClipDelete(row.entry.text)
+                } else listener?.onClipPaste(row.entry.text)
+                buzz()
+            }
+            is ClipRow.Image -> {
+                if (x > listRect.right - dp(48f)) listener?.onClipImageDelete(row.item.id)
+                else listener?.onClipImagePaste(row.item.id)
+                buzz()
+            }
+            else -> Unit
+        }
+    }
+
+    private fun handleClipHeader(label: String) {
+        when (label) {
+            "Copy" -> if (!passwordField) listener?.onEditAction("COPY")
+            "Cut" -> if (!passwordField) listener?.onEditAction("CUT")
+            "Paste" -> if (pasteAvailable) listener?.onToolbar(TB_PASTE)
+            "All" -> listener?.onEditAction("SELECT_ALL")
+            "Gallery" -> listener?.onGallery()
+            "Clear" -> listener?.onClipClear()
+        }
+        buzz()
+    }
+
+    private fun handleEditDown(x: Float, y: Float) {
+        val grid = editGridRect(); val cols = 4; val btns = editButtons()
+        val rowsN = (btns.size + cols - 1) / cols
+        val cellW = grid.width() / cols; val cellH = grid.height() / rowsN
+        val col = ((x - grid.left) / cellW).toInt().coerceIn(0, cols - 1)
+        val row = ((y - grid.top) / cellH).toInt().coerceIn(0, rowsN - 1)
+        val action = btns.getOrNull(row * cols + col)?.second ?: return
+        pressedPanelBtn = action
+        listener?.onDiag("cursor edit action=$action")
+        if (action in setOf("LEFT", "RIGHT", "UP", "DOWN", "WORD_LEFT", "WORD_RIGHT")) {
+            editRepeatAction = action
+            handler.postDelayed(repeatRunnable, 420L)
+        }
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        stopEdgeRepeat("detached")
+        voiceAnimRunning = false
+        handler.removeCallbacks(voiceAnimRunnable)
+        handler.removeCallbacks(nubEngageRunnable)
+        handler.removeCallbacks(longPressRunnable)
+        handler.removeCallbacks(repeatRunnable)
+        handler.removeCallbacks(stripLongRunnable)
+        handler.removeCallbacks(clipLongRunnable)
+        stopClipFling()
+        backspaceRepeating = false
+        editRepeatAction = null
+        super.onDetachedFromWindow()
+    }
+}

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tile_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:gravity="bottom|start"
+    android:padding="14dp"
+    android:background="#0078D7">
+    <TextView
+        android:id="@+id/tile_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Lumia Keyboard Reborn"
+        android:textColor="#FFFFFF"
+        android:textSize="17sp" />
+    <TextView
+        android:id="@+id/tile_sub"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Lumia"
+        android:textColor="#E8F4FF"
+        android:textSize="13sp" />
+</LinearLayout>

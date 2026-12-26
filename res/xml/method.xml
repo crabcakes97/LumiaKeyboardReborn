@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="com.cronch.wpkeyboard.SettingsActivity"
+    android:supportsSwitchingToNextInputMethod="true"
+    android:supportsInlineSuggestions="true">
+    <subtype
+        android:label="English (US)"
+        android:imeSubtypeLocale="en_US"
+        android:imeSubtypeMode="keyboard" android:isDefault="true" />
+    <subtype
+        android:label="Español"
+        android:imeSubtypeLocale="es_ES"
+        android:imeSubtypeMode="keyboard" />
+    <subtype
+        android:label="Français"
+        android:imeSubtypeLocale="fr_FR"
+        android:imeSubtypeMode="keyboard" />
+    <subtype
+        android:label="Deutsch"
+        android:imeSubtypeLocale="de_DE"
+        android:imeSubtypeMode="keyboard" />
+    <subtype
+        android:label="Português"
+        android:imeSubtypeLocale="pt_PT"
+        android:imeSubtypeMode="keyboard" />
+    <subtype
+        android:label="Italiano"
+        android:imeSubtypeLocale="it_IT"
+        android:imeSubtypeMode="keyboard" />
+</input-method>

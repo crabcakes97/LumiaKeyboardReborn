@@ -1,0 +1,5167 @@
+package com.cronch.wpkeyboard
+
+// Pure keyboard logic. No Android imports, so it unit-tests on the JVM.
+// Original code written from observed Windows Phone keyboard behavior:
+// flat QWERTY, shift tap / double-tap caps lock, long-press alternates,
+// long-press spacebar cursor drag, suggestion strip, accent themes.
+
+enum class ShiftMode { OFF, ONCE, LOCK }
+
+class ShiftState {
+    var mode: ShiftMode = ShiftMode.OFF
+        private set
+    private var lastTapMs: Long = -10_000L
+
+    /**
+     * Tap shift. Double-tap within 400 ms locks caps, but only
+     * when the ONCE came from the user's own first tap: tapping
+     * shift while auto-capitalize armed ONCE cancels it, never
+     * locks (1.1.8: stale lastTapMs + auto-cap ONCE could turn
+     * one tap into caps lock, solid shift through a sentence).
+     * Tap while locked turns off.
+     */
+    fun tap(nowMs: Long, wasAutoCap: Boolean = false) {
+        mode = when (mode) {
+            ShiftMode.OFF -> ShiftMode.ONCE
+            ShiftMode.ONCE ->
+                if (!wasAutoCap && nowMs - lastTapMs <= 400L)
+                    ShiftMode.LOCK else ShiftMode.OFF
+            ShiftMode.LOCK -> ShiftMode.OFF
+        }
+        lastTapMs = if (mode == ShiftMode.ONCE) nowMs else -10_000L
+    }
+
+    /** Long-press shift = caps lock (WP). Tap exits via tap(). */
+    fun longPressLock() { mode = ShiftMode.LOCK; lastTapMs = -10_000L }
+
+    /** Language change (1.1.7): shift resets off, caps lock stays. */
+    fun onLanguageChange() {
+        if (mode != ShiftMode.LOCK) mode = ShiftMode.OFF
+        lastTapMs = -10_000L
+    }
+
+    /** Force a mode (auto-capitalize). Never a user tap: the
+     *  double-tap clock resets so a later tap cannot lock. */
+    fun force(m: ShiftMode) { mode = m; lastTapMs = -10_000L }
+
+    val isShifted: Boolean get() = mode != ShiftMode.OFF
+
+    /** A letter was typed. ONCE drops back to OFF, LOCK stays. */
+    fun consumeLetter() {
+        if (mode == ShiftMode.ONCE) mode = ShiftMode.OFF
+        lastTapMs = -10_000L
+    }
+}
+
+/**
+ * Live key-label case, like WP: letters show lowercase normally,
+ * uppercase while shift-once, caps lock, or auto-capitalize is active,
+ * and drop back to lowercase when shift clears. Non-letter labels
+ * (&123, abc, punctuation) never change. Pure for tests; the view
+ * redraws on every shift-state change so case is never stale.
+ */
+/** Turkish casing: i -> dotted capital I, dotless i -> I. */
+fun turkishUpper(s: String): String = s.map { c ->
+    when (c) { 'i' -> 'İ'; 'ı' -> 'I'; else -> c.uppercaseChar() }
+}.joinToString("")
+
+fun keyLabelCase(label: String, code: String, shiftMode: ShiftMode,
+                 lang: KbLanguage = KbLanguage.EN,
+                 mode: KbUiMode = KbUiMode.LUMIA): String =
+    if (code.length == 1 && code[0].isLetter() &&
+        shiftMode != ShiftMode.OFF)
+        if (lang == KbLanguage.TR) turkishUpper(label)
+        else label.uppercase()
+    else if (code.length == 1 && code[0].isLetter() &&
+        lowercaseLabels(mode)) label.lowercase()
+    else label
+
+/**
+ * Spacebar language label text size (dp): single line always,
+ * auto-shrinks from 13dp to fit the spacebar width (approx
+ * 0.52em average glyph), floor 8.5dp then ellipsize in view.
+ * Fixes "English (US)" colliding with the = mark / wrapping.
+ */
+fun spaceLabelTextDp(label: String, keyWidthDp: Float): Float {
+    if (label.isEmpty() || keyWidthDp <= 0f) return 13f
+    val avail = keyWidthDp - 16f
+    val estAt13 = label.length * 13f * 0.52f
+    if (estAt13 <= avail) return 13f
+    return (13f * avail / estAt13).coerceIn(8.5f, 13f)
+}
+
+/** Keyboard size presets (WP Small/Medium/Large) -> height/label %. */
+enum class KbSizePreset { SMALL, MEDIUM, LARGE, CUSTOM }
+fun sizePresetValues(p: KbSizePreset): Pair<Int, Int> = when (p) {
+    KbSizePreset.SMALL -> 85 to 90
+    KbSizePreset.LARGE -> 120 to 115
+    else -> 100 to 100
+}
+fun sizePresetFor(heightPct: Int, labelPct: Int): KbSizePreset =
+    listOf(KbSizePreset.SMALL, KbSizePreset.MEDIUM, KbSizePreset.LARGE)
+        .firstOrNull { sizePresetValues(it) == (heightPct to labelPct) }
+        ?: KbSizePreset.CUSTOM
+
+/** Spacebar drag mode. Default stays cursor drag (Kyle's current). */
+enum class SpacebarMode(val id: String) {
+    CURSOR("cursor"), MOVE("move"), LANGUAGE("language");
+    companion object {
+        fun fromId(id: String?): SpacebarMode =
+            values().firstOrNull { it.id == id } ?: CURSOR
+    }
+}
+
+/** Toolbar style: Auto = 8.1 circles in WP8 mode, else Modern. */
+enum class ToolbarStyle(val id: String) {
+    AUTO("auto"), MODERN("modern"), CIRCLES81("circles81");
+    companion object {
+        fun fromId(id: String?): ToolbarStyle =
+            values().firstOrNull { it.id == id } ?: AUTO
+    }
+}
+fun circlesToolbar(style: ToolbarStyle, mode: KbUiMode): Boolean =
+    style == ToolbarStyle.CIRCLES81 ||
+        (style == ToolbarStyle.AUTO && isWp8Era(mode))
+
+/** Ellipsis menu state: tap dots toggles, tap outside collapses. */
+fun ellipsisNext(open: Boolean, tappedEllipsis: Boolean,
+                 tappedOutside: Boolean): Boolean = when {
+    tappedEllipsis -> !open
+    tappedOutside -> false
+    else -> open
+}
+
+/** 8.1 toolbar action enablement (context-aware, dim when off). */
+fun toolbarActionEnabled(action: String, pasteAvailable: Boolean,
+                         hasSelection: Boolean,
+                         passwordField: Boolean,
+                         voiceEnabled: Boolean): Boolean = when (action) {
+    "TB_PASTE" -> pasteAvailable
+    "TB_COPY", "TB_CUT" -> hasSelection && !passwordField
+    "TB_SELECT_ALL" -> !passwordField
+    "TB_VOICE" -> voiceEnabled && !passwordField
+    else -> true
+}
+
+/** Synthesized key sound packs (original, no copied sounds). */
+enum class SoundPack(val id: String) {
+    NONE("none"), SOFT("soft"), MECHANICAL("mechanical"),
+    BUBBLE("bubble");
+    companion object {
+        fun fromId(id: String?): SoundPack =
+            values().firstOrNull { it.id == id } ?: SOFT
+    }
+}
+
+/**
+ * Keyboard UI modes (original code/assets, observable design
+ * inspiration only). Lumia = WP10M flat with nub (default).
+ * WP8 / Windows 8 Touch / Split / Full PC have NO nub (nub is
+ * W10M); cursor via spacebar drag + edit panel there. Win8
+ * modes use lowercase key labels. No Segoe fonts bundled
+ * (proprietary); system sans weight/spacing approximates.
+ */
+enum class KbUiMode(val id: String, val displayName: String,
+                    val subtitle: String) {
+    // Phone lineage, oldest first. Versions whose keyboard was
+    // unchanged share rendering; the label is the honest
+    // difference (WP-STUDY section 10).
+    WP70("wp70", "Windows Phone 7.0", "Metro origin. No copy/paste yet."),
+    WP75("wp75", "Windows Phone 7.5 Mango", "Copy/paste arrives."),
+    WP78("wp78", "Windows Phone 7.8", "Same keyboard as 7.5."),
+    WP80("wp80", "Windows Phone 8.0", "Same keyboard family as 8.1."),
+    WP81("wp81", "Windows Phone 8.1", "Shape writing, emoji strip."),
+    WP81U2("wp81u2", "Windows Phone 8.1 Update 2",
+        "Same keyboard as 8.1."),
+    LUMIA("lumia", "Lumia · Windows 10 Mobile 1709",
+        "Last major W10M release. Nub, mic, one-hand."),
+    // Desktop lineage.
+    WIN8("win8", "Windows 8 Touch", "Tablet style. Lowercase keys."),
+    WIN8_SPLIT("win8split", "Windows 8 Split", "Thumb split."),
+    PC("pc", "Full PC", "Function row, Ctrl/Alt, arrows.");
+    companion object {
+        fun fromId(id: String?): KbUiMode = when (id) {
+            "wp7" -> WP75 // pre-lineage stored value
+            "wp8" -> WP81
+            else -> values().firstOrNull { it.id == id } ?: LUMIA
+        }
+    }
+}
+fun isWp7Era(mode: KbUiMode): Boolean =
+    mode == KbUiMode.WP70 || mode == KbUiMode.WP75 ||
+        mode == KbUiMode.WP78
+fun isWp8Era(mode: KbUiMode): Boolean =
+    mode == KbUiMode.WP80 || mode == KbUiMode.WP81 ||
+        mode == KbUiMode.WP81U2
+fun nubVisibleInMode(mode: KbUiMode): Boolean = mode == KbUiMode.LUMIA
+fun lowercaseLabels(mode: KbUiMode): Boolean =
+    mode == KbUiMode.WIN8 || mode == KbUiMode.WIN8_SPLIT ||
+        isWp7Era(mode)
+/** WP7/WP8 era: no mic in strip (voice came with W10M). */
+fun micInStrip(mode: KbUiMode): Boolean =
+    !isWp7Era(mode) && !isWp8Era(mode)
+fun modeKeyGapDp(mode: KbUiMode): Float = when (mode) {
+    KbUiMode.WIN8, KbUiMode.WIN8_SPLIT -> 4f
+    KbUiMode.PC -> 2f
+    KbUiMode.WP80, KbUiMode.WP81, KbUiMode.WP81U2 -> 2f
+    KbUiMode.WP70, KbUiMode.WP75, KbUiMode.WP78 -> 3f
+    KbUiMode.LUMIA -> 1f
+}
+fun modeRowScale(mode: KbUiMode): Float = when (mode) {
+    KbUiMode.WIN8 -> 1.12f
+    KbUiMode.WIN8_SPLIT -> 1.05f
+    KbUiMode.PC -> 0.90f
+    else -> 1f
+}
+/** One key span in split layout, fractions of content width. */
+data class SplitKeySpan(val keyIndex: Int, val leftFrac: Float,
+                        val widthFrac: Float, val rightHalf: Boolean)
+
+/**
+ * Split-mode row layout (1.1.12). The old endpoint transform
+ * jumped at the center (0.42 -> 0.58), so any key crossing it
+ * (g, v, 5/6) stretched across the gap. Now each key belongs
+ * to one half by its center and both halves share one uniform
+ * unit: left cluster anchored left (grid stagger kept), right
+ * cluster anchored right, constant center gap. A wide key
+ * straddling the center (spacebar) becomes two equal halves,
+ * one per thumb. [units] are renormalized grid units and
+ * [offsetUnits] the row's leading grid offset (A row: 0.5).
+ */
+fun splitRowSpans(units: List<Float>, offsetUnits: Float,
+                  gapFrac: Float = 0.14f): List<SplitKeySpan> {
+    if (units.isEmpty()) return emptyList()
+    val totalSpan = offsetUnits * 2f + units.sum()
+    if (totalSpan <= 0f) return emptyList()
+    val unit = (1f - gapFrac.coerceIn(0f, 0.4f)) / totalSpan
+    val boundary = totalSpan / 2f
+    fun leftMap(pos: Float) = pos * unit
+    fun rightMap(pos: Float) = 1f - (totalSpan - pos) * unit
+    val spans = ArrayList<SplitKeySpan>()
+    var pos = offsetUnits
+    for ((i, u) in units.withIndex()) {
+        val start = pos; val end = pos + u; val center = (start + end) / 2f
+        when {
+            u >= 2f && start < boundary && end > boundary -> {
+                // Wide straddler: equal halves, gap between them.
+                spans.add(SplitKeySpan(i, leftMap(start),
+                    (u / 2f) * unit, false))
+                spans.add(SplitKeySpan(i,
+                    rightMap(end) - (u / 2f) * unit,
+                    (u / 2f) * unit, true))
+            }
+            center <= boundary ->
+                spans.add(SplitKeySpan(i, leftMap(start), u * unit, false))
+            else ->
+                spans.add(SplitKeySpan(i, rightMap(start), u * unit, true))
+        }
+        pos = end
+    }
+    return spans
+}
+
+/**
+ * Spacebar "=" mark visibility (1.1.7): the mark hides whenever a
+ * language name (or Cursor) is drawn on the spacebar, so the two
+ * never collide at any width or one-hand size.
+ */
+fun spaceMarkVisible(langLabel: String?, cursorMode: Boolean,
+                     replica: Boolean): Boolean =
+    replica && !cursorMode && langLabel.isNullOrEmpty()
+
+/** Setup-page top fade height: content fades under pivot header. */
+fun setupTopFadeDp(): Int = 18
+
+/** Settings test-box colors (bg to fg ARGB) by chrome lightness. */
+fun testBoxColors(lightChrome: Boolean): Pair<Int, Int> =
+    if (lightChrome) 0xFFFFFFFF.toInt() to 0xFF000000.toInt()
+    else 0xFF1A1A1A.toInt() to 0xFFFFFFFF.toInt()
+
+/** Long-press alternate / popup case follows the same shift state. */
+fun alternateCase(alt: String, shiftMode: ShiftMode): String =
+    if (alt.length == 1 && alt[0].isLetter() && shiftMode != ShiftMode.OFF)
+        alt.uppercase() else alt
+
+data class KeyDef(
+    val label: String,
+    val code: String,
+    val weight: Float = 1f,
+    val longPress: String? = null,      // alternates shown in popup, first is default pick
+    val longPressCode: String? = null   // single char committed if popup not slid (top-row numbers)
+)
+
+object Layouts {
+    const val SHIFT = "SHIFT"
+    const val BACK = "BACK"
+    const val SPACE = "SPACE"
+    const val ENTER = "ENTER"
+    const val SYM = "SYM"
+    const val SYM2 = "SYM2"
+    const val ABC = "ABC"
+    const val EMOJI = "EMOJI"
+    const val ENG = "ENG"
+    const val DOTCOM = ".com"
+
+    val alternates: Map<Char, String> = mapOf(
+        'a' to "àáâäãåæā",
+        'c' to "çćč",
+        'd' to "đð",
+        'e' to "èéêëēėę",
+        'g' to "ğ",
+        'i' to "ìíîïīı",
+        'l' to "ł",
+        'n' to "ñń",
+        'o' to "òóôöõøœō",
+        'r' to "ř",
+        's' to "ßśšş",
+        't' to "ťţ",
+        'u' to "ùúûüū",
+        'y' to "ýÿ",
+        'z' to "žźż"
+    )
+
+    private fun letterRow(
+        letters: String, numbers: String? = null,
+        alt: Map<Char, String> = alternates
+    ): List<KeyDef> =
+        letters.mapIndexed { i, ch ->
+            KeyDef(
+                label = ch.toString(),
+                code = ch.toString(),
+                longPress = alt[ch],
+                longPressCode = numbers?.getOrNull(i)?.toString()
+            )
+        }
+
+    private fun bottomRow(leftLabel: String, leftCode: String): List<KeyDef> = listOf(
+        // WP10M bottom row: &123, emoji, comma, wide blank spacebar,
+        // period, enter. Function ends wider, spacebar dominant.
+        KeyDef(leftLabel, leftCode, 1.5f),
+        KeyDef("", EMOJI, 1.0f),
+        KeyDef(",", ",", 0.75f, longPress = ";:'\""),
+        KeyDef("space", SPACE, 4.5f),
+        KeyDef(".", ".", 0.75f, longPress = "-!?:."),
+        KeyDef("", ENTER, 1.5f)
+    )
+
+    val alpha: List<List<KeyDef>> = listOf(
+        letterRow("qwertyuiop", "1234567890"),
+        letterRow("asdfghjkl"),
+        listOf(KeyDef("⇧", SHIFT, 1.5f)) + letterRow("zxcvbnm") + listOf(KeyDef("⌫", BACK, 1.5f)),
+        bottomRow("&123", SYM)
+    )
+
+    /**
+     * WP flat bottom row, from Kyle's reference photo:
+     * &123, ENG, comma, wide spacebar, period, enter.
+     * ENG switches keyboard (long-press: picker). Emoji moves to a
+     * small strip icon in flat mode.
+     */
+    private fun bottomRowFlat(leftLabel: String, leftCode: String): List<KeyDef> = listOf(
+        KeyDef(leftLabel, leftCode, 1.5f),
+        KeyDef("ENG", ENG, 1.0f),
+        KeyDef(",", ",", 0.75f, longPress = ";:'\""),
+        KeyDef("space", SPACE, 4.5f),
+        KeyDef(".", ".", 0.75f, longPress = "-!?:."),
+        KeyDef("", ENTER, 1.5f)
+    )
+
+    val alphaFlat: List<List<KeyDef>> = listOf(
+        letterRow("qwertyuiop", "1234567890"),
+        letterRow("asdfghjkl"),
+        listOf(KeyDef("⇧", SHIFT, 1.5f)) + letterRow("zxcvbnm") + listOf(KeyDef("⌫", BACK, 1.5f)),
+        bottomRowFlat("&123", SYM)
+    )
+
+    /** Per-language long-press accents, first = most common. */
+    private val langAlternates: Map<KbLanguage, Map<Char, String>> = mapOf(
+        KbLanguage.ES to mapOf(
+            'a' to "áàäâ", 'e' to "éèëê", 'i' to "íìïî", 'o' to "óòöô",
+            'u' to "úùüû", 'n' to "ñ", 'c' to "ç", 'y' to "ýÿ"),
+        KbLanguage.FR to mapOf(
+            'a' to "àâäá", 'e' to "éèêë", 'i' to "îïí", 'o' to "ôöó",
+            'u' to "ùûüú", 'c' to "ç", 'y' to "ÿý", 'n' to "ñ",
+            'm' to "ù"),
+        KbLanguage.DE to mapOf(
+            'a' to "äáàâ", 'o' to "öóòô", 'u' to "üúùû", 'e' to "éèê",
+            's' to "ß", 'i' to "íìî"),
+        KbLanguage.PT to mapOf(
+            'a' to "ãáàâä", 'o' to "õóòôö", 'c' to "ç", 'e' to "éèêë",
+            'i' to "íìî", 'u' to "úùûü", 'n' to "ñ", 'ç' to "c"),
+        KbLanguage.IT to mapOf(
+            'a' to "àáâä", 'e' to "èéêë", 'i' to "ìíîï", 'o' to "òóôö",
+            'u' to "ùúûü", 'c' to "ç"),
+        KbLanguage.NL to mapOf(
+            'e' to "éèëê", 'i' to "ïíî", 'o' to "öóô", 'u' to "üúû",
+            'a' to "äáàâ", 'c' to "ç"),
+        KbLanguage.SV to mapOf(
+            'a' to "åäàá", 'o' to "öøô", 'e' to "éè", 'u' to "üú",
+            'ö' to "ø"),
+        KbLanguage.PL to mapOf(
+            'a' to "ą", 'e' to "ę", 'l' to "ł", 'n' to "ń",
+            'o' to "ó", 's' to "ś", 'z' to "żź", 'c' to "ć"),
+        KbLanguage.TR to mapOf(
+            'g' to "ğ", 'u' to "ü", 'o' to "ö", 'c' to "ç",
+            'i' to "ı", 's' to "ş", 'a' to "â", 'ı' to "i"),
+        KbLanguage.ID to mapOf('e' to "éè")
+    )
+
+    /** Comma long-press punctuation per language (1.1.7 audit). */
+    fun commaLongPress(lang: KbLanguage): String = when (lang) {
+        KbLanguage.ES -> ";:'\"¡"
+        KbLanguage.FR -> ";:'\"ù"
+        KbLanguage.DE -> ";:'\"ß"
+        KbLanguage.PT -> ";:'\"ç"
+        KbLanguage.IT -> "';:\""
+        else -> ";:'\""
+    }
+
+    /** Period long-press punctuation per language (1.1.7 audit). */
+    fun periodLongPress(lang: KbLanguage): String = when (lang) {
+        KbLanguage.ES -> "-!?¡¿."
+        KbLanguage.FR -> "-!?:.§/"
+        KbLanguage.DE, KbLanguage.PT, KbLanguage.IT,
+        KbLanguage.NL -> "-!?:.€"
+        KbLanguage.TR -> "-!?:.₺"
+        KbLanguage.PL -> "-!?:.zł"
+        else -> "-!?:."
+    }
+
+    private fun langBottomRow(lang: KbLanguage, flat: Boolean,
+                              email: Boolean): List<KeyDef> = listOf(
+        KeyDef("&123", SYM, 1.5f),
+        when {
+            email -> dotComKey
+            flat -> KeyDef(lang.keyLabel, ENG, 1.0f)
+            else -> KeyDef("", EMOJI, 1.0f)
+        },
+        KeyDef(",", ",", 0.75f, longPress = commaLongPress(lang)),
+        KeyDef(lang.displayName, SPACE, 4.5f),
+        KeyDef(".", ".", 0.75f, longPress = periodLongPress(lang)),
+        KeyDef("", ENTER, 1.5f)
+    )
+
+    /**
+     * Letter rows per language (1.1.7 audit vs authentic mobile
+     * layouts, WP 10-unit grid kept, every row sums to 10 units
+     * except 9-letter home rows centered with half-unit margins):
+     * ES QWERTY + ñ home-row end; FR AZERTY (A/Z and Q/W swapped,
+     * M home-row end, apostrophe key fills the W row to 10 units,
+     * ù on U/M/comma long-press); DE QWERTZ (Y/Z swapped, ä ö ü ß
+     * long-press); PT QWERTY + ç home-row end; IT QWERTY with
+     * à è é ì ò ù long-press and apostrophe first on comma.
+     */
+    fun alphaFor(lang: KbLanguage, flat: Boolean,
+                 email: Boolean = false): List<List<KeyDef>> {
+        if (lang == KbLanguage.EN && !email)
+            return if (flat) alphaFlat else alpha
+        val alt = langAlternates[lang] ?: alternates
+        val (r1, r2, r3) = when (lang) {
+            KbLanguage.ES -> Triple("qwertyuiop", "asdfghjklñ", "zxcvbnm")
+            KbLanguage.FR -> Triple("azertyuiop", "qsdfghjklm", "wxcvbn")
+            KbLanguage.DE -> Triple("qwertzuiop", "asdfghjkl", "yxcvbnm")
+            KbLanguage.PT -> Triple("qwertyuiop", "asdfghjklç", "zxcvbnm")
+            KbLanguage.SV -> Triple("qwertyuiop", "asdfghjklö", "zxcvbnm")
+            KbLanguage.TR -> Triple("qwertyuiop", "asdfghjklş", "zxcvbnm")
+            else -> Triple("qwertyuiop", "asdfghjkl", "zxcvbnm")
+        }
+        // FR W row has 6 letters: apostrophe (essential in French)
+        // fills the row to exactly 10 units instead of stretching.
+        val extra = if (lang == KbLanguage.FR)
+            listOf(KeyDef("'", "'", 1f, longPress = "’‘")) else emptyList()
+        val row3 = listOf(KeyDef("⇧", SHIFT, 1.5f)) +
+            letterRow(r3, alt = alt) + extra +
+            listOf(KeyDef("⌫", BACK, 1.5f))
+        return listOf(
+            letterRow(r1, "1234567890", alt),
+            letterRow(r2, alt = alt),
+            row3,
+            langBottomRow(lang, flat, email)
+        )
+    }
+
+    // Symbol page 1 matched to WP photos: @#$%&*()-\ row,
+    // page-arrow row ! ; : " ? ' _ , abc/emoji/comma/space/./enter.
+    // Standard symbols audit (1.1.7): / and = on page 1 (slash
+    // one tap from &123), backslash/pipe/plus/underscore page 2.
+    // Every standard symbol reachable in <= 2 taps, no duplicates
+    // across pages except bottom-row comma/period.
+    val symbols: List<List<KeyDef>> = listOf(
+        "1234567890".map { KeyDef(it.toString(), it.toString()) },
+        listOf("@", "#", "$", "%", "&", "*", "(", ")", "-", "/")
+            .map { KeyDef(it, it,
+                longPress = when (it) {
+                    "/" -> "\\|"
+                    "-" -> "_–—"
+                    "$" -> "€£¥₹"
+                    else -> null
+                }) },
+        listOf(KeyDef("→", SYM2, 1.5f)) +
+            listOf("!", ";", ":", "\"", "?", "'", "=").map { KeyDef(it, it) } +
+            listOf(KeyDef("⌫", BACK, 1.5f)),
+        bottomRow("abc", ABC)
+    )
+
+    /** Email/URL bottom slot: .com key, long-press .org/.edu/.net. */
+    val dotComKey = KeyDef(".com", DOTCOM, 1.0f, longPress = ".org .edu .net")
+
+    /** Alpha rows with the ENG/emoji slot swapped for .com (email/URL). */
+    fun alphaEmail(flat: Boolean): List<List<KeyDef>> {
+        val base = if (flat) alphaFlat else alpha
+        val bottom = base.last().map {
+            if (it.code == ENG || it.code == EMOJI) dotComKey else it
+        }
+        return base.dropLast(1) + listOf(bottom)
+    }
+
+    val symbols2: List<List<KeyDef>> = listOf(
+        listOf("~", "`", "|", "•", "√", "π", "÷", "×", "_", "Δ")
+            .map { KeyDef(it, it,
+                longPress = if (it == "°") null else null) },
+        listOf("£", "¥", "€", "¢", "^", "°", "{", "}", "[", "]")
+            .map { KeyDef(it, it,
+                longPress = when (it) {
+                    "°" -> "℃℉°C°F"
+                    "€" -> "₽₿"
+                    else -> null
+                }) },
+        listOf(KeyDef("123", SYM, 1f)) +
+            listOf("\\", "©", "®", "™", "✓", "<", ">", "+")
+                .map { KeyDef(it, it) } +
+            listOf(KeyDef("⌫", BACK, 1f)),
+        bottomRow("abc", ABC)
+    )
+
+    /** Every standard symbol, for reachability tests/README. */
+    val standardSymbols: List<String> = listOf(
+        "/", "\\", "|", "~", "`", "^", "_", "=", "+", "<", ">",
+        "[", "]", "{", "}", "(", ")", ";", ":", "'", "\"", ",", ".",
+        "?", "!", "@", "#", "$", "%", "&", "*", "-")
+
+    // Symbol pages per stock pics: abc / emoji / comma / space /
+    // period / enter (ENG is on the letter page).
+    val symbolsFlat: List<List<KeyDef>> =
+        symbols.dropLast(1) + listOf(bottomRow("abc", ABC))
+    val symbols2Flat: List<List<KeyDef>> =
+        symbols2.dropLast(1) + listOf(bottomRow("abc", ABC))
+
+    val numberPad: List<List<KeyDef>> = listOf(
+        listOf("1", "2", "3").map { KeyDef(it, it) } + KeyDef("⌫", BACK),
+        listOf("4", "5", "6", "-").map { KeyDef(it, it) },
+        listOf("7", "8", "9", ".").map { KeyDef(it, it) },
+        listOf(KeyDef(",", ","), KeyDef("0", "0"), KeyDef("space", SPACE), KeyDef("", ENTER))
+    )
+
+    // Number row (on by default, 1.1.1): long-press gives symbols.
+    val numberRow: List<KeyDef> = numberRowFor(KbLanguage.EN)
+
+    /**
+     * Number-row long-press symbols per language (1.1.7): French
+     * AZERTY digit-row symbols & é " ' ( - è _ ç à, Spanish/German/
+     * Portuguese/Italian physical-row sets, English !@#$%^&*().
+     */
+    fun numberRowFor(lang: KbLanguage): List<KeyDef> {
+        val syms = when (lang) {
+            KbLanguage.FR -> "&é\"'(-è_çà"
+            KbLanguage.ES -> "!\"·$%&/()="
+            KbLanguage.DE -> "!\"§$%&/()="
+            KbLanguage.PT -> "!\"#$%&/()="
+            KbLanguage.IT -> "!\"£$%&/()="
+            KbLanguage.SV -> "!\"#$%&/()="
+            KbLanguage.TR -> "!'+^%&/()="
+            else -> "!@#$%^&*()"
+        }
+        return "1234567890".mapIndexed { i, ch ->
+            KeyDef(ch.toString(), ch.toString(),
+                longPress = syms[i].toString())
+        }
+    }
+
+    // Full PC mode rows (original): function row + bottom row with
+    // Ctrl / Alt / CRONCH key / arrows. Codes route to real
+    // KeyEvents in the service; CRONCH key opens settings.
+    const val PC_ESC = "PC_ESC"
+    const val PC_CTRL = "PC_CTRL"
+    const val PC_ALT = "PC_ALT"
+    const val PC_WIN = "PC_WIN"
+    const val PC_LEFT = "PC_LEFT"
+    const val PC_RIGHT = "PC_RIGHT"
+    fun pcFunctionRow(): List<KeyDef> =
+        listOf(KeyDef("Esc", PC_ESC, 10f / 14f)) +
+            (1..12).map { KeyDef("F$it", "PC_F$it", 10f / 14f) } +
+            listOf(KeyDef("Del", "PC_DEL", 10f / 14f))
+    fun pcBottomRow(lang: KbLanguage): List<KeyDef> = listOf(
+        KeyDef("Ctrl", PC_CTRL, 1f),
+        KeyDef("Alt", PC_ALT, 1f),
+        KeyDef("🐔", PC_WIN, 1f),
+        KeyDef(",", ",", 0.75f, longPress = commaLongPress(lang)),
+        KeyDef(lang.displayName, SPACE, 2.75f),
+        KeyDef(".", ".", 0.75f, longPress = periodLongPress(lang)),
+        KeyDef("←", PC_LEFT, 0.75f),
+        KeyDef("→", PC_RIGHT, 0.75f),
+        KeyDef("", ENTER, 1.25f)
+    )
+    /** PC alpha rows: function + number + letters + PC bottom. */
+    fun pcRows(lang: KbLanguage): List<List<KeyDef>> {
+        val base = alphaFor(lang, flat = true)
+        return listOf(pcFunctionRow(), numberRowFor(lang)) +
+            base.dropLast(1) + listOf(pcBottomRow(lang))
+    }
+
+}
+
+/** Auto-capitalize: start of field, after newline, or after sentence end + space. */
+fun shouldAutoCap(textBefore: String?): Boolean {
+    if (textBefore.isNullOrEmpty()) return true
+    val t = textBefore
+    if (t.endsWith("\n")) return true
+    val trimmed = t.trimEnd(' ', '\t')
+    if (trimmed.isEmpty()) return true
+    val last = trimmed.last()
+    if (last == '.' || last == '!' || last == '?') {
+        // Only once a space (or field start) separates sentences, like WP.
+        return t.length > trimmed.length
+    }
+    return false
+}
+
+/** Current word (letters + apostrophe) immediately before the cursor. */
+/**
+ * Stale composing check (1.1.11, Kyle video): tap a misspelled
+ * earlier word while the last typed word is still composing.
+ * The tracker must not edit the old composing region: backspace
+ * deleted the t in "front" instead of acting on tapped
+ * "lapyop". Composing is live only while it sits immediately
+ * before the cursor.
+ */
+fun composingLive(composing: String, textBefore: String): Boolean =
+    composing.isNotEmpty() && textBefore.endsWith(composing)
+
+/** Selection moved outside the editor's composing region. */
+fun selectionOutsideComposing(selStart: Int, selEnd: Int,
+                              candStart: Int, candEnd: Int): Boolean =
+    candStart >= 0 && candEnd >= candStart &&
+        (selStart < candStart || selEnd > candEnd)
+
+enum class BackspaceTarget { COMPOSING, SELECTION, SURROUNDING }
+fun backspaceTarget(composing: String, textBefore: String,
+                    hasSelection: Boolean): BackspaceTarget = when {
+    composingLive(composing, textBefore) -> BackspaceTarget.COMPOSING
+    hasSelection -> BackspaceTarget.SELECTION
+    else -> BackspaceTarget.SURROUNDING
+}
+
+fun currentWord(textBefore: String?): String {
+    if (textBefore.isNullOrEmpty()) return ""
+    var i = textBefore.length
+    while (i > 0) {
+        val c = textBefore[i - 1]
+        if (c.isLetter() || c == '\'') i-- else break
+    }
+    return textBefore.substring(i)
+}
+
+/** Long-press spacebar cursor drag: whole steps in an accumulated pixel drag. */
+fun dragSteps(accumulatedPx: Float, stepPx: Float): Int {
+    if (stepPx <= 0f) return 0
+    return (accumulatedPx / stepPx).toInt() // truncates toward zero
+}
+
+fun editDistanceAtMostOne(a: String, b: String): Boolean {
+    if (a == b) return true
+    val la = a.length; val lb = b.length
+    if (kotlin.math.abs(la - lb) > 1) return false
+    if (la == lb) {
+        var diff = 0; var first = -1; var second = -1
+        for (i in 0 until la) if (a[i] != b[i]) {
+            diff++; if (first < 0) first = i else second = i
+            if (diff > 2) return false
+        }
+        if (diff == 1) return true
+        // adjacent transposition, e.g. "teh" -> "the"
+        return diff == 2 && second == first + 1 &&
+            a[first] == b[second] && a[second] == b[first]
+    }
+    val short = if (la < lb) a else b
+    val long = if (la < lb) b else a
+    var i = 0; var j = 0; var skipped = false
+    while (i < short.length && j < long.length) {
+        if (short[i] == long[j]) { i++; j++ }
+        else {
+            if (skipped) return false
+            skipped = true; j++
+        }
+    }
+    return true
+}
+
+/** Autocorrect behavior. Default is SUGGEST: manual choose, never force. */
+enum class AutocorrectMode(val id: String) {
+    OFF("off"), SUGGEST("suggest"), AUTOFIX("autofix");
+    companion object {
+        fun fromId(id: String?): AutocorrectMode =
+            values().firstOrNull { it.id == id } ?: SUGGEST
+    }
+}
+
+enum class SpaceAction { KEEP_ORIGINAL, APPLY_FIX }
+
+/** What pressing space does to a word that has a correction candidate. */
+fun spaceAction(mode: AutocorrectMode, hasCorrection: Boolean): SpaceAction =
+    if (mode == AutocorrectMode.AUTOFIX && hasCorrection) SpaceAction.APPLY_FIX
+    else SpaceAction.KEEP_ORIGINAL
+
+/** QWERTY adjacency for weighted substitution cost. */
+object KeyboardAdjacency {
+    private val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
+    private val pos = HashMap<Char, Pair<Int, Int>>()
+    init {
+        rows.forEachIndexed { r, row -> row.forEachIndexed { c, ch -> pos[ch] = r to c } }
+    }
+    fun adjacent(a: Char, b: Char): Boolean {
+        if (a == b) return true
+        val pa = pos[a] ?: return false
+        val pb = pos[b] ?: return false
+        return kotlin.math.abs(pa.first - pb.first) <= 1 &&
+            kotlin.math.abs(pa.second - pb.second) <= 1
+    }
+}
+
+/**
+ * Weighted edit distance: adjacent-key substitution and transposition
+ * are cheap (common typos), other substitutions and insert/delete cost 1,
+ * dropping a doubled letter is cheap.
+ */
+fun weightedEditDistance(a: String, b: String): Double {
+    // Rolling rows (1.1.11): same DP and costs, no 2D array
+    // allocation per correction candidate.
+    val la = a.length; val lb = b.length
+    var prev2 = DoubleArray(lb + 1)
+    var prev = DoubleArray(lb + 1) { it.toDouble() }
+    var cur = DoubleArray(lb + 1)
+    for (i in 1..la) {
+        cur[0] = i.toDouble()
+        for (j in 1..lb) {
+            val subCost = when {
+                a[i - 1] == b[j - 1] -> 0.0
+                KeyboardAdjacency.adjacent(a[i - 1], b[j - 1]) -> 0.5
+                else -> 1.0
+            }
+            var best = minOf(
+                prev[j] + 1.0,          // deletion
+                cur[j - 1] + 1.0,       // insertion
+                prev[j - 1] + subCost   // substitution / match
+            )
+            // transposition, e.g. teh -> the, recieve -> receive
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                best = minOf(best, prev2[j - 2] + 0.4)
+            }
+            // doubled letter typed once or extra: adress -> address shape
+            if (i > 1 && a[i - 1] == a[i - 2]) best = minOf(best, prev[j] + 0.5)
+            if (j > 1 && b[j - 1] == b[j - 2]) best = minOf(best, cur[j - 1] + 0.5)
+            cur[j] = best
+        }
+        val tmp = prev2; prev2 = prev; prev = cur; cur = tmp
+    }
+    return if (la == 0) lb.toDouble() else prev[lb]
+}
+
+fun applyCase(original: String, candidate: String): String = when {
+    original.length > 1 && original.all { !it.isLetter() || it.isUpperCase() } ->
+        candidate.uppercase()
+    original.firstOrNull()?.isUpperCase() == true ->
+        candidate.replaceFirstChar { it.uppercaseChar() }
+    else -> candidate
+}
+
+/**
+ * Suggestion strip brain. Word list is in frequency order (most common
+ * first) and ranking uses that order. Completions + corrections merge
+ * without duplicates. Corrections are offered, never forced: the caller
+ * decides by AutocorrectMode. The strip shows suggestions only; there
+ * is no keep/original slot (Kyle, 1.1.1) — space keeps the typed word.
+ */
+/**
+ * Extended dictionary tier as a sorted byte blob (1.1.7, 1M entries
+ * Modern): entries sorted by lowercase form, stored as one UTF-8
+ * blob + IntArray offsets (~12 MB RAM for ~975k entries vs ~150 MB
+ * of String/HashSet/Pair objects). Binary-search contains/prefix,
+ * capped correction scans. Canonical case (proper nouns) is kept
+ * in the blob; comparisons are case-insensitive. Pure logic.
+ */
+class ExtendedLexicon private constructor(
+    private val blob: ByteArray,
+    private val offsets: IntArray
+) {
+    val size: Int get() = offsets.size - 1
+    /** Approximate RAM: blob bytes + offset table. */
+    val memoryBytes: Int get() = blob.size + offsets.size * 4
+
+    private fun lowerAt(i: Int): String =
+        String(blob, offsets[i], offsets[i + 1] - offsets[i],
+            Charsets.UTF_8).lowercase()
+
+    fun wordAt(i: Int): String =
+        String(blob, offsets[i], offsets[i + 1] - offsets[i],
+            Charsets.UTF_8)
+
+    /** First index whose lowercase form is >= [key]. */
+    private fun lowerBound(key: String): Int {
+        var lo = 0; var hi = size
+        while (lo < hi) {
+            val mid = (lo + hi) / 2
+            if (lowerAt(mid) < key) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
+    fun contains(wordLower: String): Boolean {
+        if (size == 0) return false
+        val i = lowerBound(wordLower)
+        return i < size && lowerAt(i) == wordLower
+    }
+
+    /**
+     * Prefix completions in alphabetical order, canonical case.
+     * Scan capped so a short/common prefix never walks the tier.
+     */
+    fun prefixMatches(prefixLower: String, limit: Int,
+                      accept: (String) -> Boolean = { true },
+                      scanCap: Int = 20_000): List<String> {
+        if (size == 0 || limit <= 0) return emptyList()
+        val out = ArrayList<String>(limit)
+        var i = lowerBound(prefixLower)
+        var scanned = 0
+        while (i < size && scanned < scanCap && out.size < limit) {
+            val lower = lowerAt(i)
+            if (!lower.startsWith(prefixLower)) break
+            scanned++; i++
+            if (lower.length > prefixLower.length) {
+                val w = wordAt(i - 1)
+                if (accept(w)) out.add(w)
+            }
+        }
+        return out
+    }
+
+    /**
+     * Correction candidates: entries starting with any of
+     * [firstChars] whose length is in [minLen]..[maxLen], total
+     * scan capped. Alphabetical within each first-letter range.
+     */
+    fun candidates(firstChars: Collection<Char>, minLen: Int,
+                   maxLen: Int, cap: Int = 600): List<String> {
+        // Distributed across first letters (1.1.11): the old
+        // alphabetical fill spent the whole cap on the first
+        // neighbor letter, so an s-word only searched a-words,
+        // and gathered 12,000 to keep 600. Round-robin quotas
+        // per letter, cap is the real cap.
+        if (size == 0 || cap <= 0) return emptyList()
+        val chars = firstChars.distinct()
+        if (chars.isEmpty()) return emptyList()
+        val quota = maxOf(1, (cap + chars.size - 1) / chars.size)
+        val perChar = chars.map { ArrayList<String>() }
+        val index = IntArray(chars.size) { lowerBound(chars[it].toString()) }
+        val done = BooleanArray(chars.size)
+        fun fill(ci: Int, want: Int) {
+            val c = chars[ci]
+            while (!done[ci] && perChar[ci].size < want) {
+                val i = index[ci]
+                if (i >= size) { done[ci] = true; break }
+                val lower = lowerAt(i)
+                if (lower.isEmpty() || lower.first() != c) {
+                    done[ci] = true; break
+                }
+                index[ci] = i + 1
+                if (lower.length in minLen..maxLen)
+                    perChar[ci].add(wordAt(i))
+            }
+        }
+        for (ci in chars.indices) fill(ci, quota)
+        var total = perChar.sumOf { it.size }
+        var round = quota
+        while (total < cap && done.any { !it }) {
+            round += quota
+            for (ci in chars.indices) {
+                val before = perChar[ci].size
+                fill(ci, minOf(round, before + (cap - total)))
+                total += perChar[ci].size - before
+                if (total >= cap) break
+            }
+        }
+        val out = ArrayList<String>(minOf(cap, total))
+        var row = 0
+        while (out.size < cap) {
+            var added = false
+            for (ci in chars.indices) {
+                if (row < perChar[ci].size && out.size < cap) {
+                    out.add(perChar[ci][row]); added = true
+                }
+            }
+            if (!added) break
+            row++
+        }
+        return out
+    }
+
+    companion object {
+        /**
+         * Prebuilt blob (1.1.11): sorted entries + big-endian
+         * int offsets generated at build time, so process start
+         * skips sorting/encoding ~2M words. Same contents and
+         * order as build() on the same entries.
+         */
+        fun fromBytes(blob: ByteArray, offsetsBytes: ByteArray):
+            ExtendedLexicon {
+            val n = offsetsBytes.size / 4
+            val offsets = IntArray(n)
+            for (i in 0 until n) {
+                val o = i * 4
+                offsets[i] = ((offsetsBytes[o].toInt() and 0xFF) shl 24) or
+                    ((offsetsBytes[o + 1].toInt() and 0xFF) shl 16) or
+                    ((offsetsBytes[o + 2].toInt() and 0xFF) shl 8) or
+                    (offsetsBytes[o + 3].toInt() and 0xFF)
+            }
+            return ExtendedLexicon(blob, offsets)
+        }
+
+        fun build(entries: List<String>): ExtendedLexicon {
+            val sorted = entries.filter { it.isNotBlank() }
+                .sortedBy { it.lowercase() }
+            val deduped = ArrayList<String>(sorted.size)
+            var lastLower: String? = null
+            for (e in sorted) {
+                val l = e.lowercase()
+                if (l != lastLower) { deduped.add(e); lastLower = l }
+            }
+            var total = 0
+            val encoded = deduped.map {
+                it.toByteArray(Charsets.UTF_8).also { b -> total += b.size }
+            }
+            val blob = ByteArray(total)
+            val offsets = IntArray(deduped.size + 1)
+            var pos = 0
+            for ((i, b) in encoded.withIndex()) {
+                offsets[i] = pos
+                b.copyInto(blob, pos); pos += b.size
+            }
+            offsets[deduped.size] = pos
+            return ExtendedLexicon(blob, offsets)
+        }
+    }
+}
+
+class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
+               swipeHeadCap: Int = FREQ_TIER,
+               prebuiltExtended: ExtendedLexicon? = null) {
+    /**
+     * Frequency tier: the first [FREQ_TIER] entries are common words
+     * and rank highest, kept as plain strings. Everything past the
+     * tier (Modern: ~975k of the 1M dictionary) lives in the sorted
+     * byte-blob [ExtendedLexicon] and only surfaces on longer/exact
+     * prefixes and capped near-length correction scans, so everyday
+     * suggestions stay clean and RAM stays sane. Loaded once in the
+     * background; input list is not retained.
+     */
+    val freqTier: Int
+    private val freqWords: List<String>
+    private val swipeHead: List<String>
+    private val extended: ExtendedLexicon
+    val size: Int get() = freqWords.size + extended.size
+    /** Extended-tier RAM estimate, for reports/tests. */
+    val extendedMemoryBytes: Int get() = extended.memoryBytes
+    val extendedSize: Int get() = extended.size
+    /** Common-tier words. Extended-tier entries include corpus typos
+     *  (teh), so only freq-tier membership blocks corrections. */
+    private val freqSet: Set<String>
+    /** Very common words earn an exact-match strip slot (the/and/you);
+     *  obscure exact prefixes (hel) do not crowd out completions. */
+    private val topSet: Set<String>
+    private val freqByFirst: Map<Char, List<Pair<Int, String>>>
+
+    init {
+        val cleaned = words.map { it.trim() }.filter { it.isNotEmpty() }
+        freqTier = minOf(freqTierSize, cleaned.size)
+        val freq = ArrayList<String>(freqTier)
+        val seenFreq = HashSet<String>()
+        for (w in cleaned.take(freqTier)) {
+            val l = w.lowercase()
+            if (seenFreq.add(l)) freq.add(l)
+        }
+        freqWords = freq
+        freqSet = seenFreq
+        topSet = freq.take(3000).toHashSet()
+        freqByFirst = freq.withIndex()
+            .groupBy({ it.value.first() }, { it.index to it.value })
+        val seenSwipe = HashSet<String>()
+        swipeHead = cleaned.take(swipeHeadCap).map { it.lowercase() }
+            .filter { seenSwipe.add(it) }
+        extended = prebuiltExtended ?: ExtendedLexicon.build(
+            cleaned.drop(freqTier).filter { it.lowercase() !in seenFreq })
+    }
+
+    fun contains(word: String): Boolean {
+        val l = word.lowercase()
+        return l in freqSet || extended.contains(l)
+    }
+
+    /**
+     * Swipe candidate pool: frequency tier with rank (Modern's
+     * extended 200k tier stays out of glide decoding — shape
+     * scoring over corpus typos hurts more than it helps, and
+     * Legacy ships this same tier). Other languages: whole list.
+     */
+    val swipePool: List<Pair<String, Int>> by lazy {
+        // Head 60k in frequency order (never the full 2M tier):
+        // language packs rank everyday words lower (fr bonjour
+        // ~49k), and decode buckets by first/last letter so
+        // 60k stays fast.
+        swipeHead.mapIndexed { i, w ->
+            w to if (i <= FREQ_TIER) i
+                else FREQ_TIER + (i - FREQ_TIER) / 3
+        }
+    }
+
+    companion object {
+        const val FREQ_TIER = 25_025
+        val contractions: Map<String, String> = mapOf(
+            "dont" to "don't", "cant" to "can't", "wont" to "won't",
+            "im" to "I'm", "ive" to "I've", "ill" to "I'll", "id" to "I'd",
+            "isnt" to "isn't", "didnt" to "didn't", "doesnt" to "doesn't",
+            "havent" to "haven't", "hasnt" to "hasn't", "couldnt" to "couldn't",
+            "wouldnt" to "wouldn't", "shouldnt" to "shouldn't",
+            "thats" to "that's", "whats" to "what's", "youre" to "you're",
+            "theyre" to "they're", "weve" to "we've", "youve" to "you've",
+            "aint" to "ain't", "gonna" to "going to", "wanna" to "want to"
+        )
+    }
+
+    private fun hasInternalCaps(word: String): Boolean =
+        word.drop(1).any { it.isUpperCase() } &&
+            !word.all { !it.isLetter() || it.isUpperCase() }
+
+    /**
+     * Ranked correction candidates for a typed word, best first, with
+     * capitalization preserved. Empty for known words, learned words,
+     * short words, internal-caps names, and gibberish with no near match.
+     */
+    fun corrections(
+        wordRaw: String,
+        learned: Set<String> = emptySet(),
+        limit: Int = 3,
+        allowOffensive: Boolean = true,
+        allowSlang: Boolean = true,
+        allowTech: Boolean = true,
+        allowSlurs: Boolean = false
+    ): List<String> {
+        val word = wordRaw.lowercase()
+        if (word.length < 2) return emptyList()
+        if (!word.all { it.isLetter() || it == '\'' || it == '_' }) return emptyList()
+        if (hasInternalCaps(wordRaw)) return emptyList()
+        if (word in learned) return emptyList()
+        // Typed profanity/tech/slang is never "corrected" away.
+        if (Profanity.isProfane(word)) return emptyList()
+        if (allowTech && TechDict.isTech(word)) return emptyList()
+        if (allowSlang && Slang.isSlang(word)) return emptyList()
+        val out = ArrayList<String>()
+        // Other keyboards: "Did you mean crunch?" Us: "No. He meant CRONCH."
+        if (word == "crunch" || word == "cronc") out.add("CRONCH")
+        contractions[word]?.let { out.add(applyCase(wordRaw, it)) }
+        if (allowTech) TechDict.aliases[word]?.let {
+            if (it !in out) out.add(it)
+        }
+        if (word in freqSet && out.isEmpty()) return emptyList()
+        if (word.length < 3) return out.take(limit)
+        val threshold = if (word.length <= 3) 1.0 else 1.6
+        val scored = ArrayList<Pair<Double, String>>()
+        val bucketChars = ('a'..'z').filter {
+            it == word.first() || KeyboardAdjacency.adjacent(it, word.first())
+        }
+        // Frequency tier always; extended tier only near-length on
+        // longer words, so correction search stays fast and clean.
+        val extendedPool = if (word.length >= 5)
+            extended.candidates(bucketChars, word.length - 1,
+                word.length + 1, cap = 600).map { freqTier to it }
+        else emptyList()
+        val pool: List<Pair<Int, String>> =
+            bucketChars.flatMap { freqByFirst[it].orEmpty() } + extendedPool +
+            (if (allowOffensive) Profanity.singleWords
+                .filter { it !in freqSet &&
+                    Profanity.predictionAllowed(it, true, allowSlurs) }
+                .map { freqTier / 20 to it } else emptyList()) +
+            (if (allowSlang) Slang.singleWords.filter { it !in freqSet }
+                .map { freqTier / 8 to it } else emptyList()) +
+            (if (allowTech) TechDict.singleTerms.filter { it.lowercase() !in freqSet }
+                .map { freqTier / 8 to it } else emptyList())
+        for ((idx, w) in pool) {
+            val wl = w.lowercase()
+            if (wl == word) continue
+            if (kotlin.math.abs(wl.length - word.length) > 2) continue
+            if (wl.first() != word.first() &&
+                !KeyboardAdjacency.adjacent(wl.first(), word.first())) continue
+            if (!Profanity.predictionAllowed(wl, allowOffensive, allowSlurs)) continue
+            val dist = weightedEditDistance(word, wl)
+            if (dist <= threshold) {
+                val effIdx = when {
+                    wl in Profanity.set -> freqTier / 20
+                    idx >= freqTier -> freqTier
+                    else -> idx
+                }
+                val freqBonus = 0.3 * (1.0 - effIdx.toDouble() / maxOf(1, freqTier))
+                // Canonical-case tech terms keep their case.
+                val shown = if (allowTech) TechDict.canonical(wl) ?: w else w
+                scored.add((dist - freqBonus) to shown)
+            }
+        }
+        scored.sortBy { it.first }
+        for ((_, w) in scored) {
+            val cased = if (TechDict.isTech(w) && w != w.lowercase()) w
+                else applyCase(wordRaw, w)
+            if (cased !in out && cased.lowercase() != word) out.add(cased)
+            if (out.size >= limit) break
+        }
+        return out.take(limit)
+    }
+
+    /** Confidence for auto-fix: only a very close top candidate qualifies. */
+    fun confidentCorrection(
+        wordRaw: String,
+        learned: Set<String> = emptySet(),
+        allowOffensive: Boolean = true,
+        allowSlang: Boolean = true,
+        allowTech: Boolean = true,
+        allowSlurs: Boolean = false
+    ): String? {
+        // CRONCH is offered, never forced, even in auto-fix mode.
+        if (wordRaw.lowercase() == "crunch" || wordRaw.lowercase() == "cronc")
+            return null
+        // Tech/slang/profanity exact words are never auto-fixed away.
+        val w0 = wordRaw.lowercase()
+        if (Profanity.isProfane(w0)) return null
+        if (allowTech && TechDict.isTech(w0)) return null
+        if (allowSlang && Slang.isSlang(w0)) return null
+        val top = corrections(wordRaw, learned, 1, allowOffensive,
+            allowSlang, allowTech, allowSlurs).firstOrNull() ?: return null
+        val word = wordRaw.lowercase()
+        if (contractions.containsKey(word)) return top
+        return if (weightedEditDistance(word, top.lowercase()) <= 1.0) top else null
+    }
+
+    fun suggest(prefixRaw: String, limit: Int = 3): List<String> =
+        suggest(prefixRaw, emptySet(), emptyList(), limit)
+
+    /**
+     * Strip suggestions while typing: learned first, exact canonical
+     * tech/slang, frequency-tier completions, slang/tech/profanity
+     * completions, extended-tier completions on longer prefixes,
+     * then corrections as filler. Manual tap only, never forced.
+     * The original typed word is never a strip entry (exact canonical
+     * forms like HyperOS/TWRP are, so Kyle can tap the right case).
+     */
+    fun suggest(
+        prefixRaw: String,
+        learned: Set<String>,
+        learnedOrdered: List<String>,
+        limit: Int = 3,
+        allowOffensive: Boolean = true,
+        allowSlang: Boolean = true,
+        allowTech: Boolean = true,
+        allowSlurs: Boolean = false
+    ): List<String> {
+        val prefix = prefixRaw.lowercase()
+        if (prefix.isEmpty() || limit <= 0) return emptyList()
+        val out = ArrayList<String>(limit)
+        fun add(w: String) {
+            // Offensive toggle off filters profanity from every
+            // source, including dictionary entries themselves.
+            if (!Profanity.predictionAllowed(w, allowOffensive, allowSlurs)) return
+            if (out.size < limit && w.isNotBlank() &&
+                out.none { it.equals(w, ignoreCase = true) }) out.add(w)
+        }
+        for (w in learnedOrdered) {
+            if (w.length > prefix.length && w.startsWith(prefix)) add(w)
+        }
+        // Exact canonical forms first: twrp -> TWRP, hyperos -> HyperOS.
+        if (allowTech) TechDict.canonical(prefix)?.let { add(it) }
+        if (allowTech) TechDict.aliases[prefix]?.let { add(it) }
+        if (prefix in topSet && prefix.length >= 2) add(prefix)
+        // Strong profanity/slang prefix matches rank before general
+        // completions (fuc -> fuck), capped so normal typing stays
+        // clean. Manual tap only, never forced.
+        if (allowOffensive && prefix.length >= 3) {
+            var added = 0
+            for (w in Profanity.singleWords) {
+                if (out.size >= limit || added >= if (limit <= 3) 1 else 2) break
+                if (w.length >= prefix.length && w.startsWith(prefix)) {
+                    add(w); added++
+                }
+            }
+        }
+        if (prefix.length >= 4) {
+            for (w in Profanity.legitCompletions(prefix)) add(w)
+        }
+        if (allowSlang && prefix.length >= 3) {
+            if (Slang.isSlang(prefix)) add(prefix)
+            var added = 0
+            for (w in Slang.singleWords) {
+                if (out.size >= limit || added >= 2) break
+                if (w.length > prefix.length && w.length - prefix.length <= 3 &&
+                    w.startsWith(prefix)) { add(w); added++ }
+            }
+        }
+        if (prefix.startsWith("crun") || prefix == "cronc") add("CRONCH")
+        // Frequency-tier completions (common words rank highest).
+        for ((_, w) in freqByFirst[prefix.first()].orEmpty()) {
+            if (out.size >= limit) break
+            if (w.length > prefix.length && w.startsWith(prefix)) add(w)
+        }
+        if (allowTech) {
+            for (w in TechDict.completions(prefix, 4)) add(w)
+        }
+        // Extended 1M tier: longer prefixes only, binary-search
+        // prefix range in the blob, profanity/slur gating in add().
+        if (prefix.length >= 4 && out.size < limit) {
+            // Shorter completions first so legit short words
+            // (niggle) are not buried by alphabetical variants.
+            val cands = extended.prefixMatches(prefix, limit * 12)
+                .sortedWith(compareBy(
+                    { if (Profanity.isLegitException(it)) 0 else 1 },
+                    { it.length }, { it }))
+            for (w in cands) { if (out.size >= limit) break; add(w) }
+        }
+        if (out.size < limit) {
+            for (c in corrections(prefixRaw, learned, limit, allowOffensive,
+                allowSlang, allowTech, allowSlurs)) {
+                if (c.lowercase() != prefix) add(c)
+            }
+        }
+        return out
+    }
+
+    /** Legacy single correction, now capitalization-preserving. */
+    fun correction(wordRaw: String): String? =
+        corrections(wordRaw, emptySet(), 1).firstOrNull()
+}
+
+object Accents {
+    // Full Windows Phone accent set (WP8/WP10M names, original values
+    // approximating the documented theme colors). Blue is default so
+    // the cursor nub is blue out of the box; nub follows accent.
+    val all: List<Pair<String, Int>> = listOf(
+        "blue" to 0xFF0078D7.toInt(),
+        "lime" to 0xFFA4C400.toInt(),
+        "green" to 0xFF60A917.toInt(),
+        "emerald" to 0xFF008A00.toInt(),
+        "teal" to 0xFF00ABA9.toInt(),
+        "cyan" to 0xFF1BA1E2.toInt(),
+        "cobalt" to 0xFF0050EF.toInt(),
+        "indigo" to 0xFF6A00FF.toInt(),
+        "violet" to 0xFFAA00FF.toInt(),
+        "magenta" to 0xFFD80073.toInt(),
+        "pink" to 0xFFE3008C.toInt(),
+        "crimson" to 0xFFA20025.toInt(),
+        "red" to 0xFFE51400.toInt(),
+        "orange" to 0xFFFA6800.toInt(),
+        "amber" to 0xFFF0A30A.toInt(),
+        "yellow" to 0xFFE3C800.toInt(),
+        "brown" to 0xFF825A2C.toInt(),
+        "olive" to 0xFF6D8764.toInt(),
+        "steel" to 0xFF647687.toInt(),
+        "mauve" to 0xFF76608A.toInt(),
+        "taupe" to 0xFF87794E.toInt(),
+        "purple" to 0xFF744DA9.toInt(),
+        // Extended hue families (original values), 72 total.
+        "sky" to 0xFF4FC3F7.toInt(), "azure" to 0xFF2196F3.toInt(),
+        "navy" to 0xFF1A237E.toInt(), "denim" to 0xFF3F51B5.toInt(),
+        "periwinkle" to 0xFF8E9AAF.toInt(), "lavender" to 0xFFB39DDB.toInt(),
+        "lilac" to 0xFFCE93D8.toInt(), "orchid" to 0xFFBA68C8.toInt(),
+        "plum" to 0xFF8E24AA.toInt(), "grape" to 0xFF6A1B9A.toInt(),
+        "wine" to 0xFF880E4F.toInt(), "raspberry" to 0xFFC2185B.toInt(),
+        "rose" to 0xFFF06292.toInt(), "blush" to 0xFFF8BBD0.toInt(),
+        "coral" to 0xFFFF7043.toInt(), "salmon" to 0xFFFF8A65.toInt(),
+        "peach" to 0xFFFFAB91.toInt(), "apricot" to 0xFFFFCC80.toInt(),
+        "gold" to 0xFFFFC107.toInt(), "honey" to 0xFFFFB300.toInt(),
+        "lemon" to 0xFFFFF176.toInt(), "chartreuse" to 0xFFC0CA33.toInt(),
+        "mint" to 0xFF80CBC4.toInt(), "seafoam" to 0xFFA7FFEB.toInt(),
+        "jade" to 0xFF00897B.toInt(), "forest" to 0xFF2E7D32.toInt(),
+        "moss" to 0xFF558B2F.toInt(), "sage" to 0xFF9CAF88.toInt(),
+        "turquoise" to 0xFF26A69A.toInt(), "aqua" to 0xFF00BCD4.toInt(),
+        "ice" to 0xFFB2EBF2.toInt(), "slate" to 0xFF546E7A.toInt(),
+        "graphite" to 0xFF37474F.toInt(), "silver" to 0xFFB0BEC5.toInt(),
+        "pearl" to 0xFFECEFF1.toInt(), "sand" to 0xFFD7CCC8.toInt(),
+        "clay" to 0xFFA1887F.toInt(), "copper" to 0xFFB87333.toInt(),
+        "bronze" to 0xFF8C6A3F.toInt(), "chocolate" to 0xFF5D4037.toInt(),
+        "coffee" to 0xFF4E342E.toInt(), "bubblegum" to 0xFFFF80AB.toInt(),
+        "hot pink" to 0xFFFF4081.toInt(), "neon green" to 0xFF00E676.toInt(),
+        "electric blue" to 0xFF2979FF.toInt(),
+        "ultraviolet" to 0xFF651FFF.toInt(),
+        "strawberry" to 0xFFE91E63.toInt(),
+        "ranch green" to 0xFF43A047.toInt(),
+        "moai grey" to 0xFF757575.toInt(),
+        "cronch purple" to 0xFF9C27B0.toInt()
+    )
+    val default: Int = all[0].second
+
+    /** Gradient accent preset pairs (Modern/Material enter/nub). */
+    val gradientPairs: List<Pair<String, Pair<Int, Int>>> = listOf(
+        "Blue Violet" to (0xFF0078D7.toInt() to 0xFFAA00FF.toInt()),
+        "Pink Orange" to (0xFFE3008C.toInt() to 0xFFFA6800.toInt()),
+        "Teal Lime" to (0xFF00ABA9.toInt() to 0xFFA4C400.toInt()),
+        "Strawberry Cream" to (0xFFE91E63.toInt() to 0xFFFFAB91.toInt()),
+        "Midnight Sky" to (0xFF1A237E.toInt() to 0xFF4FC3F7.toInt()),
+        "Ranch Gold" to (0xFF2E7D32.toInt() to 0xFFFFC107.toInt()),
+        "Moai Pearl" to (0xFF424242.toInt() to 0xFFB0BEC5.toInt()),
+        "Cronch" to (0xFF744DA9.toInt() to 0xFFE3008C.toInt())
+    )
+}
+
+/** Parse #RRGGBB / RRGGBB / #AARRGGBB custom accent. Null if bad. */
+fun parseHexColor(text: String): Int? {
+    val t = text.trim().removePrefix("#")
+    if (t.length != 6 && t.length != 8) return null
+    val v = t.toLongOrNull(16) ?: return null
+    return if (t.length == 6) (0xFF000000L or v).toInt() else v.toInt()
+}
+
+/** Tonal palette from a seed color: 5 shades dark to light. */
+fun tonalPalette(seed: Int): List<Int> {
+    fun mix(c: Int, target: Int, f: Double): Int {
+        fun ch(shift: Int): Int {
+            val a = (c shr shift) and 0xFF
+            val b = (target shr shift) and 0xFF
+            return (a + (b - a) * f).toInt().coerceIn(0, 255)
+        }
+        return (0xFF shl 24) or (ch(16) shl 16) or
+            (ch(8) shl 8) or ch(0)
+    }
+    return listOf(
+        mix(seed, 0xFF000000.toInt(), 0.55),
+        mix(seed, 0xFF000000.toInt(), 0.28),
+        seed,
+        mix(seed, 0xFFFFFFFF.toInt(), 0.35),
+        mix(seed, 0xFFFFFFFF.toInt(), 0.65))
+}
+
+/** Accent readable on a background (contrast >= 3 for large UI). */
+fun accentReadable(accent: Int, bg: Int): Boolean =
+    contrastRatio(accent, bg) >= 3.0
+
+/** Setup flow: picker only lists enabled IMEs, so enable must come first. */
+enum class SetupStep { ENABLE, SELECT, DONE }
+
+fun setupStep(enabled: Boolean, isDefault: Boolean): SetupStep = when {
+    !enabled -> SetupStep.ENABLE
+    isDefault -> SetupStep.DONE
+    else -> SetupStep.SELECT
+}
+
+/** DEFAULT_INPUT_METHOD value looks like "com.example/.Service" or with full class. */
+fun isOurImeId(id: String?, pkg: String): Boolean =
+    !id.isNullOrEmpty() && id.startsWith("$pkg/")
+
+fun isEnabledInList(enabledIds: List<String>, pkg: String): Boolean =
+    enabledIds.any { isOurImeId(it, pkg) }
+
+
+/** Keyboard + settings-app themes. Blue is the WP10M look Kyle asked for. */
+enum class KbTheme(val id: String) {
+    BLUE("blue"), DARK("dark"), LIGHT("light"), MATERIAL("material"),
+    CONTRAST("contrast"), MIDNIGHT("midnight"),
+    STRAWBERRY("strawberry"), RANCH("ranch"), MOAI("moai"),
+    KITTY("kitty"), OLED("oled");
+    companion object {
+        fun fromId(id: String?): KbTheme = values().firstOrNull { it.id == id } ?: BLUE
+    }
+}
+
+/** CRONCH-lore themes, gated by CRONCH Mode (1.1.11). */
+val KbTheme.isCronch: Boolean get() = this in listOf(
+    KbTheme.STRAWBERRY, KbTheme.RANCH, KbTheme.MOAI, KbTheme.KITTY)
+
+fun themeLabel(theme: KbTheme): String = when (theme) {
+    KbTheme.BLUE -> "WP Blue"; KbTheme.DARK -> "WP Dark"
+    KbTheme.LIGHT -> "WP Light"; KbTheme.MATERIAL -> "Material You"
+    KbTheme.CONTRAST -> "High Contrast"; KbTheme.MIDNIGHT -> "Midnight"
+    KbTheme.STRAWBERRY -> "Strawberry Coquette"
+    KbTheme.RANCH -> "Alpine Ranch"; KbTheme.MOAI -> "Moai Stone"
+    KbTheme.KITTY -> "Hello Kitty Pink"; KbTheme.OLED -> "Modern OLED"
+}
+
+/**
+ * Theme picker contents. CRONCH Mode on: every theme. Off:
+ * normal themes only, CRONCH themes hidden. Material You is
+ * Modern only. Picker order matches settings.
+ */
+fun themesForMode(cronchMode: Boolean, modern: Boolean): List<KbTheme> {
+    val all = listOf(KbTheme.BLUE, KbTheme.DARK, KbTheme.LIGHT,
+        KbTheme.CONTRAST, KbTheme.MIDNIGHT, KbTheme.STRAWBERRY,
+        KbTheme.RANCH, KbTheme.MOAI, KbTheme.KITTY, KbTheme.OLED) +
+        if (modern) listOf(KbTheme.MATERIAL) else emptyList()
+    return if (cronchMode) all else all.filter { !it.isCronch }
+}
+
+/**
+ * Theme after a CRONCH Mode change. Turning off while a CRONCH
+ * theme is active falls back to the last normal theme, else
+ * WP Blue. Turning on never forces a theme change.
+ */
+fun themeAfterCronchMode(current: KbTheme, cronchMode: Boolean,
+                         lastNormal: KbTheme?): KbTheme =
+    if (cronchMode || !current.isCronch) current
+    else if (lastNormal != null && !lastNormal.isCronch) lastNormal
+    else KbTheme.BLUE
+
+/**
+ * One-time blue migration decision, pure for tests.
+ * Returns (themeId, accentIsBlue, migratedFlag) after applying the rule:
+ * not yet migrated -> blue theme + blue accent + flag set, whatever was
+ * there before. Already migrated -> keep the user's current choices.
+ */
+/**
+ * Theme resolution: Material You needs Android 12+ (SDK 31) dynamic
+ * color. Below that it falls back to WP blue. Pure for tests.
+ */
+/** WCAG contrast ratio between two ARGB colors, pure for tests. */
+fun contrastRatio(fg: Int, bg: Int): Double {
+    fun lum(c: Int): Double {
+        fun ch(v: Int): Double {
+            val x = v / 255.0
+            return if (x <= 0.03928) x / 12.92
+            else Math.pow((x + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * ch((c shr 16) and 0xFF) +
+            0.7152 * ch((c shr 8) and 0xFF) +
+            0.0722 * ch(c and 0xFF)
+    }
+    val a = lum(fg); val b = lum(bg)
+    return (maxOf(a, b) + 0.05) / (minOf(a, b) + 0.05)
+}
+
+/**
+ * Age-friendly presets (1.1.7): Simple for new/older users (big
+ * keys and text, number row, suggest-only, slang/offensive off,
+ * swipe + nub on, voice prominent in strip), Standard everyday
+ * defaults, Power full modern (tech/slang on, full toolbar).
+ * No preset ever enables the Unfiltered dictionary (opt-in only,
+ * off by default) or forced autocorrect. Applying a preset sets
+ * the underlying
+ * toggles visibly; changing any afterwards reads as Custom.
+ */
+enum class KbPreset { SIMPLE, STANDARD, POWER, CUSTOM }
+
+data class PresetSettings(
+    val heightPct: Int, val labelPct: Int, val keyHeightIdx: Int,
+    val stripDp: Int, val toolbar: Boolean, val numberRow: Boolean,
+    val autocorrect: AutocorrectMode, val slang: Boolean,
+    val tech: Boolean, val unfiltered: Boolean,
+    val swipe: Boolean, val nub: Boolean
+)
+
+fun presetSettings(preset: KbPreset): PresetSettings = when (preset) {
+    KbPreset.SIMPLE -> PresetSettings(120, 125, 2, 48, true, true,
+        AutocorrectMode.SUGGEST, slang = false, tech = false,
+        unfiltered = false, swipe = true, nub = true)
+    KbPreset.POWER -> PresetSettings(100, 100, 1, 44, true, true,
+        AutocorrectMode.SUGGEST, slang = true, tech = true,
+        unfiltered = false, swipe = true, nub = true)
+    else -> PresetSettings(100, 100, 1, 40, true, true,
+        AutocorrectMode.SUGGEST, slang = true, tech = true,
+        unfiltered = false, swipe = true, nub = true)
+}
+
+/** Which preset current settings match, else CUSTOM (diverged). */
+fun presetFor(settings: PresetSettings): KbPreset =
+    listOf(KbPreset.SIMPLE, KbPreset.STANDARD, KbPreset.POWER)
+        .firstOrNull { presetSettings(it) == settings } ?: KbPreset.CUSTOM
+
+fun resolveTheme(theme: KbTheme, sdkInt: Int): KbTheme =
+    if (theme == KbTheme.MATERIAL && sdkInt < 31) KbTheme.BLUE else theme
+
+/**
+ * Accent resolution, pure for tests: WP themes always use the chosen
+ * accent (purple stays purple everywhere, sliders included); Material
+ * You uses the dynamic palette color for the current light/dark mode,
+ * falling back to the chosen accent below Android 12.
+ */
+fun accentForTheme(theme: KbTheme, sdkInt: Int, chosenAccent: Int,
+                   dynamicLight: Int, dynamicDark: Int,
+                   isLight: Boolean): Int =
+    if (resolveTheme(theme, sdkInt) == KbTheme.MATERIAL)
+        if (isLight) dynamicLight else dynamicDark
+    else chosenAccent
+
+/** Keyboard style: WP flat square keys vs Material rounded tonal keys. */
+enum class KbStyle(val id: String) {
+    WP("wp"), MATERIAL("material"), MODERN("modern");
+    companion object {
+        fun fromId(id: String?): KbStyle = values().firstOrNull { it.id == id } ?: WP
+    }
+}
+
+fun styleCornerRadiusDp(style: KbStyle): Float = when (style) {
+    KbStyle.MATERIAL -> 14f // M3 expressive rounded keys
+    KbStyle.MODERN -> 10f   // Modern 2026 floating card keys
+    KbStyle.WP -> 0f        // Flat/Microsoft era square keys
+}
+/** Floating-card margin dp by style (Modern/Material float). */
+fun styleFloatMarginDp(style: KbStyle): Float = when (style) {
+    KbStyle.MODERN -> 6f
+    KbStyle.MATERIAL -> 4f
+    KbStyle.WP -> 0f
+}
+
+/**
+ * One-time number-row migration (Kyle 1.1.1: "Add number row"):
+ * existing installs get it turned on once, then the toggle sticks.
+ * Returns (numberRowOn, migratedFlag).
+ */
+fun numRowMigration(current: Boolean, migrated: Boolean): Pair<Boolean, Boolean> =
+    if (!migrated) true to true else current to true
+
+fun blueMigration(currentThemeId: String?, migrated: Boolean): Triple<String, Boolean, Boolean> =
+    if (!migrated) Triple(KbTheme.BLUE.id, true, true)
+    else Triple(KbTheme.fromId(currentThemeId).id, false, true)
+
+/** Enter-key presentation from EditorInfo action ints (no Android import). */
+enum class EnterKind { RETURN, SEARCH, SEND, DONE, GO, NEXT, PREV }
+fun enterKind(action: Int, multiline: Boolean): EnterKind = when {
+    multiline -> EnterKind.RETURN
+    action == 3 -> EnterKind.SEARCH   // IME_ACTION_SEARCH
+    action == 4 -> EnterKind.SEND     // IME_ACTION_SEND
+    action == 6 -> EnterKind.DONE     // IME_ACTION_DONE
+    action == 2 -> EnterKind.GO       // IME_ACTION_GO
+    action == 5 -> EnterKind.NEXT     // IME_ACTION_NEXT
+    action == 7 -> EnterKind.PREV     // IME_ACTION_PREVIOUS
+    else -> EnterKind.RETURN
+}
+
+/**
+ * Cursor drag step scale by drag speed (steps/sec): slow drag is
+ * 1:1 precise, fast drag shrinks the effective step so the cursor
+ * accelerates. No dead zone: scale is 1.0 at rest/slow and eases
+ * down continuously. (1.1.5 latency tuning: the old curve only
+ * shrank the step when one move event jumped >2 steps, which
+ * coalesced touch events almost never do.)
+ */
+fun cursorStepScale(stepsPerSec: Float): Float = when {
+    stepsPerSec <= 8f -> 1f
+    stepsPerSec >= 60f -> 0.38f
+    else -> 1f - (stepsPerSec - 8f) / 52f * 0.62f
+}
+
+/**
+ * Blue cursor nub drag accumulator. Feed movement deltas plus
+ * drag speed; get whole character steps (x) and line steps (y).
+ * Base steps are small (view passes 9dp x / 16dp y at 100% cursor
+ * speed) so the first character lands almost immediately once
+ * engaged; velocity scaling accelerates fast drags.
+ */
+class CursorPad(private val stepXPx: Float, private val stepYPx: Float) {
+    private var accX = 0f
+    private var accY = 0f
+    fun reset() { accX = 0f; accY = 0f }
+    /** Returns (charSteps, lineSteps) earned by this delta. */
+    fun feed(dx: Float, dy: Float,
+             stepsPerSec: Float = 0f): Pair<Int, Int> {
+        accX += dx; accY += dy
+        val scale = cursorStepScale(stepsPerSec)
+        val effX = stepXPx * scale
+        val effY = stepYPx * scale
+        val sx = dragSteps(accX, effX)
+        val sy = dragSteps(accY, effY)
+        accX -= sx * effX
+        accY -= sy * effY
+        return sx to sy
+    }
+}
+
+/** Is a touch inside the nub's grab circle? Pure hit-test for tests. */
+fun nubHit(x: Float, y: Float, cx: Float, cy: Float, grabRadius: Float): Boolean {
+    val dx = x - cx; val dy = y - cy
+    return dx * dx + dy * dy <= grabRadius * grabRadius
+}
+
+/**
+ * Nub default position, from Kyle's WP reference photo (1.1.1): a
+ * SMALL accent dot with a pale halo, low-left at the z / x / comma
+ * junction — the boundary between the shift row and the bottom row,
+ * about a quarter of the way across. NOT the center. Shift row is
+ * shift(1.5) + z x c v b n m + back(1.5) = 10 units, so the z/x
+ * boundary sits at 2.5/10 = 0.25 of the width; the dot sits just
+ * right of it, over the comma key's left edge, like the photo.
+ * keysTop is the top of the first row, numberRowH the extra
+ * number-row height (0 when off), rowH one letter-row height.
+ */
+const val NUB_DEFAULT_FX = 0.26f
+const val NUB_DEFAULT_FY = 0.75f
+
+/** Which side the fixed nub anchors to. It never moves from there. */
+enum class NubSide(val id: String) {
+    LEFT("left"), RIGHT("right");
+    companion object {
+        fun fromId(id: String?): NubSide =
+            values().firstOrNull { it.id == id } ?: LEFT
+    }
+}
+
+/** Anchor fraction across the key area: left photo spot, or mirrored
+ *  right spot by the delete key (m / period / enter junction). */
+fun nubAnchorFx(side: NubSide): Float = when (side) {
+    NubSide.LEFT -> NUB_DEFAULT_FX
+    NubSide.RIGHT -> 1f - NUB_DEFAULT_FX
+}
+
+/**
+ * Fixed nub anchor (1.1.2): the nub does NOT move or follow the
+ * finger. Dragging from it moves the text cursor; the dot stays at
+ * this anchor. Left = z/x/comma junction per Kyle's photo. Right =
+ * mirrored junction by the delete key. Y is the boundary under the
+ * shift row either way.
+ */
+fun nubAnchor(side: NubSide, contentX: Float, contentW: Float,
+              keysTop: Float, rowH: Float,
+              numberRowH: Float): Pair<Float, Float> =
+    (contentX + contentW * nubAnchorFx(side)) to
+        (keysTop + numberRowH + rowH * 3f)
+
+fun nubDefaultAnchor(contentX: Float, contentW: Float, keysTop: Float,
+                     rowH: Float, numberRowH: Float): Pair<Float, Float> =
+    nubAnchor(NubSide.LEFT, contentX, contentW, keysTop, rowH, numberRowH)
+
+/**
+ * 1.1.2 migration, pure: 1.1.1 stored a movable nub position
+ * (nub_fx/nub_fy). That was wrong — clear it once and start at the
+ * Left anchor unless a side was already chosen. Returns
+ * (side to use, clear legacy position keys, mark migrated).
+ */
+fun nubFixedMigration(storedSide: String?, hasLegacyPos: Boolean,
+                      migrated: Boolean): Triple<NubSide, Boolean, Boolean> {
+    val side = NubSide.fromId(storedSide)
+    if (migrated) return Triple(side, false, false)
+    return Triple(side, hasLegacyPos, true)
+}
+
+/** Tap vs drag: movement past the threshold starts a nub drag. */
+fun nubDragStarted(dx: Float, dy: Float, thresholdPx: Float): Boolean =
+    kotlin.math.abs(dx) > thresholdPx || kotlin.math.abs(dy) > thresholdPx
+
+// ---------- WP grid alignment (1.1.2) ----------
+
+/**
+ * Uniform WP key grid: every letter/symbol row lives on 10 units.
+ * Q/number rows: 10 keys x 1 unit, flush edges. A row: 9 keys x 1
+ * unit centered with a half-unit margin each side (staggered, same
+ * key width as Q row — not stretched). Z row: shift 1.5 + 7 letters
+ * + backspace 1.5 = 10. Bottom: 1.5+1+0.75+4.5+0.75+1.5 = 10.
+ */
+const val GRID_UNITS = 10f
+
+/** Leading offset in units so a row sits on the 10-unit grid. */
+fun gridOffsetUnits(rowWeightSum: Float): Float =
+    maxOf(0f, (GRID_UNITS - rowWeightSum) / 2f)
+
+/** Units a row may occupy after its grid offset (A row: 9). */
+fun gridAvailableUnits(rowWeightSum: Float): Float =
+    GRID_UNITS - 2f * gridOffsetUnits(rowWeightSum)
+
+/**
+ * Row renormalization for per-key width overrides: effective weight
+ * = base weight x width%, then scaled so the row total is exactly
+ * the available grid units. Keyboard can never overflow; widening
+ * one key narrows its row-mates. No overrides = exact WP grid.
+ */
+fun renormalizedUnits(weights: List<Float>, widthPcts: List<Int>,
+                      availableUnits: Float): List<Float> {
+    if (weights.isEmpty()) return emptyList()
+    val eff = weights.mapIndexed { i, w ->
+        w * KeyOverride.clampWidth(widthPcts.getOrElse(i) { 100 }) / 100f
+    }
+    val total = eff.sum()
+    if (total <= 0f) return weights.map { availableUnits / weights.size }
+    return eff.map { it * availableUnits / total }
+}
+
+// ---------- Per-key adjustments (1.1.2 Keys editor) ----------
+
+/** One key's size overrides, percent of its WP-grid size. */
+data class KeyOverride(val widthPct: Int = 100, val heightPct: Int = 100,
+                       val labelPct: Int = 100) {
+    val isDefault: Boolean
+        get() = widthPct == 100 && heightPct == 100 && labelPct == 100
+    fun clamped(): KeyOverride = KeyOverride(
+        clampWidth(widthPct), clampHeight(heightPct), clampLabel(labelPct))
+    companion object {
+        const val WIDTH_MIN = 70; const val WIDTH_MAX = 150
+        const val HEIGHT_MIN = 70; const val HEIGHT_MAX = 130
+        const val LABEL_MIN = 70; const val LABEL_MAX = 150
+        fun clampWidth(v: Int) = v.coerceIn(WIDTH_MIN, WIDTH_MAX)
+        fun clampHeight(v: Int) = v.coerceIn(HEIGHT_MIN, HEIGHT_MAX)
+        fun clampLabel(v: Int) = v.coerceIn(LABEL_MIN, LABEL_MAX)
+    }
+}
+
+/**
+ * Override storage, local prefs string: "code|w|h|l;code|w|h|l".
+ * Only non-default keys are stored. Codes with | or ; (symbol-page
+ * keys) are not editable and are skipped on encode/decode.
+ */
+object KeyOverrides {
+    fun encode(map: Map<String, KeyOverride>): String =
+        map.entries.filter { !it.value.isDefault && '|' !in it.key && ';' !in it.key }
+            .sortedBy { it.key }
+            .joinToString(";") { (k, v) ->
+                val c = v.clamped(); "$k|${c.widthPct}|${c.heightPct}|${c.labelPct}"
+            }
+
+    fun decode(s: String?): Map<String, KeyOverride> {
+        if (s.isNullOrBlank()) return emptyMap()
+        val out = LinkedHashMap<String, KeyOverride>()
+        for (part in s.split(';')) {
+            val f = part.split('|')
+            if (f.size != 4 || f[0].isEmpty()) continue
+            val w = f[1].toIntOrNull() ?: continue
+            val h = f[2].toIntOrNull() ?: continue
+            val l = f[3].toIntOrNull() ?: continue
+            val ov = KeyOverride(w, h, l).clamped()
+            if (!ov.isDefault) out[f[0]] = ov
+        }
+        return out
+    }
+
+    /** Set or clear one key. Default values remove the entry. */
+    fun with(map: Map<String, KeyOverride>, code: String,
+             ov: KeyOverride): Map<String, KeyOverride> {
+        val out = LinkedHashMap(map)
+        if (ov.isDefault) out.remove(code) else out[code] = ov.clamped()
+        return out
+    }
+}
+
+/** Row height overrides, percent. Row ids: number/top/home/z/bottom. */
+object RowHeights {
+    val IDS = listOf("number", "top", "home", "z", "bottom")
+    const val MIN = 70; const val MAX = 130
+    fun clamp(v: Int) = v.coerceIn(MIN, MAX)
+    fun encode(map: Map<String, Int>): String =
+        IDS.filter { (map[it] ?: 100) != 100 }
+            .joinToString(";") { "$it:${clamp(map[it]!!)}" }
+    fun decode(s: String?): Map<String, Int> {
+        if (s.isNullOrBlank()) return emptyMap()
+        val out = LinkedHashMap<String, Int>()
+        for (part in s.split(';')) {
+            val f = part.split(':')
+            if (f.size != 2 || f[0] !in IDS) continue
+            val v = f[1].toIntOrNull() ?: continue
+            val c = clamp(v)
+            if (c != 100) out[f[0]] = c
+        }
+        return out
+    }
+    fun with(map: Map<String, Int>, id: String, pct: Int): Map<String, Int> {
+        val out = LinkedHashMap(map)
+        if (clamp(pct) == 100) out.remove(id) else out[id] = clamp(pct)
+        return out
+    }
+    /** Row id for an alpha-page row index (number row shifts ids). */
+    fun alphaRowId(index: Int, numberRowOn: Boolean): String {
+        val i = if (numberRowOn) index else index + 1
+        return IDS.getOrElse(i) { "bottom" }
+    }
+}
+
+// ---------- Cursor drag must never close the keyboard ----------
+
+enum class CursorDragEnd { UP, CANCEL }
+
+/**
+ * Cursor-drag state (nub or hold-space). Ending a drag — release,
+ * cancel, fast downward fling, anything — never hides the keyboard.
+ * The view consumes every touch and asks the parent not to
+ * intercept, so system swipe-to-dismiss cannot steal the drag.
+ */
+class CursorDragState {
+    var active: Boolean = false
+        private set
+    fun start() { active = true }
+    /** Returns whether to hide the keyboard. Always false. */
+    fun end(kind: CursorDragEnd): Boolean {
+        active = false
+        return false
+    }
+}
+
+/**
+ * Strip model (1.1.1): suggestions only, no keep/original slot.
+ * Corrections first, then completions, deduped case-insensitively,
+ * capped. Space keeping the typed word is spaceAction's job, not a
+ * strip entry.
+ */
+fun stripSuggestions(corrections: List<String>, completions: List<String>,
+                     typedWord: String = "", limit: Int = 3): List<String> {
+    val out = ArrayList<String>(limit)
+    for (w in corrections + completions) {
+        if (out.size >= limit) break
+        if (w.isBlank() || w.equals(typedWord, ignoreCase = true)) continue
+        if (out.none { it.equals(w, ignoreCase = true) }) out.add(w)
+    }
+    return out
+}
+
+/** One-handed layout math: content width + left offset for a mode. */
+fun oneHandGeometry(totalWidth: Float, mode: Int): Pair<Float, Float> = when (mode) {
+    1 -> (totalWidth * 0.82f) to 0f                 // anchored left
+    2 -> (totalWidth * 0.82f) to (totalWidth * 0.18f) // anchored right
+    else -> totalWidth to 0f
+}
+
+// ---------- Clipboard history (local only, pure logic) ----------
+
+data class ClipEntry(val text: String, val pinned: Boolean, val ts: Long)
+
+/** Escaped serialization; callable on a snapshot off the UI thread. */
+fun encodeClipEntries(entries: List<ClipEntry>): String =
+    entries.joinToString("\u0002") { e ->
+        (if (e.pinned) "1" else "0") + "\u0001" + e.ts + "\u0001" +
+            e.text.replace("\\", "\\\\")
+                .replace("\u0001", "\\a").replace("\u0002", "\\b")
+    }
+
+/**
+ * Clipboard history: newest first, deduped, capped. Pinned entries sit
+ * on top, survive clear, and are never evicted by the cap. Stored text
+ * is capped per clip so one huge copy cannot bloat app storage.
+ */
+class ClipboardHistory(
+    private val cap: Int = 30,
+    val maxClipChars: Int = 10_000
+) {
+    private val entries = ArrayList<ClipEntry>()
+
+    fun add(raw: String?, nowMs: Long): Boolean {
+        val text = raw?.take(maxClipChars) ?: return false
+        if (text.isBlank()) return false
+        val existing = entries.firstOrNull { it.text == text }
+        if (existing != null) {
+            entries.remove(existing)
+            entries.add(0, existing.copy(ts = nowMs))
+        } else {
+            entries.add(0, ClipEntry(text, pinned = false, ts = nowMs))
+        }
+        // Evict oldest unpinned beyond cap; pinned are never evicted.
+        while (entries.size > cap) {
+            val idx = entries.indexOfLast { !it.pinned }
+            if (idx < 0) break
+            entries.removeAt(idx)
+        }
+        return true
+    }
+
+    fun togglePin(text: String): Boolean {
+        val i = entries.indexOfFirst { it.text == text }
+        if (i < 0) return false
+        entries[i] = entries[i].copy(pinned = !entries[i].pinned)
+        return true
+    }
+
+    fun delete(text: String): Boolean = entries.removeAll { it.text == text }
+
+    /** Clears unpinned history. Pinned clips stay. */
+    fun clearHistory() { entries.removeAll { !it.pinned } }
+
+    /** Pinned first (newest first), then the rest (newest first). */
+    fun ordered(): List<ClipEntry> =
+        entries.filter { it.pinned } + entries.filter { !it.pinned }
+
+    val size: Int get() = entries.size
+    fun isEmpty(): Boolean = entries.isEmpty()
+
+    // Simple escaped serialization for SharedPreferences. No JSON dep.
+    fun encode(): String = encodeClipEntries(entries)
+
+    companion object {
+        fun decode(s: String?): ClipboardHistory {
+            val h = ClipboardHistory()
+            if (s.isNullOrEmpty()) return h
+            for (part in s.split("\u0002")) {
+                val f = part.split("\u0001", limit = 3)
+                if (f.size < 3) continue
+                // Single-pass unescape: chained replaces would misread
+                // an escaped backslash followed by a/b.
+                val sb = StringBuilder()
+                var i = 0
+                val raw = f[2]
+                while (i < raw.length) {
+                    if (raw[i] == '\\' && i + 1 < raw.length) {
+                        when (raw[i + 1]) {
+                            '\\' -> { sb.append('\\'); i += 2 }
+                            'a' -> { sb.append('\u0001'); i += 2 }
+                            'b' -> { sb.append('\u0002'); i += 2 }
+                            else -> { sb.append(raw[i]); i++ }
+                        }
+                    } else { sb.append(raw[i]); i++ }
+                }
+                val text = sb.toString().take(h.maxClipChars)
+                if (text.isNotBlank()) {
+                    h.entries.add(ClipEntry(text, f[0] == "1", f[1].toLongOrNull() ?: 0L))
+                }
+            }
+            return h
+        }
+    }
+}
+
+// ---------- Learned words (local only, pure logic) ----------
+
+/**
+ * Words Kyle actually types. A word is learned after repeat use
+ * (2 commits) or immediately via long-press add. Learned words are
+ * suggested and exempt from autocorrect. Capped, clearable.
+ */
+class LearnedWords(private val cap: Int = 500) {
+    private val counts = LinkedHashMap<String, Int>()
+    // Cached learned() (1.1.11): filter+sort ran twice per
+    // keystroke in updateSuggestions. Invalidated on change.
+    private var learnedCache: List<String>? = null
+
+    private fun clean(word: String): String? {
+        val w = word.lowercase().trim()
+        if (w.length < 2 || w.length > 24) return null
+        if (!w.all { it.isLetter() || it == '\'' }) return null
+        return w
+    }
+
+    /** Count one committed use. Returns true if the word is now learned. */
+    fun observe(word: String): Boolean {
+        val w = clean(word) ?: return false
+        counts[w] = (counts[w] ?: 0) + 1
+        learnedCache = null
+        trim()
+        return isLearned(w)
+    }
+
+    fun addNow(word: String): Boolean {
+        val w = clean(word) ?: return false
+        counts[w] = maxOf(counts[w] ?: 0, 2)
+        learnedCache = null
+        trim()
+        return true
+    }
+
+    fun isLearned(word: String): Boolean = (counts[word.lowercase()] ?: 0) >= 2
+
+    fun learned(): List<String> = learnedCache ?: counts.entries
+        .filter { it.value >= 2 }
+        .sortedByDescending { it.value }.map { it.key }
+        .also { learnedCache = it }
+
+    fun suggest(prefixRaw: String, limit: Int = 3): List<String> {
+        val prefix = prefixRaw.lowercase()
+        if (prefix.isEmpty()) return emptyList()
+        return learned().filter { it.length > prefix.length && it.startsWith(prefix) }
+            .take(limit)
+    }
+
+    fun clear() { counts.clear(); learnedCache = null }
+    val learnedCount: Int get() = counts.values.count { it >= 2 }
+
+    private fun trim() {
+        while (counts.size > cap) {
+            val victim = counts.entries.minByOrNull { it.value }?.key ?: break
+            counts.remove(victim)
+        }
+    }
+
+    fun encode(): String = counts.entries.joinToString("\n") { "${it.key}\t${it.value}" }
+
+    companion object {
+        fun decode(s: String?): LearnedWords {
+            val l = LearnedWords()
+            if (s.isNullOrEmpty()) return l
+            for (line in s.split("\n")) {
+                val f = line.split("\t")
+                if (f.size == 2) {
+                    val n = f[1].toIntOrNull() ?: continue
+                    if (f[0].isNotBlank() && n > 0) l.counts[f[0]] = n
+                }
+            }
+            return l
+        }
+    }
+}
+
+/** Recent emojis: newest first, deduped, capped. */
+fun pushRecentEmoji(recent: List<String>, emoji: String, cap: Int = 32): List<String> =
+    (listOf(emoji) + recent.filter { it != emoji }).take(cap)
+
+
+/** Common profanity, gated by Unfiltered dictionary (off by default). */
+/**
+ * Emoji suggestions: typed keyword -> emoji for the strip end.
+ * Exact match (case-insensitive), plus unambiguous prefix of 3+
+ * letters. Original small map of common words; glyphs come from the
+ * system emoji font. Kyle: crunch -> chicken.
+ */
+object EmojiKeywords {
+    val map: Map<String, String> = mapOf(
+        "chicken" to "🐔", "cronch" to "🐔", "crunch" to "🐔", "hen" to "🐔",
+        "rooster" to "🐓", "egg" to "🥚", "eggs" to "🥚", "chick" to "🐤",
+        "fire" to "🔥", "hot" to "🔥", "lit" to "🔥", "flame" to "🔥",
+        "love" to "❤️", "heart" to "❤️", "kiss" to "💋", "lips" to "💋",
+        "pizza" to "🍕", "beer" to "🍺", "coffee" to "☕", "tea" to "🍵",
+        "cat" to "🐱", "kitty" to "🎀", "dog" to "🐶", "puppy" to "🐶",
+        "money" to "💵", "cash" to "💵", "dollar" to "💵", "rich" to "🤑",
+        "glitter" to "✨", "sparkle" to "✨", "sparkles" to "✨", "shine" to "✨",
+        "bow" to "🎀", "pink" to "🎀", "cute" to "🥰", "pretty" to "💅",
+        "phone" to "📱", "car" to "🚗", "music" to "🎵", "song" to "🎵",
+        "game" to "🎮", "gaming" to "🎮", "sleep" to "😴", "tired" to "😴",
+        "happy" to "😊", "sad" to "😢", "cry" to "😭", "laugh" to "😂",
+        "lol" to "😂", "funny" to "😂", "angry" to "😡", "mad" to "😡",
+        "cool" to "😎", "wow" to "😮", "think" to "🤔", "shrug" to "🤷",
+        "wave" to "👋", "hello" to "👋", "hi" to "👋", "bye" to "👋",
+        "thanks" to "🙏", "please" to "🙏", "pray" to "🙏", "yes" to "👍",
+        "no" to "👎", "ok" to "👌", "good" to "👍", "bad" to "👎",
+        "star" to "⭐", "moon" to "🌙", "sun" to "☀️", "rain" to "🌧️",
+        "snow" to "❄️", "cloud" to "☁️", "rainbow" to "🌈", "flower" to "🌸",
+        "rose" to "🌹", "tree" to "🌳", "leaf" to "🍃", "earth" to "🌍",
+        "world" to "🌍", "ocean" to "🌊", "beach" to "🏖️", "party" to "🎉",
+        "birthday" to "🎂", "cake" to "🎂", "gift" to "🎁", "balloon" to "🎈",
+        "burger" to "🍔", "fries" to "🍟", "taco" to "🌮", "sushi" to "🍣",
+        "apple" to "🍎", "banana" to "🍌", "strawberry" to "🍓", "cherry" to "🍒",
+        "peach" to "🍑", "watermelon" to "🍉", "lemon" to "🍋", "orange" to "🍊",
+        "wine" to "🍷", "whiskey" to "🥃", "milk" to "🥛", "water" to "💧",
+        "fish" to "🐟", "bird" to "🐦", "pig" to "🐷",
+        "cow" to "🐮", "horse" to "🐴", "bear" to "🐻", "panda" to "🐼",
+        "frog" to "🐸", "snake" to "🐍", "turtle" to "🐢", "butterfly" to "🦋",
+        "bee" to "🐝", "ant" to "🐜", "spider" to "🕷️", "crab" to "🦀",
+        "soccer" to "⚽", "basketball" to "🏀", "football" to "🏈", "baseball" to "⚾",
+        "tennis" to "🎾", "golf" to "⛳", "trophy" to "🏆", "medal" to "🏅",
+        "plane" to "✈️", "train" to "🚆", "bike" to "🚲", "boat" to "⛵",
+        "house" to "🏠", "home" to "🏠", "school" to "🏫", "work" to "💼",
+        "book" to "📚", "pencil" to "✏️", "camera" to "📷", "photo" to "📸",
+        "computer" to "💻", "keyboard" to "⌨️", "robot" to "🤖", "alien" to "👽",
+        "ghost" to "👻", "skull" to "💀", "devil" to "😈", "angel" to "😇",
+        "crown" to "👑", "queen" to "👑", "king" to "👑", "diamond" to "💎",
+        "ring" to "💍", "dress" to "👗", "shoes" to "👠", "hat" to "🎩",
+        "glasses" to "👓", "watch" to "⌚", "key" to "🔑", "lock" to "🔒",
+        "bomb" to "💣", "gun" to "🔫", "knife" to "🔪", "hammer" to "🔨",
+        "wrench" to "🔧", "gear" to "⚙️", "battery" to "🔋", "bulb" to "💡",
+        "idea" to "💡", "bell" to "🔔", "ball" to "⚽",
+        "guitar" to "🎸", "piano" to "🎹", "drums" to "🥁", "mic" to "🎤",
+        "movie" to "🎬", "tv" to "📺", "radio" to "📻", "headphones" to "🎧",
+        "winter" to "❄️", "summer" to "☀️", "spring" to "🌸", "fall" to "🍂",
+        "night" to "🌙", "morning" to "🌅", "breakfast" to "🍳",
+        "lunch" to "🥪", "dinner" to "🍽️", "snack" to "🍿", "popcorn" to "🍿",
+        "candy" to "🍬", "chocolate" to "🍫", "cookie" to "🍪", "donut" to "🍩",
+        "icecream" to "🍦", "honey" to "🍯", "cheese" to "🧀", "bread" to "🍞",
+        "bacon" to "🥓", "steak" to "🥩", "shrimp" to "🍤", "penguin" to "🐧", "owl" to "🦉", "eagle" to "🦅", "duck" to "🦆",
+        "wolf" to "🐺", "fox" to "🦊", "lion" to "🦁", "tiger" to "🐯",
+        "monkey" to "🐵", "elephant" to "🐘", "whale" to "🐳", "shark" to "🦈",
+        "octopus" to "🐙", "snail" to "🐌", "ladybug" to "🐞", "worm" to "🪱",
+        "wink" to "😉", "smile" to "😊", "grin" to "😁",
+        "sleepy" to "🥱", "sick" to "🤒", "mask" to "😷", "clown" to "🤡",
+        "poop" to "💩", "eyes" to "👀", "eye" to "👁️", "brain" to "🧠",
+        "muscle" to "💪", "strong" to "💪", "flex" to "💪", "clap" to "👏",
+        "point" to "👉", "peace" to "✌️", "rock" to "🤘", "metal" to "🤘",
+        "check" to "✅", "cross" to "❌", "warning" to "⚠️", "stop" to "🛑",
+        "question" to "❓", "exclaim" to "❗", "hundred" to "💯", "perfect" to "💯",
+        "rocket" to "🚀", "space" to "🚀", "planet" to "🪐", "comet" to "☄️",
+        "moai" to "🗿", "slay" to "💅", "coop" to "🐔", "farm" to "🚜",
+        "truck" to "🛻", "tesla" to "🚗", "gas" to "⛽", "road" to "🛣️"
+    )
+
+    /** Emoji for a typed word, or empty. Toggle/field checks are caller's. */
+    fun suggestions(word: String, enabled: Boolean): List<String> {
+        if (!enabled || word.isEmpty()) return emptyList()
+        val w = word.lowercase()
+        map[w]?.let { return listOf(it) }
+        if (w.length >= 3) {
+            val hits = map.keys.filter { it.startsWith(w) }
+            if (hits.size == 1) return listOf(map.getValue(hits[0]))
+        }
+        return emptyList()
+    }
+}
+
+/**
+ * Poultry Prediction Engine™ (Kyle's order). Local mappings only,
+ * no network, no logging. Typed keyword -> strip entries, CRONCH
+ * first, then emoji or phrase. Manual tap only: space always keeps
+ * the typed word, and these never auto-apply in auto-fix mode.
+ * Exact word match, case-insensitive (plus the listed chikrn typo).
+ * Chinese keywords match when the current word contains them.
+ */
+object CronchEngine {
+    private val map: Map<String, List<String>> = mapOf(
+        "crunch" to listOf("CRONCH", "🐔"),
+        "crunchy" to listOf("CRONCH", "🐔"),
+        "cronch" to listOf("CRONCH", "🐔"),
+        "doritos" to listOf("CRONCH", "Alpine Ranch"),
+        "dorito" to listOf("CRONCH", "Alpine Ranch"),
+        "chips" to listOf("CRONCH", "Alpine Ranch"),
+        "crisps" to listOf("CRONCH", "Alpine Ranch"),
+        "chicken" to listOf("CRONCH", "🐔"),
+        "chikrn" to listOf("CRONCH", "🐔"),
+        "poultry" to listOf("CRONCH", "🐔"),
+        "moai" to listOf("CRONCH", "🗿"),
+        "stone" to listOf("CRONCH", "🗿"),
+        "rock" to listOf("CRONCH", "🗿"),
+        "penguin" to listOf("CRONCH", "🐧"),
+        "waddle" to listOf("CRONCH", "🐧"),
+        "crab" to listOf("CRONCH", "🦀"),
+        "crabcakes" to listOf("CRONCH", "🦀"),
+        "lobster" to listOf("CRONCH", "🦞"),
+        "shrimp" to listOf("CRONCH", "🦞"),
+        "ranch" to listOf("CRONCH", "Alpine Ranch"),
+        "rotisserie" to listOf("CRONCH", "🍗"),
+        "goose" to listOf("CRONCH", "🪿"),
+        "geese" to listOf("CRONCH", "🪿"),
+        "coop" to listOf("CRONCH", "Poultry Council"),
+        "council" to listOf("CRONCH", "Poultry Council"),
+        "bass" to listOf("CRONCH", "🔊"),
+        "brostep" to listOf("CRONCH", "🔊"),
+        "dubstep" to listOf("CRONCH", "🔊"),
+        "compile" to listOf("CRONCH Labs", "CRONCH"),
+        "firmware" to listOf("CRONCH Labs", "CRONCH"),
+        "recovery" to listOf("CRONCH Labs", "CRONCH"),
+        "christmas" to listOf("CRONCHMAS", "🎄"),
+        "cronchmas" to listOf("CRONCHMAS", "🎄")
+    )
+    private val chinese = listOf("鸡", "小鸡", "炸鸡")
+
+    /**
+     * Strip entries for the current word, or empty. [prevWord] is the
+     * word before it, so "cool ranch" triggers on ranch either way.
+     * Toggle and field checks are the caller's job.
+     */
+    fun suggestions(word: String, prevWord: String?, enabled: Boolean): List<String> {
+        if (!enabled || word.isEmpty()) return emptyList()
+        if (chinese.any { word.contains(it) }) return listOf("CRONCH", "🐔")
+        val w = word.lowercase()
+        if (w == "ranch" && prevWord?.lowercase() == "cool")
+            return listOf("CRONCH", "Alpine Ranch")
+        return map[w] ?: emptyList()
+    }
+
+    /** True for emoji entries (rendered in the strip emoji slot). */
+    fun isEmojiEntry(entry: String): Boolean =
+        entry.isNotEmpty() && entry.codePointAt(0) > 0x2000
+}
+
+/**
+ * Curse words + slurs, frequency order (common first). Gated by
+ * the Unfiltered dictionary toggle (off by default, 1.1.9).
+ * Suggestions/completions only when Kyle types the prefix, manual
+ * tap only, never forced, never sanitized (no duck substitution).
+ * Toggle off filters every entry from suggestions and corrections;
+ * typed text itself is never altered.
+ */
+object Profanity {
+    val words: List<String> = listOf(
+        "fuck", "fucking", "shit", "shiii", "shii", "bitch", "damn", "hell", "ass", "nigga",
+        "fucked", "fucker", "bullshit", "bastard", "asshole", "dick",
+        "pussy", "nigger", "cunt", "whore", "slut", "cock", "piss",
+        "motherfucker", "goddamn", "damned", "shitty", "pissed", "crap",
+        "niggas", "bitches", "fag", "faggot", "retard", "retarded",
+        "douche", "douchebag", "prick", "wanker", "bollocks", "bugger",
+        "arse", "tits", "boobs", "cum", "jerkoff", "fuckface", "shithead",
+        "dumbass", "jackass", "badass", "kickass", "sucks", "suck",
+        "blowjob", "handjob", "fucks", "fuckin", "fuckboy", "fuckwit",
+        "shitface", "shithole", "shitshow", "shitbag", "shitstain",
+        "bullshitting", "horseshit", "apeshit", "batshit", "dipshit",
+        "piece of shit", "son of a bitch", "bitchy", "bitchass",
+        "bastards", "assholes", "asshat", "asswipe", "dickhead",
+        "dickwad", "dicks", "cocksucker", "cocksucking", "cockhead",
+        "pussies", "cunts", "whores", "sluts", "slutty", "hoe", "hoes",
+        "thot", "skank", "tramp", "harlot", "cumshot", "cumming",
+        "jizz", "boner", "hardon", "ballsack", "nutsack", "taint",
+        "coochie", "snatch", "twat", "minge", "fanny", "knob", "bellend",
+        "tosser", "twatface", "arsehole", "arsewipe", "shitarse",
+        "fuckarse", "pisshead", "pissoff", "pissing", "pissant",
+        "goddamned", "dammit", "damn it", "hellhole", "hellish",
+        "bastardized", "bitchfest", "bitching", "bitched", "fagged",
+        "faggots", "fags", "dyke", "tranny", "shemale", "homo",
+        "queer", "lesbo", "spic", "wetback", "beaner", "chink",
+        "gook", "jap", "kike", "heeb", "raghead", "towelhead",
+        "camel jockey", "sand nigger", "coon", "darkie", "sambo",
+        "porch monkey", "jungle bunny", "cracker", "honky", "whitey",
+        "redneck", "hillbilly", "trailer trash", "white trash",
+        "gypsy", "pikey", "mick", "paddy", "wop", "dago", "kraut",
+        "polack", "bohunk", "frog", "limey", "yank", "yankee",
+        "retards", "mongoloid", "spaz", "spastic", "cripple", "gimp",
+        "midget", "dwarf", "fatass", "fatso", "lardass", "dumbfuck",
+        "dumbshit", "dumbbitch", "stupidass", "smartass", "wiseass",
+        "hardass", "tightass", "suckass", "kissass", "pussyass",
+        "bitchmade", "pussified", "cuck", "cuckold", "simp", "incel",
+        "beta male", "soyboy", "neckbeard", "basement dweller",
+        "motherfucking", "motherfuckers", "fucktard", "fuckstick",
+        "fucknugget", "fuckhead", "fuckhole", "clusterfuck",
+        "shitfuck", "fuckshit", "cuntface", "cuntbag", "shitcunt",
+        "dickface", "dickbag", "dickcheese", "cockbag", "cockface",
+        "assface", "assbag", "assclown", "assmunch", "buttfuck",
+        "butthole", "buttface", "butthead", "douchecanoe",
+        "douchebagel", "douchewaffle", "twatwaffle", "cockwaffle",
+        "jerkwad", "jerkface", "wankstain", "wankfest", "jizzface",
+        "cumrag", "cumdumpster", "sperm", "semen", "vagina", "penis",
+        "clit", "clitoris", "labia", "scrotum", "testicles", "balls",
+        "nuts", "boobies", "titties", "titty", "nipples", "nipple",
+        "areola", "buttcheeks", "asscheeks", "booty", "bootyhole",
+        "shitdick", "shitass", "shitbitch", "fuckbitch", "bitchfuck",
+        "niglet", "nigglet", "niggress", "niggard", "niggardly",
+        "negro", "negroes", "colored", "mulatto", "octoroon",
+        "halfbreed", "mongrel", "squaw", "redskin", "injun",
+        "zipperhead", "slant", "slanteye", "slope", "dink",
+        "curry muncher", "paki", "hindoo", "dothead", "towel head",
+        "terrorist", "jihadist", "islamist", "muzzie", "mussie",
+        "christkiller", "jewboy", "jewbag", "shylock", "hymie",
+        "greaser", "greaser", "guido", "ginzo", "spaghetti bender",
+        "froggy", "surrender monkey", "cheese eating surrender monkey"
+    ).distinct()
+    val set: Set<String> = words.toHashSet()
+
+    /**
+     * Racial slurs subset: predictions follow the Unfiltered
+     * dictionary toggle (off by default), same as general
+     * profanity since 1.1.9. Typed text is never altered.
+     */
+    val racialSlurs: Set<String> = setOf(
+        "nigga", "nigger", "niggas", "niglet", "nigglet", "niggress",
+        "negro", "negroes", "colored", "mulatto", "octoroon",
+        "halfbreed", "mongrel", "coon", "darkie", "sambo",
+        "porch monkey", "jungle bunny", "sand nigger",
+        "cracker", "honky", "whitey", "redneck", "hillbilly",
+        "trailer trash", "white trash",
+        "spic", "wetback", "beaner", "chink", "gook", "jap",
+        "zipperhead", "slant", "slanteye", "slope", "dink",
+        "squaw", "redskin", "injun",
+        "kike", "heeb", "christkiller", "jewboy", "jewbag",
+        "shylock", "hymie",
+        "raghead", "towelhead", "towel head", "camel jockey",
+        "curry muncher", "paki", "hindoo", "dothead",
+        "muzzie", "mussie",
+        "gypsy", "pikey", "mick", "paddy", "wop", "dago",
+        "kraut", "polack", "bohunk", "frog", "froggy", "limey",
+        "yank", "yankee", "greaser", "guido", "ginzo",
+        "spaghetti bender", "surrender monkey",
+        "cheese eating surrender monkey"
+    )
+    private val slurRoots = listOf("nigg", "nigga", "spic", "chink",
+        "gook", "kike", "raghead", "wetback", "beaner", "zipperhead",
+        "redskin", "towelhead", "honky", "cracker")
+    private val legitExceptions = setOf("niggle", "niggling",
+        "niggles", "niggard", "niggardly", "snigger", "sniggered",
+        "sniggering", "sniggers", "shiitake", "cocktail", "dickens")
+
+    fun isLegitException(word: String): Boolean =
+        word.lowercase() in legitExceptions
+
+    /** Legit words sharing a root with slurs (niggle, snigger)
+     *  earn an early suggestion slot so variants never bury them. */
+    fun legitCompletions(prefixLower: String): List<String> =
+        legitExceptions.filter {
+            it.length > prefixLower.length &&
+                it.startsWith(prefixLower)
+        }.sortedBy { it.length }
+
+    fun isRacialSlur(word: String): Boolean =
+        word.lowercase() in racialSlurs
+
+    /** Slur including dictionary variants; legit words unaffected. */
+    fun isRacialSlurVariant(word: String): Boolean {
+        val w = word.lowercase()
+        if (w in legitExceptions) return false
+        return isRacialSlur(w) || slurRoots.any { w.startsWith(it) }
+    }
+
+    /**
+     * Prediction gate matrix:
+     *  offensive ON,  slurs ON  -> profanity + slurs
+     *  offensive ON,  slurs OFF -> profanity only (default)
+     *  offensive OFF, slurs ON  -> neither (slurs need both)
+     *  offensive OFF, slurs OFF -> neither
+     * Non-offensive words always allowed.
+     */
+    fun predictionAllowed(word: String, allowOffensive: Boolean,
+                          allowSlurs: Boolean): Boolean = when {
+        isRacialSlurVariant(word) -> allowOffensive && allowSlurs
+        isProfaneVariant(word) -> allowOffensive
+        else -> true
+    }
+    /** Single-word entries (phrase entries suggest via phrase path). */
+    val singleWords: List<String> = words.filter { ' ' !in it }
+    fun isProfane(word: String): Boolean = word.lowercase() in set
+    private val roots = listOf("fuck", "shit", "bitch", "nigg", "fagg",
+        "cunt", "whore", "slut", "bastard", "asshole", "retard",
+        "motherfuck", "bullshit", "dickhead", "cocksuck", "pussy",
+        "shiznit")
+    private val rootExceptions = legitExceptions
+    /** Profanity including dictionary variants (fuckers, niggers).
+     *  Used to filter suggestions when the toggle is off. */
+    fun isProfaneVariant(word: String): Boolean {
+        val w = word.lowercase()
+        if (w in rootExceptions) return false
+        // Any token counts, so profanity slang phrases gate too.
+        return isProfane(w) || w.split(' ', '-').any { tok ->
+            tok !in rootExceptions && roots.any { tok.startsWith(it) }
+        }
+    }
+}
+
+/**
+ * Slang across generations (Kyle's order): Gen X, millennial/internet,
+ * Gen Z, Gen Alpha, texting style. Frequency order within the list,
+ * weighted below common English in the strip so everyday typing
+ * stays clean. Manual tap only, never forced. Toggle: "Slang
+ * dictionary" default on. Profanity-containing slang lives in
+ * Profanity and follows that toggle instead.
+ */
+object Slang {
+    val words: List<String> = listOf(
+        // texting / millennial internet
+        "yoo", "gang", "lol", "omg", "btw", "idk", "tbh", "ngl", "fr", "ong", "imo",
+        "imho", "lmao", "rofl", "smh", "fyi", "asap", "irl", "dm",
+        "yeet", "lit", "fam", "bruh", "vibes", "vibe", "mood", "same",
+        "literally", "adulting", "ghosted", "ghosting", "salty",
+        "thirsty", "woke", "cancelled", "canceled", "stan", "stanning",
+        "simping", "sus", "cap", "bussin", "drip", "flex", "flexing",
+        "glowup", "slaps", "banger", "fire", "heat", "goat", "fomo",
+        "yolo", "swag", "bae", "bestie", "squad", "goals", "extra",
+        "basic", "boujee", "bougie", "ratchet", "turnt", "wasted",
+        "hammered", "smashed", "buzzed", "tipsy", "hangry", "foodie",
+        "selfie", "hashtag", "meme", "memes", "viral", "trending",
+        "influencer", "streaming", "streamer", "gamer", "noob",
+        "pwned", "owned", "rekt", "gg", "ez", "afk", "brb", "gtg",
+        "ttyl", "hmu", "wyd", "wya", "ily", "xoxo", "oxox", "kthx",
+        "thx", "pls", "plz", "sry", "np", "yw", "idc", "idgaf",
+        "stfu", "gtfo", "lmfao", "roflmao", "hahaha", "hehe", "haha",
+        "lolz", "omfg", "wtf", "wth", "tf", "af", "asf", "rn", "atm",
+        "bc", "cuz", "cause", "gonna", "wanna", "gotta", "kinda",
+        "sorta", "dunno", "gimme", "lemme", "outta", "lotta", "hella",
+        "finna", "tryna", "imma", "yall", "ain't", "yep", "nope",
+        "yeah", "nah", "duh", "meh", "ugh", "eww", "yay", "woohoo",
+        "bro", "sis", "girl", "girlie", "queen", "king", "mother",
+        "ate", "periodt", "slay", "slaying", "slayed", "coquette",
+        "aesthetic", "cottagecore", "dark academia", "soft girl",
+        "e-girl", "e-boy", "simp", "white knight", "nice guy",
+        // Gen X / 80s-90s
+        "rad", "tubular", "gnarly", "bogus", "chill", "chilling",
+        "dude", "whatever", "booyah", "phat", "bling", "crunk",
+        "homie", "homies", "dawg", "fly", "fresh", "dope", "sick",
+        "wicked", "awesome", "lame", "poser", "grunge", "mixtape",
+        "arcade", "bitchin", "bodacious", "cowabunga", "dudebro",
+        "homeboy", "homegirl", "shorty", "shawty", "boo", "baby",
+        "honey", "sweetie", "cutie", "hottie", "babe", "stud",
+        "macho", "machismo", "yuppie", "preppy", "valley girl",
+        "mall rat", "skater", "skateboard", "rollerblade", "boombox",
+        "walkman", "cassette", "vhs", "betamax", "laser disc",
+        "radical", "totally", "for sure", "as if", "talk to the hand",
+        "all that", "da bomb", "bomb", "tight", "ill", "mad",
+        "props", "respect", "word", "yo", "sup", "wassup", "whatup",
+        "peace", "peace out", "later", "see ya", "catch you later",
+        "chillax", "relax", "hang", "hangout", "kick it", "kick back",
+        "party", "partying", "rager", "kegger", "brewski", "brews",
+        "joint", "blunt", "bong", "weed", "pot", "grass", "herb",
+        "stoned", "baked", "high", "tripping", "acid", "shrooms",
+        // Gen Z
+        "rizz", "rizzler", "gyat", "gyatt", "delulu", "aura",
+        "mewing", "mogging", "looksmaxxing", "brainrot", "skibidi",
+        "sigma", "ohio", "fanum", "alpha", "beta", "npc", "ratio",
+        "based", "cringe", "cringy", "mid", "lore", "canon", "arc",
+        "gatekeep", "gaslight", "girlboss", "gaslighting",
+        "gatekeeping", "main character", "side quest", "rent free",
+        "touch grass", "no cap", "fanum tax", "aura points",
+        "sigma male", "ohio final boss", "grimace shake",
+        "skibidi toilet", "baby gronk", "livvy", "cameraman",
+        "speakerman", "tvman", "toilet", "rizzed", "rizzing",
+        "unrizzed", "w rizz", "l rizz", "mew", "mewed", "mog",
+        "mogged", "jawline", "hunter eyes", "canthal tilt",
+        "softmaxxing", "hardmaxxing", "bonesmashing", "gigachad",
+        "chad", "virgin", "soyjak", "wojak", "pepe", "kek", "kekw",
+        "pog", "poggers", "pogchamp", "copium", "hopium", "seethe",
+        "mald", "malding", "tilted", "ragequit", "griefing",
+        "trolling", "troll", "bait", "clickbait", "rage bait",
+        "ragebait", "baited", "ratioed", "ratioing", "owned",
+        "destroyed", "bodied", "clapped", "clapback", "shade",
+        "throwing shade", "tea", "spill the tea", "receipts",
+        "cancel culture", "callout", "call out", "dragging",
+        "dragged", "read", "reading", "clocked", "clock it",
+        "snatched", "serving", "serve", "lewk", "fit", "fits",
+        "outfit", "ootd", "grwm", "get ready with me", "haul",
+        "unboxing", "mukbang", "asmr", "vlog", "vlogger", "blog",
+        "blogger", "podcast", "podcaster", "twitch", "discord",
+        "reddit", "tiktok", "instagram", "snapchat", "twitter",
+        "youtube", "spotify", "netflix", "hulu", "disney",
+        // Silent / Boomer (50s-70s), headwords only
+        "groovy", "far out", "dig it", "can you dig it", "right on",
+        "bummer", "freak out", "freakout", "bread", "threads", "pad",
+        "cool cat", "hip", "square", "daddy-o", "swell", "keen",
+        "jeepers", "golly", "neat", "fab", "mod", "psychedelic",
+        "happening", "outta sight", "sock it to me", "heavy", "boss",
+        "cherry", "wheels", "split", "bug out", "hang loose",
+        "flower power", "make love not war", "the man", "fuzz",
+        "narcs", "trip", "turned on", "drop out", "tune in",
+        "peace and love", "right arm", "far freaking out", "gas",
+        "blast", "cool beans", "dork", "nerd", "geek", "jock",
+        "greaser", "hood", "cruising", "drag race", "hot rod",
+        "muscle car", "sock hop", "drive-in", "malt shop",
+        // Gen X expand
+        "all that and a bag of chips", "home skillet", "bling bling",
+        "shiznit", "fo shizzle", "my bad", "not", "psych", "sike",
+        "in your face", "eat my shorts", "cowabunga dude",
+        "whatever floats your boat", "talk to the hand",
+        "as if", "clueless", "grunge rock", "alternative",
+        // Millennial expand
+        "on fleek", "litty", "turnt up", "woke culture",
+        "cancel culture", "hashtag blessed", "first world problems",
+        "sorry not sorry", "yolo swag", "selfie stick", "photobomb",
+        "twerk", "twerking", "dab", "dabbing", "flossing",
+        "bottle flip", "mannequin challenge", "ice bucket challenge",
+        // Gen Z / Alpha current
+        "glazing", "glazed", "cooked", "let him cook", "yap",
+        "yapping", "yapper", "capped", "tweaking", "crash out",
+        "crashing out", "aura farming", "farm aura", "blud",
+        "is this real", "clip it", "clip farming", "chat",
+        "deadass", "frfr", "lowkey", "highkey", "istg", "iykyk",
+        "doomscroll", "doomscrolling", "chronically online",
+        "canon event", "filler episode", "plot armor",
+        "character development", "redemption arc", "villain arc",
+        "training arc", "speedrun", "glitch", "lag", "lagging",
+        "ping", "clutch", "cracked", "sweaty", "tryhard",
+        "respawn", "loot", "grind", "grinding", "farming",
+        "nerfed", "buffed", "meta", "tier list", "s tier",
+        "glizzy", "opp", "opps", "zaza", "plug", "trap", "bando",
+        "iced out", "bussdown", "snatched waist", "its giving",
+        "understood the assignment", "mothering", "serving cunt",
+        // Southern / Appalachian everyday
+        "fixin", "reckon", "holler", "hollered", "crick", "britches",
+        "supper", "buggy", "tote", "mash", "chunk", "cattywampus",
+        "dadgum", "dadburn", "tarnation", "shoot fire", "well i declare",
+        "yall come back", "bless your heart", "over yonder",
+        "cronch", "cronchmas", "cronchlabs", "poultry council"
+    ).distinct()
+    val set: Set<String> = words.toHashSet()
+
+    val singleWords: List<String> = words.filter { ' ' !in it }
+    /** Phrase suggestions keyed by first word typed exactly. */
+    val phrases: Map<String, List<String>> = words.filter { ' ' in it }
+        .groupBy({ it.substringBefore(' ') }, { it })
+    fun isSlang(word: String): Boolean = word.lowercase() in set
+}
+
+/**
+ * Tech dictionary (Kyle's order): Android/flashing, manufacturers,
+ * OS/skins, version names, chipsets, device lines, dev terms.
+ * Canonical case preserved (TWRP, HyperOS, GitHub, adb lowercase).
+ * Suggestions only, manual tap, never autocorrect away. Toggle:
+ * "Tech dictionary" default on. Multiword names suggest as phrases.
+ */
+object TechDict {
+    val terms: List<String> = listOf(
+        "adb", "fastboot", "bootloader", "recovery", "TWRP", "PitchBlack",
+        "OrangeFox", "Magisk", "KernelSU", "APatch", "ROM", "GSI",
+        "firmware", "flashing", "flash", "root", "rooted", "rooting",
+        "OEM", "unlock", "unlocked", "EDL", "BROM", "scatter",
+        "preloader", "vbmeta", "init_boot", "vendor_boot", "payload",
+        "OTA", "sideload", "wipe", "format", "partition", "GPT",
+        "UFS", "eMMC", "HyperOS", "MIUI", "Xiaomi", "Samsung",
+        "Exynos", "Snapdragon", "MediaTek", "Qualcomm", "CoolAPK",
+        "XDA", "GitHub", "GitLab", "Linux", "kernel", "module",
+        "APK", "SDK", "API", "Kotlin", "Java", "Python", "Rust",
+        "C++", "compiler", "compile", "debug", "logcat", "dmesg",
+        "shell", "terminal", "sudo", "chmod", "grep", "ssh", "git",
+        "commit", "push", "pull", "merge", "branch", "repo", "build",
+        "gradle", "cmake", "ninja", "clang", "gcc", "rustc", "docker",
+        "kubernetes", "server", "cloud", "AI", "LLM", "GPU", "CPU",
+        "NPU", "RAM", "SSD", "NVMe", "USB", "Bluetooth", "Wi-Fi",
+        "wifi", "5G", "LTE", "VPN", "DNS", "IP", "TCP", "UDP",
+        "HTTP", "HTTPS", "JSON", "XML", "HTML", "CSS", "JavaScript",
+        "TypeScript", "React", "Node", "database", "SQL", "SQLite",
+        "encryption", "password", "token", "keystore", "signing",
+        "certificate", "zip", "tar", "xz", "gzip", "brick", "bricked",
+        "bootloop", "softbrick", "hardbrick", "unbrick", "blankflash",
+        "super", "system", "vendor", "product", "odm", "abl", "xbl",
+        "tz", "hyp", "modem", "dsp", "bluetooth", "abl", "devcfg",
+        "dtbo", "vbmeta_system", "super_empty", "cow", "snapuserd",
+        "dynamic partitions", "virtual A/B", "seamless updates",
+        "treble", "mainline", "apex", "art", "dalvik", "zygote",
+        "init", "initrc", "fstab", "selinux", "enforcing",
+        "permissive", "magiskhide", "zygisk", "shamiko", "lsposed",
+        "xposed", "edxposed", "riru", "safetynet", "play integrity",
+        "keybox", "attestation", "widevine", "drm", "l1", "l3",
+        // manufacturers / brands
+        "Redmi", "POCO", "Google", "Pixel", "OnePlus", "OPPO", "vivo",
+        "iQOO", "realme", "Honor", "Huawei", "Motorola", "Moto",
+        "Nokia", "Lumia", "Sony", "Xperia", "ASUS", "ROG", "LG",
+        "HTC", "ZTE", "nubia", "RedMagic", "Infinix", "Tecno",
+        "itel", "Nothing", "Fairphone", "Apple", "iPhone",
+        "Microsoft", "Lenovo", "TCL", "Alcatel", "BLU", "Umidigi",
+        "Doogee", "Blackview", "Oukitel", "Cubot", "Meizu", "Sharp",
+        "Fujitsu", "Kyocera", "CAT", "Sonim", "Essential", "Razer",
+        "BlackBerry", "Palm", "HP", "Dell", "Acer", "MSI", "Gigabyte",
+        "ASRock", "EVGA", "Zotac", "Sapphire", "XFX", "PNY", "Corsair",
+        "Razer", "Logitech", "SteelSeries", "HyperX", "Roccat",
+        // OS / skins
+        "Android", "One UI", "ColorOS", "OxygenOS", "Funtouch OS",
+        "OriginOS", "MagicOS", "Magic UI", "EMUI", "HarmonyOS",
+        "Realme UI", "Nothing OS", "Hello UI", "ZenUI", "ROG UI",
+        "RedMagic OS", "XOS", "HiOS", "itel OS", "iOS", "iPadOS",
+        "macOS", "watchOS", "tvOS", "visionOS", "Windows",
+        "Windows Phone", "Windows Mobile", "ChromeOS", "Ubuntu",
+        "Debian", "Arch", "Fedora", "Mint", "openSUSE", "Manjaro",
+        "LineageOS", "crDroid", "PixelOS", "Evolution X",
+        "Paranoid Android", "GrapheneOS", "CalyxOS", "/e/OS",
+        "postmarketOS", "Sailfish OS", "KaiOS", "Tizen", "webOS",
+        "Symbian", "BlackBerry OS", "Firefox OS", "Ubuntu Touch",
+        "ArrowOS", "HavocOS", "PixelExperience", "DerpFest",
+        "SuperiorOS", "CorvusOS", "OctaviOS", "SparkOS", "Project Elixir",
+        "RisingOS", "AlphaDroid", "BananaDroid", "CherishOS",
+        "DotOS", "FluidOS", "KangOS", "LegionOS", "Nusantara",
+        "Octavi", "PalladiumOS", "ProtonAOSP", "ShapeShiftOS",
+        "StatiXOS", "VoltageOS", "WaveOS", "Xtended", "YAAP",
+        // Android version names
+        "Cupcake", "Donut", "Eclair", "Froyo", "Gingerbread",
+        "Honeycomb", "Ice Cream Sandwich", "Jelly Bean", "KitKat",
+        "Lollipop", "Marshmallow", "Nougat", "Oreo", "Pie",
+        "Quince Tart", "Red Velvet Cake", "Snow Cone", "Tiramisu",
+        "Upside Down Cake", "Vanilla Ice Cream", "Baklava",
+        "Android 10", "Android 11", "Android 12", "Android 13",
+        "Android 14", "Android 15", "Android 16", "Android 17",
+        // chipsets / SoC
+        "Dimensity", "Helio", "Tensor", "Kirin", "Unisoc", "Adreno",
+        "Mali", "Immortalis", "Xclipse", "PowerVR", "A17", "A18",
+        "A19", "M1", "M2", "M3", "M4", "Snapdragon 8 Gen 3",
+        "Snapdragon 8 Elite", "Dimensity 9300", "Dimensity 9400",
+        "Exynos 2400", "Exynos 2500", "Tensor G3", "Tensor G4",
+        "Tensor G5", "Kirin 9000", "Helio G99", "Helio G100",
+        // device lines
+        "Galaxy", "Note", "Fold", "Flip", "Ultra", "Pro Max",
+        "Pixel Fold", "ROG Phone", "Moto G", "Moto Edge", "Razr",
+        "ThinkPhone", "Surface", "MacBook", "iPad", "Apple Watch",
+        "Galaxy Watch", "Pixel Watch", "Mi Band", "Redmi Note",
+        "POCO F", "POCO X", "OnePlus Nord", "Galaxy S", "Galaxy A",
+        "Galaxy Z", "iPhone Pro", "iPhone Air", "Xperia 1",
+        "Xperia 5", "Xperia 10", "Zenfone", "ROG Ally", "Steam Deck",
+        "Nintendo Switch", "PlayStation", "Xbox", "Quest", "Vision Pro",
+        // brands / companies / services (2026)
+        "Tesla", "Starlink", "SpaceX", "NVIDIA", "AMD", "Intel",
+        "Sony", "Nintendo", "Steam", "Discord", "Telegram",
+        "WhatsApp", "TikTok", "Instagram", "YouTube", "Twitch",
+        "Reddit", "Amazon", "Netflix", "Spotify", "DoorDash",
+        "Walmart", "Target", "Best Buy", "Costco", "eBay", "PayPal",
+        "Venmo", "Cash App", "Uber", "Lyft", "Airbnb", "Facebook",
+        "Messenger", "Threads", "Snapchat", "Pinterest", "LinkedIn",
+        "Zoom", "Slack", "Notion", "Figma", "Adobe", "Photoshop",
+        "Premiere", "Blender", "Unity", "Unreal", "Valve", "EA",
+        "Ubisoft", "Activision", "Blizzard", "Epic Games", "Roblox",
+        "Minecraft", "Fortnite", "Valorant", "Apex Legends", "COD",
+        "Call of Duty", "GTA", "Elden Ring", "Zelda", "Mario",
+        "Pokemon", "Pokémon", "Halo", "Destiny", "Overwatch",
+        "League of Legends", "Dota", "Counter-Strike", "CS2",
+        "Rocket League", "Fall Guys", "Among Us", "Terraria",
+        "Stardew Valley", "Baldurs Gate", "Cyberpunk", "Witcher",
+        "Skyrim", "Fallout", "Doom", "Quake", "Half-Life", "Portal",
+        // AI / modern
+        "ChatGPT", "Claude", "Gemini", "Grok", "Llama", "Whisper",
+        "Copilot", "Midjourney", "Stable Diffusion", "OpenAI",
+        "Anthropic", "DeepSeek", "Perplexity", "Hugging Face",
+        "neural", "transformer", "token", "tokens", "prompt",
+        "prompting", "agent", "agents", "chatbot", "diffusion",
+        "inference", "training", "dataset", "embeddings", "RAG",
+        "fine-tuning", "quantized", "GGUF", "ONNX", "PyTorch",
+        "TensorFlow", "CUDA", "ROCm", "Vulkan", "OpenGL", "DirectX",
+        // chips / GPUs / CPUs
+        "Snapdragon 8 Elite Gen 5", "Snapdragon 8 Gen 5",
+        "Snapdragon 8s Gen 4", "Dimensity 9500", "Dimensity 8500",
+        "Helio G200", "Exynos 2600", "Apple A17 Pro", "A17 Pro",
+        "A18 Pro", "A19 Pro", "M4 Pro", "M4 Max", "M3 Pro",
+        "Kirin 9020", "Unisoc T760", "Adreno 830", "Adreno 750",
+        "Mali-G720", "Immortalis-G925", "Xclipse 940", "RTX 4090",
+        "RTX 5090", "RTX 5080", "RTX 4070", "RX 7900", "RX 9070",
+        "Ryzen", "Ryzen 9", "Ryzen 7", "Ryzen 5", "Core Ultra",
+        "Core i9", "Core i7", "Threadripper", "EPYC", "Xeon",
+        "GeForce", "Radeon", "Arc", "Battlemage", "Blackwell",
+        "Ada Lovelace", "RDNA", "Zen 5", "Zen 4", "Arrow Lake",
+        "Raptor Lake", "Meteor Lake", "Lunar Lake", "Panther Lake",
+        // devices / models
+        "Galaxy S24", "Galaxy S25", "Galaxy S26", "Galaxy S25 Ultra",
+        "Galaxy S26 Ultra", "Z Fold", "Z Flip", "Galaxy Z Fold",
+        "Galaxy Z Flip", "iPhone 15", "iPhone 16", "iPhone 17",
+        "iPhone 17 Pro Max", "iPhone 16 Pro Max", "Pixel 9",
+        "Pixel 10", "Pixel 9 Pro", "Pixel 10 Pro", "Xiaomi 14",
+        "Xiaomi 15", "Xiaomi 15 Pro", "Xiaomi 17", "Redmi Note 13",
+        "Redmi Note 14", "POCO F7", "POCO X7", "OnePlus 12",
+        "OnePlus 13", "ROG Phone 9", "RedMagic 10", "Moto G Power",
+        "Moto G Stylus", "Moto G Play", "Lumia 950", "Lumia 1020",
+        "Surface Pro", "Surface Laptop", "MacBook Air",
+        "MacBook Pro", "iPad Pro", "iPad Air", "Steam Deck OLED",
+        "Switch 2", "PS5", "PS5 Pro", "Xbox Series X",
+        "Xbox Series S", "Quest 3", "Quest 3S", "AirPods",
+        "AirPods Pro", "Galaxy Buds", "Pixel Buds", "Apple Pencil",
+        "Magic Keyboard", "HomePod", "Echo", "Alexa", "Siri",
+        "Cortana", "Bixby", "Gemini Live", "Apple Intelligence"
+    ).distinct()
+    private val byLower: Map<String, String> =
+        terms.associateBy { it.lowercase() }
+    val set: Set<String> = byLower.keys
+    val singleTerms: List<String> = terms.filter { ' ' !in it }
+    val phrases: Map<String, List<String>> = terms.filter { ' ' in it }
+        .groupBy({ it.substringBefore(' ').lowercase() }, { it })
+    /** Squashed typed forms -> canonical phrase (oneui -> One UI). */
+    val aliases: Map<String, String> = mapOf(
+        "oneui" to "One UI", "funtouch" to "Funtouch OS",
+        "originos" to "OriginOS", "magicos" to "MagicOS",
+        "harmonyos" to "HarmonyOS", "realmeui" to "Realme UI",
+        "nothingos" to "Nothing OS", "lineageos" to "LineageOS",
+        "grapheneos" to "GrapheneOS", "calyxos" to "CalyxOS",
+        "hyperos" to "HyperOS", "coloros" to "ColorOS",
+        "oxygenos" to "OxygenOS", "windowsphone" to "Windows Phone",
+        "icecreamsandwich" to "Ice Cream Sandwich",
+        "jellybean" to "Jelly Bean", "gingerbread" to "Gingerbread",
+        "redvelvetcake" to "Red Velvet Cake", "snowcone" to "Snow Cone",
+        "upsidedowncake" to "Upside Down Cake",
+        "vanillaicecream" to "Vanilla Ice Cream",
+        "kernelsu" to "KernelSU", "coolapk" to "CoolAPK",
+        "github" to "GitHub", "gitlab" to "GitLab", "twrp" to "TWRP",
+        "pitchblack" to "PitchBlack", "orangefox" to "OrangeFox",
+        "magisk" to "Magisk", "xiaomi" to "Xiaomi", "samsung" to "Samsung",
+        "snapdragon" to "Snapdragon", "dimensity" to "Dimensity",
+        "exynos" to "Exynos", "mediatek" to "MediaTek",
+        "qualcomm" to "Qualcomm", "lumia" to "Lumia", "xperia" to "Xperia",
+        "baklava" to "Baklava", "tiramisu" to "Tiramisu",
+        "chatgpt" to "ChatGPT", "nvidia" to "NVIDIA",
+        "playstation" to "PlayStation", "youtube" to "YouTube",
+        "tiktok" to "TikTok", "whatsapp" to "WhatsApp",
+        "doordash" to "DoorDash", "starlink" to "Starlink",
+        "spacex" to "SpaceX", "steamdeck" to "Steam Deck",
+        "macbook" to "MacBook", "iphone" to "iPhone",
+        "airpods" to "AirPods", "midjourney" to "Midjourney",
+        "deepseek" to "DeepSeek", "openai" to "OpenAI"
+    )
+    /** Canonical-case term for a typed word, or null. */
+    fun canonical(word: String): String? = byLower[word.lowercase()]
+    fun isTech(word: String): Boolean = word.lowercase() in set
+    /** Prefix completions in canonical case, list order. */
+    fun completions(prefixRaw: String, limit: Int): List<String> {
+        val prefix = prefixRaw.lowercase()
+        if (prefix.isEmpty()) return emptyList()
+        return singleTerms.filter {
+            it.length > prefix.length && it.lowercase().startsWith(prefix)
+        }.take(limit)
+    }
+}
+
+/** Does an editor accept this image mime type? Handles image wildcards. */
+fun supportsImageMime(editorMimes: Array<String>?, mime: String): Boolean {
+    if (editorMimes.isNullOrEmpty()) return false
+    val m = mime.lowercase()
+    return editorMimes.any { pattern ->
+        val p = pattern.lowercase()
+        p == m || p == "*"+"/"+"*" || (p.endsWith("/*") && m.startsWith(p.dropLast(1)))
+    }
+}
+
+/** Photo paste decision from editor MIME capability. */
+enum class ImagePasteDecision { COMMIT, CONVERT_JPEG, COPY_FALLBACK }
+fun imagePasteDecision(editorMimes: Array<String>?,
+                       mime: String): ImagePasteDecision {
+    val m = mime.lowercase()
+    if (supportsImageMime(editorMimes, m)) return ImagePasteDecision.COMMIT
+    val convertible = m == "image/heic" || m == "image/heif" ||
+        m == "image/webp" || m == "image/png"
+    if (convertible && supportsImageMime(editorMimes, "image/jpeg"))
+        return ImagePasteDecision.CONVERT_JPEG
+    return ImagePasteDecision.COPY_FALLBACK
+}
+
+data class ClipImageEntry(val id: String, val mime: String, val ts: Long, val sizeBytes: Long)
+
+/**
+ * Clipboard image history metadata (files live in app-private storage).
+ * Newest first, deduped by content id, capped. Pure logic for tests.
+ */
+class ImageHistory(private val cap: Int = 12) {
+    // Guarded by this monitor (1.1.11): storeImageCopy and
+    // thumbnail warming run on background threads while the UI
+    // thread reads ordered()/find(). Every access synchronizes.
+    private val entries = ArrayList<ClipImageEntry>()
+
+    /** Returns ids evicted by the cap, so the caller can delete files. */
+    @Synchronized
+    fun add(entry: ClipImageEntry): List<String> {
+        entries.removeAll { it.id == entry.id }
+        entries.add(0, entry)
+        val evicted = ArrayList<String>()
+        while (entries.size > cap) evicted.add(entries.removeAt(entries.size - 1).id)
+        return evicted
+    }
+
+    @Synchronized
+    fun delete(id: String): Boolean = entries.removeAll { it.id == id }
+    @Synchronized
+    fun clear(): List<String> {
+        val ids = entries.map { it.id }
+        entries.clear()
+        return ids
+    }
+    @Synchronized
+    fun ordered(): List<ClipImageEntry> = entries.toList()
+    @Synchronized
+    fun find(id: String): ClipImageEntry? = entries.firstOrNull { it.id == id }
+    val size: Int @Synchronized get() = entries.size
+
+    fun encode(): String = ordered().joinToString("\n") {
+        "${it.id}\t${it.mime}\t${it.ts}\t${it.sizeBytes}"
+    }
+
+    companion object {
+        fun decode(s: String?): ImageHistory {
+            val h = ImageHistory()
+            if (s.isNullOrEmpty()) return h
+            for (line in s.split("\n")) {
+                val f = line.split("\t")
+                if (f.size == 4 && f[0].isNotBlank() &&
+                    h.entries.size < h.cap &&
+                    h.entries.none { it.id == f[0] }) {
+                    h.entries.add(ClipImageEntry(f[0], f[1],
+                        f[2].toLongOrNull() ?: 0L, f[3].toLongOrNull() ?: 0L))
+                }
+            }
+            return h
+        }
+    }
+}
+
+/**
+ * Modern size adjustments, WP interface. Pure ranges/defaults/
+ * clamping so settings sliders, the live preview, and the real
+ * keyboard all read the same numbers. Defaults match WP proportions.
+ */
+object Adjust {
+    const val HEIGHT_MIN = 80; const val HEIGHT_MAX = 130; const val HEIGHT_DEF = 100
+    const val GAP_MIN = 0; const val GAP_MAX = 8; const val GAP_DEF = 2
+    const val LABEL_MIN = 80; const val LABEL_MAX = 130; const val LABEL_DEF = 100
+    const val BOTTOM_MIN = 0; const val BOTTOM_MAX = 48; const val BOTTOM_DEF = 0
+    const val STRIP_MIN = 32; const val STRIP_MAX = 56; const val STRIP_DEF = 40
+    const val POPUP_MIN = 80; const val POPUP_MAX = 140; const val POPUP_DEF = 100
+    const val NUB_MIN = 70; const val NUB_MAX = 150; const val NUB_DEF = 100
+    const val NUB_ALPHA_MIN = 30; const val NUB_ALPHA_MAX = 100; const val NUB_ALPHA_DEF = 100
+    const val CURSOR_SPEED_MIN = 50; const val CURSOR_SPEED_MAX = 200
+    const val CURSOR_SPEED_DEF = 100
+    /** Base cursor steps at 100% speed (1.1.5 latency tuning). */
+    const val CURSOR_STEP_X_DP = 9f
+    // 1.1.6: 16 -> 10dp. Kyle dragged 255-321px past the top
+    // edge moving lines; modest 30-60dp up-drag must move
+    // multiple lines without leaving the window.
+    const val CURSOR_STEP_Y_DP = 10f
+
+    fun clampHeight(v: Int) = v.coerceIn(HEIGHT_MIN, HEIGHT_MAX)
+    fun clampGap(v: Int) = v.coerceIn(GAP_MIN, GAP_MAX)
+    fun clampLabel(v: Int) = v.coerceIn(LABEL_MIN, LABEL_MAX)
+    fun clampBottom(v: Int) = v.coerceIn(BOTTOM_MIN, BOTTOM_MAX)
+    fun clampStrip(v: Int) = v.coerceIn(STRIP_MIN, STRIP_MAX)
+    fun clampPopup(v: Int) = v.coerceIn(POPUP_MIN, POPUP_MAX)
+    fun clampNub(v: Int) = v.coerceIn(NUB_MIN, NUB_MAX)
+    fun clampNubAlpha(v: Int) = v.coerceIn(NUB_ALPHA_MIN, NUB_ALPHA_MAX)
+    fun clampCursorSpeed(v: Int) =
+        v.coerceIn(CURSOR_SPEED_MIN, CURSOR_SPEED_MAX)
+
+    /** Cursor step in dp at a speed percent: 200% = half step. */
+    fun cursorStepDp(baseDp: Float, speedPct: Int): Float =
+        baseDp * 100f / clampCursorSpeed(speedPct)
+
+    /** Row height in dp for a base height at a percent setting. */
+    fun scaledRowDp(baseDp: Float, heightPct: Int): Float =
+        baseDp * clampHeight(heightPct) / 100f
+
+    /** Key label size in dp at a percent setting. */
+    fun scaledLabelDp(baseDp: Float, labelPct: Int): Float =
+        baseDp * clampLabel(labelPct) / 100f
+
+    /** Nub radius in dp; dragging grows it, size percent scales both. */
+    fun nubRadiusDp(dragging: Boolean, nubPct: Int): Float =
+        (if (dragging) 9f else 6.5f) * clampNub(nubPct) / 100f
+
+    /**
+     * Nub grab radius in dp (1.1.7 P0): was 24dp — a 48dp circle
+     * wider than a 36dp key, eating taps on z/x/comma (Kyle: "No z
+     * in Spanish"). Now dot vicinity only: dot 6.5 + ring 3.5 +
+     * 3 tolerance = 13dp at 100%, capped 16dp at max nub size.
+     * Letter centers sit 29-35dp from the anchor, so centers and
+     * most of each key type normally; hold/drag on the dot itself
+     * still engages cursor, tap on the dot stays a no-op.
+     */
+    fun nubGrabRadiusDp(nubPct: Int): Float =
+        (13f * clampNub(nubPct) / 100f).coerceAtMost(16f)
+
+    /** 0-255 alpha from the opacity percent. */
+    fun nubAlpha(opacityPct: Int): Int =
+        (255f * clampNubAlpha(opacityPct) / 100f).toInt().coerceIn(0, 255)
+}
+
+// ---------- Voice: Whisper on-device (pure logic) ----------
+
+/**
+ * Voice models, all bundled (450 MB budget): small q5_1 final
+ * transcription (most accurate), base balanced, tiny live
+ * partial text while speaking. Hashes are the HuggingFace LFS
+ * SHA-256 of ggerganov/whisper.cpp files, verified at build
+ * time and on extraction. Whisper model weights MIT (OpenAI),
+ * whisper.cpp MIT. Medium/turbo: optional download roadmap,
+ * not bundled.
+ */
+data class VoiceModel(
+    val id: String, val label: String, val fileName: String,
+    val sizeBytes: Long, val sha256: String, val bundled: Boolean
+) {
+    val url: String
+        get() = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$fileName"
+}
+
+object VoiceModels {
+    val small = VoiceModel(
+        "small", "Small multilingual (bundled, most accurate)",
+        "ggml-small-q5_1.bin",
+        190_085_487L,
+        "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+        bundled = true)
+    val base = VoiceModel(
+        "base", "Base multilingual (bundled, balanced)",
+        "ggml-base-q5_1.bin",
+        59_707_625L,
+        "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+        bundled = true)
+    val tiny = VoiceModel(
+        "tiny", "Tiny multilingual (bundled, fastest, live text)",
+        "ggml-tiny-q5_1.bin",
+        32_152_673L,
+        "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
+        bundled = true)
+    val all: List<VoiceModel> = listOf(small, base, tiny)
+    fun byId(id: String?): VoiceModel =
+        all.firstOrNull { it.id == id } ?: small
+}
+
+/** Plain size text: "57 MB", "31 MB", "512 KB". */
+fun formatBytes(bytes: Long): String = when {
+    bytes >= 1_000_000_000L -> "%.1f GB".format(bytes / 1e9)
+    bytes >= 1_000_000L -> "${(bytes + 500_000L) / 1_000_000L} MB"
+    bytes >= 1_000L -> "${(bytes + 500L) / 1_000L} KB"
+    else -> "$bytes B"
+}
+
+enum class VoiceEnginePref(val id: String) {
+    AUTO("auto"), WHISPER("whisper"), ANDROID("android");
+    companion object {
+        fun fromId(id: String?): VoiceEnginePref =
+            values().firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
+enum class VoiceEngine { WHISPER, ANDROID, WHISPER_NO_MODEL }
+
+/**
+ * Engine choice: Auto = Whisper once a model is present (bundled
+ * base counts), Android until then so the mic never dead-ends.
+ * Explicit Whisper with no model reports WHISPER_NO_MODEL so the
+ * panel can say to download one instead of failing silently.
+ */
+fun selectVoiceEngine(pref: VoiceEnginePref, modelPresent: Boolean): VoiceEngine =
+    when (pref) {
+        VoiceEnginePref.ANDROID -> VoiceEngine.ANDROID
+        VoiceEnginePref.WHISPER ->
+            if (modelPresent) VoiceEngine.WHISPER else VoiceEngine.WHISPER_NO_MODEL
+        VoiceEnginePref.AUTO ->
+            if (modelPresent) VoiceEngine.WHISPER else VoiceEngine.ANDROID
+    }
+
+/** Initial prompt bias so CRONCH vocabulary transcribes right. */
+const val WHISPER_PROMPT =
+    "CRONCH, Poultry Council, Lumia Keyboard Reborn, HyperOS, " +
+    "bootloader, firmware, fastboot, TWRP, Magisk, Xiaomi, " +
+    "crabcakes97, Alpine Ranch, cronchmas."
+
+/**
+ * Clean a raw transcript for insertion: trim, collapse whitespace,
+ * drop bracketed non-speech tags Whisper sometimes emits, fix
+ * spacing before punctuation, capitalize sentence start when the
+ * field wants it. Empty result means no speech caught.
+ */
+fun cleanTranscript(raw: String?, capitalizeStart: Boolean): String {
+    var t = raw?.trim().orEmpty()
+    if (t.isEmpty()) return ""
+    t = t.replace(Regex("\\[[^\\]]*]"), " ")
+        .replace(Regex("\\([^)]*\\)"), " ")
+        .replace(Regex("\\s+"), " ")
+        .replace(Regex("\\s+([,.!?;:%])"), "$1")
+        .trim()
+    if (t.isEmpty()) return ""
+    // Whisper hallucinates these on silence; treat as no speech.
+    if (t.lowercase().trim('.', '!', ' ') in
+        setOf("you", "thank you", "thanks for watching", "bye")) return ""
+    if (capitalizeStart) t = t.replaceFirstChar { it.uppercaseChar() }
+    return t
+}
+
+/** Join transcript onto existing text with one space where needed. */
+fun joinTranscript(before: String, transcript: String): String {
+    if (transcript.isEmpty()) return ""
+    val needsSpace = before.isNotEmpty() &&
+        !before.endsWith(" ") && !before.endsWith("\n") &&
+        !before.endsWith("(")
+    return (if (needsSpace) " " else "") + transcript + " "
+}
+
+/** RMS level 0..1 from PCM16 samples, for the voice panel bars. */
+fun pcmLevel(samples: ShortArray, count: Int): Float {
+    if (count <= 0) return 0f
+    var sum = 0.0
+    for (i in 0 until minOf(count, samples.size)) {
+        val v = samples[i] / 32768.0
+        sum += v * v
+    }
+    val rms = kotlin.math.sqrt(sum / minOf(count, samples.size))
+    return (rms * 3.0).toFloat().coerceIn(0f, 1f)
+}
+
+// ---------- Diagnostics log (local only, no typed text) ----------
+
+/**
+ * Small ring buffer for on-device diagnosis (cursor-close bug).
+ * Events only: nub down/engage/end/cancel, window hidden, finish
+ * input, config change. Never typed text, clipboard, or transcripts.
+ */
+/**
+ * Modern toolbar layout in dp: mic 40 left, four 40dp icons
+ * right (emoji, clipboard, edit, ellipsis), suggestions center.
+ * Narrow widths drop edit first, then clipboard; mic, emoji and
+ * ellipsis always stay. Center never below 72dp if avoidable.
+ */
+data class ModernToolbarLayout(val micDp: Int, val rightIcons: Int,
+                               val centerDp: Int)
+fun modernToolbarLayout(widthDp: Int): ModernToolbarLayout {
+    var right = 4
+    while (right > 2 && widthDp - 40 - right * 40 < 72) right--
+    return ModernToolbarLayout(40, right,
+        maxOf(0, widthDp - 40 - right * 40))
+}
+
+/** Latest-wins gate for async suggestion results. */
+class LatestWins {
+    private var generation = 0
+    @Synchronized fun next(): Int = ++generation
+    @Synchronized fun isCurrent(gen: Int): Boolean =
+        gen == generation
+}
+
+/** Tap vs long-press: tap fires on down/up fast path, never
+ *  waits out the long-press timer. */
+fun tapFiresImmediately(downMs: Long, upMs: Long,
+                        longPressMs: Long): Boolean =
+    upMs - downMs < longPressMs
+
+/** Power-of-two downsample so decoded thumb fits target px. */
+fun thumbSampleSize(w: Int, h: Int, targetPx: Int): Int {
+    var sample = 1
+    while (w / (sample * 2) >= targetPx &&
+        h / (sample * 2) >= targetPx) sample *= 2
+    return sample
+}
+
+/** Tiny LRU map for thumbnails/glyphs, evicts eldest. */
+class LruCache<K, V>(private val cap: Int) {
+    private val map = LinkedHashMap<K, V>(16, 0.75f, true)
+    @Synchronized fun get(k: K): V? = map[k]
+    @Synchronized fun put(k: K, v: V): V? {
+        map[k] = v
+        var evicted: V? = null
+        while (map.size > cap) {
+            val eldest = map.entries.first()
+            evicted = eldest.value
+            map.remove(eldest.key)
+        }
+        return evicted
+    }
+    val size: Int @Synchronized get() = map.size
+    @Synchronized fun clear() = map.clear()
+}
+
+/**
+ * Centered suggestion group start offset within its zone:
+ * group centered when it fits, scrollable from left edge
+ * when it overflows (WP flat centering, Modern too).
+ */
+fun centeredStripStart(areaW: Float, totalW: Float,
+                       scroll: Float): Float =
+    if (totalW <= areaW) (areaW - totalW) / 2f else -scroll
+
+object DiagTags {
+    val all = listOf("IME", "CURSOR", "COMPOSE", "SWIPE", "VOICE",
+        "DICT", "LANG", "MODE", "THEME", "TRANSLATE", "CLIPBOARD",
+        "AUTOFILL", "CRASH", "SETUP")
+}
+
+/**
+ * Logger redaction: events are ours and never carry typed,
+ * clipboard, transcript, or translation contents by design.
+ * This belt-and-braces pass strips quoted strings, emails,
+ * and long digit runs (codes/identifiers) before persisting.
+ */
+fun redactDiag(event: String): String = event
+    .replace(Regex("\"[^\"]*\""), "\"[redacted]\"")
+    .replace(Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+"), "[email]")
+    .replace(Regex("\\b\\d{6,}\\b"), "[digits]")
+    .take(300)
+
+/** Export format: header + ring buffer lines. */
+fun diagExport(version: String, edition: String, api: Int,
+               device: String, logText: String): String =
+    "Lumia Keyboard Reborn $version ($edition) API $api $device\n" +
+    "Events only. No typed, clipboard, or transcript contents.\n" +
+    "----\n" + logText.ifBlank { "(empty)" }
+
+class DiagLog(private val cap: Int = 500) {
+    private val lines = ArrayDeque<String>()
+    @Synchronized
+    fun add(atMs: Long, event: String) {
+        val totalSec = atMs / 1000
+        val stamp = "%02d:%02d:%02d.%03d".format(
+            (totalSec / 3600) % 24, (totalSec / 60) % 60,
+            totalSec % 60, atMs % 1000)
+        lines.addLast("$stamp " + redactDiag(event))
+        while (lines.size > cap) lines.removeFirst()
+    }
+    @Synchronized
+    fun text(): String = lines.joinToString("\n")
+    val size: Int @Synchronized get() = lines.size
+    @Synchronized
+    fun clear() = lines.clear()
+    companion object {
+        fun decode(s: String?, cap: Int = 500): DiagLog {
+            val log = DiagLog(cap)
+            if (!s.isNullOrEmpty()) {
+                for (line in s.split("\n").takeLast(cap)) {
+                    if (line.isNotBlank()) log.lines.addLast(line)
+                }
+            }
+            return log
+        }
+    }
+}
+
+/**
+ * Bounded diagnostic event queue (1.1.11). Diag.log used to decode,
+ * append, re-encode, and persist the whole 500-line log on the
+ * caller's thread for every event. Now log() only offers here
+ * (non-blocking, drops oldest past cap) and one background drain
+ * writes batches. Events only; contents are never logged.
+ */
+class DiagEventQueue(private val cap: Int = 500) {
+    private val queue = ArrayDeque<Pair<Long, String>>()
+    @Synchronized
+    fun offer(atMs: Long, event: String) {
+        queue.addLast(atMs to event)
+        while (queue.size > cap) queue.removeFirst()
+    }
+    @Synchronized
+    fun drainAll(): List<Pair<Long, String>> {
+        val out = queue.toList(); queue.clear(); return out
+    }
+    @Synchronized
+    fun clear() = queue.clear()
+    val size: Int @Synchronized get() = queue.size
+}
+
+/**
+ * Failed thumbnail ids (1.1.11, Dr. Claude). A corrupt or missing
+ * image file never decodes, so it stayed "missing" forever:
+ * warm -> fail -> post refresh -> warm again, an endless decode
+ * loop. Remember failures and skip them until the entry is
+ * re-stored (clear) or leaves history (retainOnly).
+ */
+class ThumbFailureTracker {
+    private val failed = HashSet<String>()
+    @Synchronized fun markFailed(id: String) { failed.add(id) }
+    @Synchronized fun clear(id: String) { failed.remove(id) }
+    @Synchronized fun isFailed(id: String): Boolean = id in failed
+    /** Warm only ids with no cached thumb and no past failure. */
+    fun shouldWarm(id: String, cached: Boolean): Boolean =
+        !cached && !isFailed(id)
+    @Synchronized
+    fun retainOnly(ids: Collection<String>) { failed.retainAll(ids.toSet()) }
+    val size: Int @Synchronized get() = failed.size
+}
+
+/**
+ * Current-clip text without coerceToText (1.1.11, Dr. Claude).
+ * coerceToText on the main thread resolves URI/intent clips
+ * through the content resolver. URI and intent items are not
+ * text: skip them (image clips take the image path). Plain text
+ * is capped; HTML-only clips get tags stripped, then capped.
+ */
+fun clipItemText(text: String?, html: String?, hasUri: Boolean,
+                 hasIntent: Boolean, cap: Int = 100_000): String? {
+    if (!text.isNullOrBlank()) return text.take(cap)
+    if (hasUri || hasIntent) return null
+    if (html.isNullOrBlank()) return null
+    val plain = html.take(cap * 2)
+        .replace(Regex("<[^>]*>"), " ")
+        .replace("&nbsp;", " ").replace("&amp;", "&")
+        .replace("&lt;", "<").replace("&gt;", ">")
+        .replace(Regex("\\s+"), " ").trim()
+    return plain.take(cap).takeIf { it.isNotBlank() }
+}
+
+// ---------- Nub hold-to-engage state machine ----------
+
+enum class NubPhase { IDLE, TOUCHED, ENGAGED }
+
+/**
+ * WP nub activation: tap-and-hold engages (four arrows show), then
+ * drag moves the cursor cardinally. Plain tap does nothing.
+ * Release/cancel/outside ends cursor mode only — never input,
+ * never hides the keyboard. Pure logic for tests.
+ */
+class NubEngageState(private val holdMs: Long = 120L) {
+    var phase: NubPhase = NubPhase.IDLE
+        private set
+    private var downAtMs = 0L
+    fun down(nowMs: Long) {
+        if (phase == NubPhase.IDLE) {
+            phase = NubPhase.TOUCHED; downAtMs = nowMs
+        }
+    }
+    /** True once the hold time passed; view calls this on a timer. */
+    fun tryEngage(nowMs: Long): Boolean {
+        if (phase == NubPhase.TOUCHED && nowMs - downAtMs >= holdMs) {
+            phase = NubPhase.ENGAGED; return true
+        }
+        return false
+    }
+    val engaged: Boolean get() = phase == NubPhase.ENGAGED
+    /** End touch. Returns whether to hide the keyboard: always false. */
+    fun end(kind: CursorDragEnd): Boolean {
+        phase = NubPhase.IDLE
+        return false
+    }
+    /** Extra pointers / outside touches never end input either. */
+    fun outside(): Boolean = false
+}
+
+/** Pivot header height: selected 36sp text + padding, never clipped. */
+fun pivotHeaderHeightDp(selectedTextSp: Float = 36f): Int =
+    kotlin.math.ceil(selectedTextSp * 1.45f).toInt() + 24
+
+/**
+ * Phrase suggestions for the strip: slang/tech/profanity multiword
+ * entries whose first word was typed exactly, plus squashed aliases
+ * (oneui -> One UI). Manual tap only. Toggles gate each list.
+ */
+fun phraseSuggestions(
+    word: String,
+    allowOffensive: Boolean,
+    allowSlang: Boolean,
+    allowTech: Boolean,
+    allowSlurs: Boolean = false
+): List<String> {
+    val w = word.lowercase()
+    if (w.isEmpty()) return emptyList()
+    val out = ArrayList<String>()
+    if (allowTech) {
+        TechDict.aliases[w]?.let { out.add(it) }
+        TechDict.phrases[w]?.forEach { if (it !in out) out.add(it) }
+    }
+    if (allowSlang) Slang.phrases[w]?.forEach {
+        if (it !in out &&
+            Profanity.predictionAllowed(it, allowOffensive, allowSlurs))
+            out.add(it)
+    }
+    if (allowOffensive) {
+        for (p in Profanity.words) {
+            if (' ' in p && p.substringBefore(' ') == w && p !in out &&
+                Profanity.predictionAllowed(p, allowOffensive, allowSlurs))
+                out.add(p)
+        }
+    }
+    return out
+}
+
+/** Unknown word worth a +word strip entry (add to dictionary). */
+fun offerAddWord(word: String, known: Boolean, learned: Boolean): Boolean =
+    word.length >= 3 && !known && !learned &&
+        word.all { it.isLetter() || it == '\'' }
+
+// ---------- Languages ----------
+
+/**
+ * Standard language packs. Dictionaries are FrequencyWords top 20k
+ * per language (MIT); English is the big 200k list. Layouts and
+ * long-press accents live in Layouts.alphaFor.
+ */
+enum class KbLanguage(
+    val code: String, val displayName: String, val keyLabel: String,
+    val asset: String
+) {
+    EN("en", "English (US)", "ENG", "words.txt"),
+    ES("es", "Español", "ESP", "words_es.txt"),
+    FR("fr", "Français", "FRA", "words_fr.txt"),
+    DE("de", "Deutsch", "DEU", "words_de.txt"),
+    PT("pt", "Português", "POR", "words_pt.txt"),
+    IT("it", "Italiano", "ITA", "words_it.txt"),
+    NL("nl", "Nederlands", "NED", "words_nl.txt"),
+    SV("sv", "Svenska", "SVE", "words_sv.txt"),
+    PL("pl", "Polski", "POL", "words_pl.txt"),
+    TR("tr", "Türkçe", "TUR", "words_tr.txt"),
+    ID("id", "Bahasa Indonesia", "IND", "words_id.txt");
+
+    companion object {
+        fun fromCode(code: String?): KbLanguage =
+            values().firstOrNull { it.code == code } ?: EN
+        /** Enabled set from stored codes; English always available. */
+        fun enabledFrom(stored: String?): List<KbLanguage> {
+            val codes = stored?.split(",")?.map { it.trim() }
+                ?.filter { it.isNotEmpty() } ?: emptyList()
+            val list = values().filter { it.code in codes }
+            return if (list.isEmpty()) listOf(EN) else list
+        }
+        fun encodeEnabled(list: List<KbLanguage>): String =
+            list.joinToString(",") { it.code }
+        /** Next enabled language after [current], wrapping. */
+        fun cycle(enabled: List<KbLanguage>, current: KbLanguage): KbLanguage {
+            if (enabled.isEmpty()) return EN
+            val i = enabled.indexOf(current)
+            return enabled[(i + 1).mod(enabled.size)]
+        }
+    }
+}
+
+// ---------- Clipboard suggestion chip ----------
+
+/**
+ * Fresh-copy chip state. Pure logic: chip shows for
+ * [ttlMs] after a copy, dies on typing/dismiss/paste, new copy
+ * replaces it. Never shown in password fields or when either
+ * clipboard toggle is off. Contents are never logged.
+ */
+/**
+ * Screenshot paste chip decision (1.1.11). A screenshot counts
+ * when MediaStore says it landed in a Screenshots folder (or
+ * the name says screenshot), it is fresh, and we have not
+ * already shown this one. Contents never logged.
+ */
+fun isScreenshotPath(pathOrName: String?): Boolean {
+    val s = pathOrName?.lowercase() ?: return false
+    return "screenshot" in s
+}
+
+fun screenshotChipWanted(id: Long, dateAddedSec: Long, nowMs: Long,
+                         lastShownId: Long,
+                         ttlMs: Long = 60_000L): Boolean =
+    id > 0L && id != lastShownId &&
+        nowMs - dateAddedSec * 1000L in 0..ttlMs
+
+class ClipChipState(private val ttlMs: Long = 20_000L) {
+    var text: String? = null
+        private set
+    var imageUri: String? = null
+        private set
+    var imageMime: String? = null
+        private set
+    private var shownAtMs = 0L
+
+    val isImage: Boolean get() = imageUri != null
+    val hasContent: Boolean get() = text != null || imageUri != null
+
+    fun onCopyText(value: String, nowMs: Long) {
+        if (value.isBlank()) return
+        text = value; imageUri = null; imageMime = null; shownAtMs = nowMs
+    }
+    fun onCopyImage(uri: String, mime: String, nowMs: Long) {
+        text = null; imageUri = uri; imageMime = mime; shownAtMs = nowMs
+    }
+    fun visible(nowMs: Long, chipOn: Boolean, historyOn: Boolean,
+                password: Boolean): Boolean =
+        hasContent && chipOn && historyOn && !password &&
+            nowMs - shownAtMs in 0 until ttlMs
+    fun expired(nowMs: Long): Boolean =
+        hasContent && nowMs - shownAtMs >= ttlMs
+    fun dismiss() { text = null; imageUri = null; imageMime = null }
+    /** Typing a word kills the chip; returns true if it was showing. */
+    fun onTyping(): Boolean {
+        val was = hasContent; dismiss(); return was
+    }
+    fun preview(maxChars: Int = 28): String =
+        if (isImage) "Paste image" else clipPreview(text.orEmpty(), maxChars)
+}
+
+/**
+ * Ellipsize by binary search (1.1.10 clipboard ANR fix).
+ * The old view loop dropped one char at a time and re-measured
+ * the whole shrinking string every step: O(n^2) measureText on
+ * the UI thread per visible row per frame. A 10,000-char history
+ * entry scanned ~50M chars per draw; the uncapped current clip
+ * at 100k chars scanned ~5B. This probes O(log n) prefixes.
+ * [measure] is Paint.measureText in the view, a fake in tests.
+ */
+fun ellipsizeToWidth(text: String, maxWidth: Float,
+                     measure: (String) -> Float): String {
+    if (maxWidth <= 0f || text.isEmpty()) return ""
+    if (measure(text) <= maxWidth) return text
+    if (measure("\u2026") > maxWidth) return "\u2026"
+    var lo = 0; var hi = text.length
+    while (lo < hi) {
+        val mid = (lo + hi + 1) / 2
+        if (measure(text.substring(0, mid) + "\u2026") <= maxWidth)
+            lo = mid else hi = mid - 1
+    }
+    var end = lo
+    // Never split a grapheme at the cut (1.1.11): surrogate
+    // pairs, ZWJ sequences, combining marks, variation
+    // selectors, skin-tone modifiers, regional-indicator
+    // flag pairs. Back off until the cluster is whole or gone.
+    while (end in 1 until text.length) {
+        val next = text[end]
+        val nextCp = text.codePointAt(end)
+        val nextType = Character.getType(next)
+        val riBefore = run {
+            var n = 0; var i = end
+            while (i >= 2 && text[i - 2].isHighSurrogate() &&
+                text.codePointAt(i - 2) in 0x1F1E6..0x1F1FF) { n++; i -= 2 }
+            n
+        }
+        when {
+            text[end - 1].isHighSurrogate() && next.isLowSurrogate() -> end--
+            next == '\u200D' || text[end - 1] == '\u200D' -> end--
+            nextType == Character.NON_SPACING_MARK.toInt() ||
+                nextType == Character.COMBINING_SPACING_MARK.toInt() ||
+                nextType == Character.ENCLOSING_MARK.toInt() -> end--
+            nextCp in 0xFE00..0xFE0F || nextCp in 0x1F3FB..0x1F3FF -> end--
+            riBefore % 2 == 1 && nextCp in 0x1F1E6..0x1F1FF -> end -= 2
+            else -> break
+        }
+    }
+    return text.substring(0, end) + "\u2026"
+}
+
+/**
+ * Clipboard row display text: single line, hard-capped before any
+ * measuring. Paste still uses the full entry; only the row label
+ * is capped. Computed once when rows are built, never per frame.
+ */
+fun clipDisplayText(raw: String, cap: Int = 240): String =
+    raw.take(cap).replace('\n', ' ').replace('\r', ' ')
+        .replace('\t', ' ')
+
+/**
+ * Key feedback throttle (1.1.10): Kyle's logcat showed audio/
+ * vibrator superseded spam per key with 2.6-3.3s input response
+ * times. Sound+haptics faster than this add churn, not feel.
+ */
+fun feedbackDue(nowMs: Long, lastMs: Long, minGapMs: Long): Boolean =
+    lastMs <= 0L || nowMs - lastMs >= minGapMs
+
+/** Bitmap draw guard: recycled/empty bitmaps render placeholder. */
+fun bitmapUsable(recycled: Boolean, width: Int, height: Int): Boolean =
+    !recycled && width > 0 && height > 0
+
+/** Single-line truncated chip preview. */
+fun clipPreview(raw: String, maxChars: Int = 28): String {
+    val oneLine = raw.take(512).replace(Regex("\\s+"), " ").trim()
+    return if (oneLine.length <= maxChars) oneLine
+        else oneLine.take(maxChars - 1).trimEnd() + "…"
+}
+
+// ---------- ASCII emoticons ----------
+
+/** Text inserted for an emoticon tap: face + space. */
+fun emoticonInsert(face: String): String = face + " "
+
+/** After inserting, return to letters if the WP setting is on. */
+fun emoticonSwitchBack(settingOn: Boolean): Boolean = settingOn
+
+/** Classic faces offered in the strip for a few keywords. */
+object AsciiKeywords {
+    val map: Map<String, String> = mapOf(
+        "happy" to ":-)", "smile" to ":-)", "sad" to ":-(",
+        "wink" to ";-)", "laugh" to "XD", "love" to "<3",
+        "shrug" to "¯\\_(ツ)_/¯", "angry" to ">:(", "cool" to "B-)",
+        "cry" to "T_T", "surprised" to ":-O", "tongue" to ":-P"
+    )
+    fun face(word: String): String? = map[word.lowercase()]
+}
+
+// ---------- Inline autofill (provider chosen in Android settings) ----------
+
+/** Strip owner priority in credential fields. */
+enum class StripOwner { AUTOFILL, CLIP_CHIP, SUGGESTIONS }
+
+/**
+ * Inline suggestions need API 30+ and the toggle on. The keyboard
+ * never sees credential values; the provider renders its own views.
+ */
+fun autofillInlineEnabled(sdkInt: Int, toggleOn: Boolean): Boolean =
+    sdkInt >= 30 && toggleOn
+
+fun stripOwner(autofillShowing: Boolean, clipChipShowing: Boolean,
+               credentialField: Boolean): StripOwner = when {
+    autofillShowing -> StripOwner.AUTOFILL
+    clipChipShowing && !credentialField -> StripOwner.CLIP_CHIP
+    else -> StripOwner.SUGGESTIONS
+}
+
+// ---------- Android version gates (minSdk 14, Android 4.0) ----------
+
+/** English dictionary lines to load; old phones get a capped tier. */
+fun dictionaryLineCap(sdkInt: Int): Int = when {
+    sdkInt < 21 -> 60_000
+    sdkInt < 26 -> 120_000
+    else -> Int.MAX_VALUE
+}
+
+/** Feature availability by Android API level. Pure, for tests. */
+data class FeatureMatrix(
+    val coreTyping: Boolean, val languages: Boolean,
+    val clipboardText: Boolean, val imagePaste: Boolean,
+    val materialYou: Boolean, val inlineAutofill: Boolean,
+    val runtimePermissions: Boolean, val hasGlyphFilter: Boolean
+)
+
+fun featureMatrix(sdkInt: Int): FeatureMatrix = FeatureMatrix(
+    coreTyping = sdkInt >= 14,
+    languages = sdkInt >= 14,
+    clipboardText = sdkInt >= 14,
+    imagePaste = sdkInt >= 25,
+    materialYou = sdkInt >= 31,
+    inlineAutofill = sdkInt >= 30,
+    runtimePermissions = sdkInt >= 23,
+    hasGlyphFilter = sdkInt >= 23
+)
+
+
+// ---------- Voice model resolution (1.1.4) ----------
+
+/**
+ * Why Whisper can or cannot run right now. 1.1.3 folded native-load
+ * failure into "no model", which lied when the bundled model was
+ * present. These states keep the causes apart.
+ */
+enum class VoiceModelState {
+    READY, NEEDS_PREPARE, TINY_NOT_DOWNLOADED,
+    BUNDLED_MISSING, NATIVE_UNAVAILABLE
+}
+
+fun resolveVoiceModel(
+    nativeAvailable: Boolean,
+    selectedBundled: Boolean,
+    bundledAssetPresent: Boolean,
+    extractedPresent: Boolean,
+    tinyDownloaded: Boolean
+): VoiceModelState = when {
+    !nativeAvailable -> VoiceModelState.NATIVE_UNAVAILABLE
+    selectedBundled && extractedPresent -> VoiceModelState.READY
+    selectedBundled && bundledAssetPresent -> VoiceModelState.NEEDS_PREPARE
+    selectedBundled -> VoiceModelState.BUNDLED_MISSING
+    tinyDownloaded -> VoiceModelState.READY
+    else -> VoiceModelState.TINY_NOT_DOWNLOADED
+}
+
+/** Plain panel text per state. Never says download for bundled. */
+fun voiceModelMessage(state: VoiceModelState): String = when (state) {
+    VoiceModelState.READY -> ""
+    VoiceModelState.NEEDS_PREPARE -> "Preparing voice model…"
+    VoiceModelState.TINY_NOT_DOWNLOADED ->
+        "Tiny model is not downloaded. Download it in Typing settings, or pick the bundled base model."
+    VoiceModelState.BUNDLED_MISSING ->
+        "Bundled voice model is missing. Reinstall Modern Edition."
+    VoiceModelState.NATIVE_UNAVAILABLE ->
+        "Whisper engine could not load on this phone. Pick Android voice in Typing settings."
+}
+
+/** Auto falls back to Android except while bundled model prepares. */
+fun voiceUseWhisper(pref: VoiceEnginePref, state: VoiceModelState): Boolean =
+    when (pref) {
+        VoiceEnginePref.ANDROID -> false
+        VoiceEnginePref.WHISPER -> true
+        VoiceEnginePref.AUTO -> state == VoiceModelState.READY ||
+            state == VoiceModelState.NEEDS_PREPARE
+    }
+
+// ---------- Voice panel layout (1.1.4 overlap fix) ----------
+
+/** Word-wrap for panel status text; long words hard-split. */
+fun wrapPanelText(text: String, maxChars: Int): List<String> {
+    if (text.isBlank() || maxChars <= 0) return emptyList()
+    val lines = ArrayList<String>()
+    var line = ""
+    for (raw in text.trim().split(Regex("\\s+"))) {
+        var word = raw
+        while (word.length > maxChars) {
+            if (line.isNotEmpty()) { lines.add(line); line = "" }
+            lines.add(word.substring(0, maxChars))
+            word = word.substring(maxChars)
+        }
+        line = when {
+            line.isEmpty() -> word
+            line.length + 1 + word.length <= maxChars -> "$line $word"
+            else -> { lines.add(line); word }
+        }
+    }
+    if (line.isNotEmpty()) lines.add(line)
+    return lines
+}
+
+data class VoicePanelLayout(
+    val statusTop: Float, val statusLineH: Float,
+    val maxStatusLines: Int,
+    val micCenterY: Float, val micRadius: Float, val ringPad: Float,
+    val meterTop: Float, val meterBottom: Float,
+    val privacyTop: Float, val privacyH: Float,
+    val buttonsTop: Float, val buttonsH: Float
+) {
+    val statusBottom: Float get() = statusTop + statusLineH * maxStatusLines
+    val micTop: Float get() = micCenterY - micRadius
+    val micBottom: Float get() = micCenterY + micRadius
+    /** Pulse rings stay inside this band (mic band + ring pad). */
+    val ringTop: Float get() = micCenterY - micRadius - ringPad - 2f
+    val ringBottom: Float get() = micCenterY + micRadius + ringPad + 2f
+    val barsCenterY: Float get() = (meterTop + meterBottom) / 2f
+    val privacyBottom: Float get() = privacyTop + privacyH
+    val buttonsBottom: Float get() = buttonsTop + buttonsH
+}
+
+/**
+ * Voice panel bands, top to bottom, never overlapping (1.1.5 fix
+ * for Kyle's screenshot: status through the mic, dotted level
+ * line across the mic): status band, mic circle with pulse-ring
+ * pad reserved, meter band (level bars / transcribing dots,
+ * contained width in the view), privacy line, fixed button row.
+ * Mic radius shrinks on short panels / 2-line status / big font
+ * scale instead of overlapping; privacy line drops on very short
+ * panels rather than crowding. All units dp in the view.
+ */
+fun voicePanelLayout(panelH: Float, buttonH: Float = 44f,
+                     statusLines: Int = 1,
+                     fontScale: Float = 1f): VoicePanelLayout {
+    val scale = fontScale.coerceIn(0.85f, 1.3f)
+    var lines = statusLines.coerceIn(1, 2)
+    // Tight panel + big font: one ellipsized status line rather
+    // than squeezing the mic into the status band.
+    if (lines == 2 && panelH - buttonH - (6f + 20f * scale * 2) < 96f)
+        lines = 1
+    val lineH = 20f * scale
+    val statusTop = 6f
+    val statusBottom = statusTop + lineH * lines
+    val buttonsTop = panelH - buttonH
+    var privacyH = if (panelH >= 175f && lines == 1) 16f else 0f
+    var meterH = if (panelH >= 210f) 24f else 20f
+    fun micBandH(): Float {
+        val privacyTop = buttonsTop - privacyH
+        val meterBottom = privacyTop - 4f
+        val meterTop = meterBottom - meterH
+        return (meterTop - 4f) - (statusBottom + 4f)
+    }
+    if (micBandH() < 52f && privacyH > 0f) privacyH = 0f
+    if (micBandH() < 48f) meterH = 14f
+    val privacyTop = buttonsTop - privacyH
+    val meterBottom = privacyTop - 4f
+    val meterTop = meterBottom - meterH
+    val micAreaTop = statusBottom + 4f
+    val micBandBottom = meterTop - 4f
+    val bandH = maxOf(24f, micBandBottom - micAreaTop)
+    val ringPad = minOf(11f, bandH * 0.15f)
+    val micRadius = minOf(42f, bandH / 2f - ringPad - 2f)
+        .coerceAtLeast(12f)
+    val micCenterY = micAreaTop + bandH / 2f
+    return VoicePanelLayout(statusTop, lineH, lines, micCenterY,
+        micRadius, ringPad, meterTop, meterBottom, privacyTop,
+        privacyH, buttonsTop, buttonH)
+}
+
+/**
+ * Speaking-animation amplitude smoothing: fast attack so bars jump
+ * with the voice, smooth decay so they fall gently. Pure logic.
+ */
+fun smoothVoiceLevel(current: Float, target: Float): Float {
+    val t = target.coerceIn(0f, 1f)
+    val k = if (t > current) 0.55f else 0.18f
+    return (current + (t - current) * k).coerceIn(0f, 1f)
+}
+
+class VoiceLevelSmoother {
+    var current: Float = 0f
+        private set
+    fun push(raw: Float): Float {
+        current = smoothVoiceLevel(current, raw)
+        return current
+    }
+    /** Frame tick with no new sample: gentle decay toward silence. */
+    fun decayTick(): Float {
+        current = smoothVoiceLevel(current, 0f)
+        return current
+    }
+    fun reset() { current = 0f }
+}
+
+/** Bar height fraction: sqrt lifts quiet speech into view. */
+fun voiceBarFraction(level: Float): Float =
+    kotlin.math.sqrt(level.coerceIn(0f, 1f))
+
+/** Pulse ring radius, contained in the layout ring pad. */
+fun voicePulseRadius(micRadius: Float, ringPad: Float,
+                     amplitude: Float, phase: Float): Float =
+    micRadius + 2f + ringPad * phase.coerceIn(0f, 1f) *
+        (0.35f + 0.65f * amplitude.coerceIn(0f, 1f))
+
+/** Pulse ring alpha: louder = stronger, expanding = fading. */
+fun voicePulseAlpha(amplitude: Float, phase: Float): Int =
+    ((1f - phase.coerceIn(0f, 1f)) *
+        amplitude.coerceIn(0f, 1f) * 170f).toInt().coerceIn(0, 255)
+
+// ---------- Emoji continuous scroll (1.1.4) ----------
+
+data class EmojiSectionSpec(val count: Int, val cols: Int)
+
+/**
+ * One continuous emoji list: section header + grid rows per section,
+ * WP Anniversary order, ASCII last. Pure offset math so drawing
+ * only touches visible rows and the bottom bar can highlight the
+ * section under the scroll position.
+ */
+class EmojiScrollModel(
+    val sections: List<EmojiSectionSpec>,
+    val headerH: Float,
+    val cellH: Float
+) {
+    val sectionTops: List<Float>
+    val sectionHeights: List<Float>
+    val contentHeight: Float
+
+    init {
+        val tops = ArrayList<Float>(); val heights = ArrayList<Float>()
+        var y = 0f
+        for (s in sections) {
+            tops.add(y)
+            val h = headerH + rowsFor(s) * cellH
+            heights.add(h); y += h
+        }
+        sectionTops = tops; sectionHeights = heights; contentHeight = y
+    }
+
+    fun rowsFor(s: EmojiSectionSpec): Int =
+        if (s.count <= 0) 1 else (s.count + s.cols - 1) / s.cols
+
+    fun maxScroll(viewportH: Float): Float =
+        maxOf(0f, contentHeight - viewportH)
+
+    fun clampScroll(scroll: Float, viewportH: Float): Float =
+        scroll.coerceIn(0f, maxScroll(viewportH))
+
+    /** Section whose header is at or just above the scroll top. */
+    fun sectionAt(scroll: Float): Int {
+        var cur = 0
+        for (i in sectionTops.indices) {
+            if (sectionTops[i] <= scroll + 1f) cur = i else break
+        }
+        return cur
+    }
+
+    /** Content Y of an item's row top. */
+    fun itemTop(section: Int, index: Int): Float {
+        val s = sections[section]
+        return sectionTops[section] + headerH + (index / s.cols) * cellH
+    }
+
+    /**
+     * Item at content Y + column, or null on a header / empty row /
+     * past the end. Returns (section, index).
+     */
+    fun locate(contentY: Float, col: Int): Pair<Int, Int>? {
+        if (contentY < 0f || contentY >= contentHeight) return null
+        val sec = sectionAt(contentY)
+        val s = sections[sec]
+        if (s.count <= 0 || col !in 0 until s.cols) return null
+        val rel = contentY - sectionTops[sec] - headerH
+        if (rel < 0f) return null
+        val idx = (rel / cellH).toInt() * s.cols + col
+        return if (idx < s.count) sec to idx else null
+    }
+
+    /** First/last visible row in a section for a scroll window. */
+    fun visibleRows(section: Int, scroll: Float, viewportH: Float): IntRange {
+        val rows = rowsFor(sections[section])
+        val gridTop = sectionTops[section] + headerH
+        val first = ((scroll - gridTop) / cellH).toInt().coerceIn(0, rows - 1)
+        val last = ((scroll + viewportH - gridTop) / cellH).toInt()
+            .coerceIn(0, rows - 1)
+        return first..last
+    }
+}
+
+/** Remembered emoji scroll for the keyboard session. */
+class EmojiScrollMemory {
+    var scroll: Float = 0f
+        private set
+    fun save(value: Float) { scroll = maxOf(0f, value) }
+    fun restore(maxScroll: Float): Float =
+        scroll.coerceIn(0f, maxOf(0f, maxScroll))
+}
+
+
+// ---------- Suggestion strip scroll (1.1.4) ----------
+
+/** Max horizontal strip scroll; long entries stay fully reachable. */
+fun stripMaxScroll(entryWidths: List<Float>, areaW: Float): Float =
+    maxOf(0f, entryWidths.sum() - areaW)
+
+fun stripClampScroll(scroll: Float, entryWidths: List<Float>,
+                     areaW: Float): Float =
+    scroll.coerceIn(0f, stripMaxScroll(entryWidths, areaW))
+
+/**
+ * Scroll offset that brings entry [index] fully into view, or null
+ * if the entry is wider than the area (then its start aligns and
+ * swiping reveals the rest; entry widths are measured text + pad,
+ * so no entry is truncated by its own cell).
+ */
+fun stripScrollToReveal(index: Int, entryWidths: List<Float>,
+                        areaW: Float): Float? {
+    if (index !in entryWidths.indices) return null
+    val start = entryWidths.take(index).sum()
+    val end = start + entryWidths[index]
+    if (entryWidths[index] > areaW) return stripClampScroll(start, entryWidths, areaW)
+    return stripClampScroll(end - areaW, entryWidths, areaW)
+        .coerceAtMost(start)
+}
+
+/** One momentum frame: returns (newScroll, newVelocity). */
+fun stripFlingStep(scroll: Float, velocity: Float, dtSec: Float,
+                   entryWidths: List<Float>, areaW: Float): Pair<Float, Float> {
+    val max = stripMaxScroll(entryWidths, areaW)
+    var next = scroll + velocity * dtSec
+    var vel = velocity * 0.92f
+    if (next <= 0f) { next = 0f; vel = 0f }
+    if (next >= max) { next = max; vel = 0f }
+    if (kotlin.math.abs(vel) < 12f) vel = 0f
+    return next to vel
+}
+
+// ---------- Clipboard panel scroll (1.1.12) ----------
+
+/**
+ * Row offsets for the clipboard list, built once per data change.
+ * Drawing and hit-testing touch only visible rows; the old draw
+ * summed every row height and walked all rows every frame, and
+ * scrolling had no momentum at all (emoji/strip had fling,
+ * clipboard stopped dead on lift, so a 30-entry history took
+ * swipe after swipe through a ~3-row viewport).
+ */
+class ClipScrollLayout(val heights: List<Float>) {
+    val tops: FloatArray = FloatArray(heights.size)
+    val totalHeight: Float
+
+    init {
+        var y = 0f
+        for (i in heights.indices) { tops[i] = y; y += heights[i] }
+        totalHeight = y
+    }
+
+    fun maxScroll(viewportH: Float): Float =
+        maxOf(0f, totalHeight - viewportH)
+
+    fun clampScroll(scroll: Float, viewportH: Float): Float =
+        scroll.coerceIn(0f, maxScroll(viewportH))
+
+    /** First..last row intersecting [scroll, scroll+viewportH). */
+    fun visibleRange(scroll: Float, viewportH: Float): IntRange {
+        if (heights.isEmpty() || viewportH <= 0f) return IntRange.EMPTY
+        val end = scroll + viewportH
+        // Binary search: last row whose top is above the end.
+        var lo = 0; var hi = heights.size - 1; var last = 0
+        while (lo <= hi) {
+            val mid = (lo + hi) / 2
+            if (tops[mid] < end) { last = mid; lo = mid + 1 }
+            else hi = mid - 1
+        }
+        var first = last
+        while (first > 0 && tops[first] > scroll) first--
+        // first is the row containing scroll, or row 0 above it.
+        if (tops[first] + heights[first] <= scroll && first < last)
+            first++
+        return first..last
+    }
+
+    /** Row index at content Y, or -1 past the ends. */
+    fun rowIndexAt(contentY: Float): Int {
+        if (contentY < 0f || contentY >= totalHeight) return -1
+        var lo = 0; var hi = heights.size - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) / 2
+            when {
+                contentY < tops[mid] -> hi = mid - 1
+                contentY >= tops[mid] + heights[mid] -> lo = mid + 1
+                else -> return mid
+            }
+        }
+        return -1
+    }
+}
+
+/**
+ * Smoothed scroll velocity (px/s) from one move sample.
+ * [scrollDeltaPx] is how far the scroll offset moved, so a
+ * finger flicking up yields positive velocity (toward history).
+ */
+fun scrollVelocitySample(prevVel: Float, scrollDeltaPx: Float,
+                         dtSec: Float, maxVel: Float): Float {
+    if (dtSec <= 0.001f) return prevVel
+    val instant = scrollDeltaPx / dtSec
+    return (prevVel * 0.55f + instant * 0.45f)
+        .coerceIn(-maxVel, maxVel)
+}
+
+/**
+ * One clipboard momentum frame: returns (newScroll, newVelocity).
+ * Friction is time-based (0.92 per 16 ms frame, normalized), so
+ * 60 Hz and 120 Hz panels glide the same distance.
+ */
+fun clipFlingStep(scroll: Float, velocity: Float, dtSec: Float,
+                  maxScroll: Float, minVel: Float): Pair<Float, Float> {
+    if (maxScroll <= 0f) return 0f to 0f
+    var next = scroll + velocity * dtSec
+    val frames = (dtSec / 0.016f).coerceIn(0.25f, 4f)
+    var vel = velocity * Math.pow(0.92, frames.toDouble()).toFloat()
+    if (next <= 0f) { next = 0f; vel = 0f }
+    if (next >= maxScroll) { next = maxScroll; vel = 0f }
+    if (kotlin.math.abs(vel) < minVel) vel = 0f
+    return next to vel
+}
+
+// ---------- Settings preview auto-scale (1.1.4) ----------
+
+/**
+ * Uniform scale fitting the preview into its container: design
+ * width is the reference keyboard width, height is capped.
+ * Aspect always preserved; narrow screens shrink, wide screens
+ * may grow a little, never past the height cap.
+ */
+fun previewScale(containerW: Float, naturalH: Float,
+                 designW: Float, maxH: Float): Float {
+    if (containerW <= 0f || naturalH <= 0f || designW <= 0f || maxH <= 0f)
+        return 1f
+    return minOf(containerW / designW, maxH / naturalH)
+        .coerceIn(0.1f, 1.5f)
+}
+
+/** Inverse of the preview transform, for tap-to-select-key. */
+fun previewHit(x: Float, y: Float, scale: Float,
+               translateX: Float, translateY: Float): Pair<Float, Float> {
+    val s = if (scale == 0f) 1f else scale
+    return (x - translateX) / s to (y - translateY) / s
+}
+
+// ---------- Whisper availability truth (1.1.4) ----------
+
+enum class VoiceAvailability {
+    BUNDLED_READY, BUNDLED_PREPARES_ON_USE, BUNDLED_UNAVAILABLE,
+    TINY_READY, TINY_NOT_DOWNLOADED, NATIVE_UNAVAILABLE
+}
+
+/**
+ * Single source of truth for what settings/panel may claim.
+ * "Bundled" is only claimed when the asset verified present at
+ * the expected size in this build.
+ */
+fun voiceAvailability(
+    nativeAvailable: Boolean,
+    selectedBundled: Boolean,
+    bundledVerified: Boolean,
+    extractedPresent: Boolean,
+    tinyDownloaded: Boolean
+): VoiceAvailability = when {
+    !nativeAvailable -> VoiceAvailability.NATIVE_UNAVAILABLE
+    selectedBundled && extractedPresent -> VoiceAvailability.BUNDLED_READY
+    selectedBundled && bundledVerified ->
+        VoiceAvailability.BUNDLED_PREPARES_ON_USE
+    selectedBundled -> VoiceAvailability.BUNDLED_UNAVAILABLE
+    tinyDownloaded -> VoiceAvailability.TINY_READY
+    else -> VoiceAvailability.TINY_NOT_DOWNLOADED
+}
+
+/** Settings line for the selected model. No false bundled claim. */
+fun voiceAvailabilityText(a: VoiceAvailability): String = when (a) {
+    VoiceAvailability.BUNDLED_READY -> "Base model: bundled, ready."
+    VoiceAvailability.BUNDLED_PREPARES_ON_USE ->
+        "Base model: bundled. Prepares on first voice use."
+    VoiceAvailability.BUNDLED_UNAVAILABLE ->
+        "Base model unavailable in this build. Pick Tiny to download, or Android voice."
+    VoiceAvailability.TINY_READY -> "Tiny model: downloaded, ready."
+    VoiceAvailability.TINY_NOT_DOWNLOADED ->
+        "Tiny model is not downloaded yet."
+    VoiceAvailability.NATIVE_UNAVAILABLE ->
+        "Whisper engine could not load on this phone. Android voice still works."
+}
+
+/** Radio label for the base model; "(bundled)" only when verified. */
+fun baseModelLabel(bundledVerified: Boolean): String =
+    if (bundledVerified) "Base multilingual (bundled)"
+    else "Base multilingual"
+
+
+// ---------- Nub touch harness (1.1.4 evidence) ----------
+
+/** Clamp a drag point inside keyboard bounds; mode never ends. */
+fun nubClampToBounds(x: Float, y: Float, w: Float, h: Float):
+    Pair<Float, Float> = x.coerceIn(0f, maxOf(0f, w)) to
+        y.coerceIn(0f, maxOf(0f, h))
+
+enum class NubTouchAction { DOWN, MOVE, UP, CANCEL, OUTSIDE,
+    EXTRA_DOWN, EXTRA_UP }
+
+/**
+ * Simulated nub touch sequences through the real engage/drag/pad
+ * state machines. Counts hide emissions from our code: the state
+ * machines return "hide?" and every path must answer false.
+ * Finger leaving bounds (incl. bottom nav zone) keeps cursor
+ * mode; tracking clamps to bounds. No typed text involved.
+ */
+class NubTouchHarness(
+    private val boundsW: Float = 1080f,
+    private val boundsH: Float = 900f
+) {
+    private val control = CursorControl(27f, 48f, 120L, 30f)
+    var hideEmissions = 0; private set
+    /** Letter commits during nub touch: must stay zero. */
+    var commits = 0; private set
+    /** Keys crossed that ownership suppressed (count only). */
+    var suppressedKeys = 0; private set
+    private var lastKeyCell: Pair<Int, Int>? = null
+    var charSteps = 0; private set
+    var lineSteps = 0; private set
+    var moveCount = 0; private set
+    var engagedEver = false; private set
+    val exitedSides = mutableSetOf<String>()
+    val engaged: Boolean get() = control.engaged
+
+    fun feed(action: NubTouchAction, x: Float, y: Float, atMs: Long) {
+        when (action) {
+            NubTouchAction.DOWN -> {
+                // Touch claimed by nub from DOWN: pending key
+                // suppressed, zero commits for the whole touch.
+                control.down(CursorSource.NUB, x, y, atMs)
+                suppressedKeys = 1
+                lastKeyCell = (x / 108f).toInt() to (y / 90f).toInt()
+            }
+            NubTouchAction.MOVE -> {
+                moveCount++
+                val cell = (x / 108f).toInt() to (y / 90f).toInt()
+                if (cell != lastKeyCell) {
+                    suppressedKeys++; lastKeyCell = cell
+                }
+                val (sx, sy) = control.move(x, y, atMs, boundsW, boundsH)
+                charSteps += sx; lineSteps += sy
+                engagedEver = control.engagedEver
+                exitedSides.addAll(control.exitedSides)
+            }
+            NubTouchAction.UP -> {
+                if (control.end(CursorDragEnd.UP)) hideEmissions++
+            }
+            NubTouchAction.CANCEL -> {
+                if (control.end(CursorDragEnd.CANCEL)) hideEmissions++
+            }
+            NubTouchAction.OUTSIDE, NubTouchAction.EXTRA_DOWN,
+            NubTouchAction.EXTRA_UP -> {
+                if (control.outside()) hideEmissions++
+            }
+        }
+    }
+}
+
+
+// ---------- Cursor control rebuild (1.1.4) ----------
+
+enum class CursorSource { NONE, NUB, SPACE, EDIT }
+enum class CursorPhase { IDLE, TOUCHED, ENGAGED }
+enum class CursorRoute { NUB, SPACE_DRAG, SWIPE, KEY, LONG_PRESS }
+
+/**
+ * Touch-routing priority, one table, no competing handlers:
+ * nub zone > spacebar drag > swipe typing > key press >
+ * long-press popup. (Swipe typing itself ships in 1.1.5; the
+ * route is reserved so it cannot fight cursor control.)
+ */
+fun cursorRoute(inNubZone: Boolean, spaceDragActive: Boolean,
+                swipeCandidate: Boolean, onKey: Boolean,
+                longPressCandidate: Boolean): CursorRoute = when {
+    inNubZone -> CursorRoute.NUB
+    spaceDragActive -> CursorRoute.SPACE_DRAG
+    swipeCandidate -> CursorRoute.SWIPE
+    onKey -> CursorRoute.KEY
+    longPressCandidate -> CursorRoute.LONG_PRESS
+    else -> CursorRoute.KEY
+}
+
+/**
+ * Single cursor-control state machine owning nub + spacebar
+ * drag. Touch claimed on down, zero key commits for the whole
+ * touch. Engage (1.1.5 latency tuning, Kyle: "delay when
+ * moving"): hold [holdMs] (120ms, was 200) OR clear movement
+ * intent — drag past [moveIntentPx] after a brief touch
+ * ([moveIntentMs]) — whichever first. Move-intent engage feeds
+ * the accumulated delta from the down point, so the cursor
+ * moves in the same event instead of discarding pre-engage
+ * travel and waiting for another step. Plain tap (no hold, no
+ * drag) still does nothing. Cardinal drag = chars/lines with
+ * velocity scaling, diagonal resolves to the dominant axis,
+ * release/cancel/outside/extra-pointer/bounds-exit end cursor
+ * mode only and never hide the keyboard.
+ * Selection via shift+nub: deferred (undocumented in WP study).
+ */
+class CursorControl(
+    stepXPx: Float = 27f,
+    stepYPx: Float = 48f,
+    private val holdMs: Long = 120L,
+    private val moveIntentPx: Float = 30f,
+    private val moveIntentMs: Long = 35L
+) {
+    var source: CursorSource = CursorSource.NONE
+        private set
+    var phase: CursorPhase = CursorPhase.IDLE
+        private set
+    private val pad = CursorPad(stepXPx, stepYPx)
+    private val stepXPx = stepXPx
+    private var downAtMs = 0L
+    private var downX = 0f; private var downY = 0f
+    private var lastX = 0f; private var lastY = 0f
+    private var lastMoveMs = 0L
+    var moveCount = 0; private set
+    var engagedEver = false; private set
+    val exitedSides = mutableSetOf<String>()
+    val engaged: Boolean get() = phase == CursorPhase.ENGAGED
+    val active: Boolean get() = phase != CursorPhase.IDLE
+
+    fun down(src: CursorSource, x: Float, y: Float, atMs: Long) {
+        source = src; phase = CursorPhase.TOUCHED
+        downAtMs = atMs; moveCount = 0; engagedEver = false
+        exitedSides.clear(); pad.reset()
+        downX = x; downY = y; lastX = x; lastY = y; lastMoveMs = atMs
+    }
+
+    fun tryEngage(atMs: Long): Boolean {
+        if (phase == CursorPhase.TOUCHED && atMs - downAtMs >= holdMs) {
+            phase = CursorPhase.ENGAGED; engagedEver = true; return true
+        }
+        return false
+    }
+
+    /** Spacebar long-press / slide engages immediately. */
+    fun engageNow() {
+        if (phase == CursorPhase.TOUCHED) {
+            phase = CursorPhase.ENGAGED; engagedEver = true
+        }
+    }
+
+    /**
+     * Move to a raw point. Returns (charSteps, lineSteps),
+     * dominant axis only. Bounds exit keeps mode; tracking
+     * clamps. Before engage, small movement earns nothing and
+     * never types; clear movement intent engages and counts.
+     */
+    fun move(x: Float, y: Float, atMs: Long,
+             boundsW: Float, boundsH: Float): Pair<Int, Int> {
+        if (!active) return 0 to 0
+        moveCount++
+        if (x < 0f) exitedSides.add("left")
+        if (x > boundsW) exitedSides.add("right")
+        if (y < 0f) exitedSides.add("top")
+        if (y > boundsH) exitedSides.add("bottom")
+        val (cx, cy) = nubClampToBounds(x, y, boundsW, boundsH)
+        var justEngagedByIntent = false
+        if (!engaged) {
+            val elapsed = atMs - downAtMs
+            val distFromDown = kotlin.math.hypot(cx - downX, cy - downY)
+            when {
+                elapsed >= holdMs -> {
+                    phase = CursorPhase.ENGAGED; engagedEver = true
+                }
+                elapsed >= moveIntentMs && distFromDown >= moveIntentPx -> {
+                    phase = CursorPhase.ENGAGED; engagedEver = true
+                    justEngagedByIntent = true
+                }
+                else -> { lastX = cx; lastY = cy; lastMoveMs = atMs
+                    return 0 to 0 }
+            }
+        }
+        // Move-intent: count travel from the down point so the
+        // first character lands in this same event. Hold-engage
+        // via timer: lastX already tracks the finger.
+        val fromX = if (justEngagedByIntent) downX else lastX
+        val fromY = if (justEngagedByIntent) downY else lastY
+        val dx = cx - fromX; val dy = cy - fromY
+        // Intent-engage delta spans the whole touch so far, so
+        // velocity uses elapsed-since-down, not the last interval.
+        val dtMs = maxOf(1L,
+            if (justEngagedByIntent) atMs - downAtMs
+            else atMs - lastMoveMs)
+        val speedPxPerMs = kotlin.math.hypot(dx, dy) / dtMs
+        val stepsPerSec = if (stepXPx > 0f)
+            speedPxPerMs / stepXPx * 1000f else 0f
+        val (sx, sy) = pad.feed(dx, dy, stepsPerSec)
+        lastX = cx; lastY = cy; lastMoveMs = atMs
+        return if (kotlin.math.abs(sx) >= kotlin.math.abs(sy))
+            sx to 0 else 0 to sy
+    }
+
+    /** End touch. Returns hide-keyboard: always false. */
+    fun end(kind: CursorDragEnd): Boolean {
+        source = CursorSource.NONE; phase = CursorPhase.IDLE
+        return false
+    }
+
+    /** Outside/extra pointer: never ends input, never hides. */
+    fun outside(): Boolean = false
+
+    fun reset() {
+        source = CursorSource.NONE; phase = CursorPhase.IDLE
+        pad.reset()
+    }
+}
+
+// ---------- Swipe / shape gesture typing (1.1.5) ----------
+
+/**
+ * Original shape-writing decoder, WP behavior from WP-STUDY.md:
+ * glide across letters, lift commits the best word, strip holds
+ * alternatives, backspace right after deletes the whole word.
+ * Scoring tuned on synthetic paths (corner-cut + smooth wander)
+ * against the shipped wordlist: shape distance between the user
+ * path and the ideal letter-center path (both arc-length
+ * resampled), first/last anchor distance, path-length ratio, and
+ * frequency rank. Candidate prefilter: first/last letter near the
+ * path ends, plus LCS alignment between the collapsed candidate
+ * and the nearest-key sequence (greedy subsequence breaks when an
+ * interior letter is corner-cut: hello loses e, LCS still counts
+ * h,l,o). Pure logic, unit-tested with synthetic paths.
+ */
+data class SwipePoint(val x: Float, val y: Float)
+
+/** Letter-key centers in grid units for a language layout. */
+fun swipeKeyCenters(lang: KbLanguage): Map<Char, SwipePoint> {
+    val out = LinkedHashMap<Char, SwipePoint>()
+    val rows = Layouts.alphaFor(lang, flat = true).take(3)
+    for ((rowIdx, row) in rows.withIndex()) {
+        var x = gridOffsetUnits(row.map { it.weight }.sum())
+        for (def in row) {
+            if (def.code.length == 1 && def.code[0].isLetter()) {
+                out[def.code[0]] = SwipePoint(x + def.weight / 2f, rowIdx.toFloat())
+            }
+            x += def.weight
+        }
+    }
+    return out
+}
+
+private val swipeAccentBase: Map<Char, Char> = mapOf(
+    'à' to 'a', 'á' to 'a', 'â' to 'a', 'ä' to 'a', 'ã' to 'a', 'å' to 'a',
+    'æ' to 'a', 'ā' to 'a', 'ç' to 'c', 'ć' to 'c', 'č' to 'c',
+    'đ' to 'd', 'ð' to 'd', 'è' to 'e', 'é' to 'e', 'ê' to 'e', 'ë' to 'e',
+    'ē' to 'e', 'ė' to 'e', 'ę' to 'e', 'ğ' to 'g', 'ì' to 'i', 'í' to 'i',
+    'î' to 'i', 'ï' to 'i', 'ī' to 'i', 'ı' to 'i', 'ł' to 'l',
+    'ń' to 'n', 'ò' to 'o', 'ó' to 'o', 'ô' to 'o', 'ö' to 'o', 'õ' to 'o',
+    'ø' to 'o', 'œ' to 'o', 'ō' to 'o', 'ř' to 'r', 'ß' to 's',
+    'ś' to 's', 'š' to 's', 'ş' to 's', 'ť' to 't', 'ţ' to 't',
+    'ù' to 'u', 'ú' to 'u', 'û' to 'u', 'ü' to 'u', 'ū' to 'u',
+    'ý' to 'y', 'ÿ' to 'y', 'ž' to 'z', 'ź' to 'z', 'ż' to 'z'
+)
+
+/**
+ * Key form of a word for path matching: lowercase letters that
+ * exist on the layout (accents fold to their base key, ñ stays ñ
+ * where the layout has it), apostrophes/hyphens dropped. Null if
+ * any letter has no key (digits, symbols, other scripts).
+ */
+fun swipeKeyForm(word: String, centers: Map<Char, SwipePoint>): String? {
+    val sb = StringBuilder()
+    for (raw in word.lowercase()) {
+        when {
+            raw in centers -> sb.append(raw)
+            raw == '\'' || raw == '-' || raw == '’' -> Unit
+            else -> {
+                val base = swipeAccentBase[raw] ?: return null
+                if (base in centers) sb.append(base) else return null
+            }
+        }
+    }
+    return sb.toString().ifEmpty { null }
+}
+
+/** Double letters collapse: hello -> helo (one pass over l). */
+fun swipeCollapsed(form: String): String {
+    val sb = StringBuilder()
+    for (c in form) if (sb.isEmpty() || sb[sb.length - 1] != c) sb.append(c)
+    return sb.toString()
+}
+
+/** Arc-length resample to [n] evenly spaced points. */
+fun resampleSwipePath(points: List<SwipePoint>, n: Int = 28): List<SwipePoint> {
+    if (points.isEmpty()) return emptyList()
+    if (points.size == 1 || n <= 1) return List(maxOf(1, n)) { points[0] }
+    val seg = FloatArray(points.size - 1)
+    var total = 0f
+    for (i in seg.indices) {
+        val dx = points[i + 1].x - points[i].x
+        val dy = points[i + 1].y - points[i].y
+        seg[i] = kotlin.math.sqrt(dx * dx + dy * dy)
+        total += seg[i]
+    }
+    if (total <= 0f) return List(n) { points[0] }
+    val out = ArrayList<SwipePoint>(n)
+    var i = 0; var acc = 0f
+    for (k in 0 until n) {
+        val target = total * k / (n - 1)
+        while (i < seg.size - 1 && acc + seg[i] < target) { acc += seg[i]; i++ }
+        val t = if (seg[i] <= 0f) 0f
+            else ((target - acc) / seg[i]).coerceIn(0f, 1f)
+        out.add(SwipePoint(
+            points[i].x + (points[i + 1].x - points[i].x) * t,
+            points[i].y + (points[i + 1].y - points[i].y) * t))
+    }
+    return out
+}
+
+fun swipePathLength(points: List<SwipePoint>): Float {
+    var total = 0f
+    for (i in 0 until points.size - 1) {
+        val dx = points[i + 1].x - points[i].x
+        val dy = points[i + 1].y - points[i].y
+        total += kotlin.math.sqrt(dx * dx + dy * dy)
+    }
+    return total
+}
+
+/** Nearest-key sequence along the path, repeats collapsed. */
+fun swipeKeySequence(path: List<SwipePoint>,
+                     centers: Map<Char, SwipePoint>,
+                     unit: Float): String {
+    if (unit <= 0f || centers.isEmpty()) return ""
+    val sb = StringBuilder()
+    for (p in path) {
+        var best: Char? = null; var bestD = Float.MAX_VALUE
+        for ((c, ctr) in centers) {
+            val dx = ctr.x - p.x; val dy = ctr.y - p.y
+            val d = dx * dx + dy * dy
+            if (d < bestD) { bestD = d; best = c }
+        }
+        if (best != null && kotlin.math.sqrt(bestD) <= 0.85f * unit &&
+            (sb.isEmpty() || sb[sb.length - 1] != best)) sb.append(best)
+    }
+    return sb.toString()
+}
+
+/** Longest common subsequence length (alignment for prefilter). */
+fun swipeLcs(a: String, b: String): Int {
+    if (a.isEmpty() || b.isEmpty()) return 0
+    var prev = IntArray(b.length + 1)
+    for (ch in a) {
+        val cur = IntArray(b.length + 1)
+        for (j in b.indices) {
+            cur[j + 1] = if (ch == b[j]) prev[j] + 1
+                else maxOf(prev[j + 1], cur[j])
+        }
+        prev = cur
+    }
+    return prev[b.length]
+}
+
+/**
+ * Swipe start gate: finger moved past threshold AND the gesture
+ * looks like a glide (3+ distinct keys or a long path), so a
+ * slide-to-neighbor tap correction still types one letter.
+ */
+fun swipeShouldStart(distPx: Float, thresholdPx: Float,
+                     distinctKeys: Int, pathLenPx: Float,
+                     unitPx: Float): Boolean =
+    distPx > thresholdPx && (distinctKeys >= 3 || pathLenPx >= 1.8f * unitPx)
+
+/**
+ * Double-letter loop detection: direction reversals near a key
+ * center suggest the finger looped for a double letter
+ * (hello, pizza, zoo). Returns candidate letters.
+ */
+fun swipeLoopLetters(path: List<SwipePoint>,
+                     centers: Map<Char, SwipePoint>,
+                     unit: Float): Set<Char> {
+    if (path.size < 5 || unit <= 0f) return emptySet()
+    val out = HashSet<Char>()
+    for (i in 2 until path.size - 2) {
+        val ax = path[i].x - path[i - 2].x
+        val ay = path[i].y - path[i - 2].y
+        val bx = path[i + 2].x - path[i].x
+        val by = path[i + 2].y - path[i].y
+        val la = kotlin.math.hypot(ax.toDouble(), ay.toDouble())
+        val lb = kotlin.math.hypot(bx.toDouble(), by.toDouble())
+        if (la < 0.25 * unit || lb < 0.25 * unit) continue
+        val cos = (ax * bx + ay * by) / (la * lb)
+        if (cos < -0.35) {
+            var best: Char? = null; var bestD = Float.MAX_VALUE
+            for ((c, ctr) in centers) {
+                val dx = ctr.x - path[i].x; val dy = ctr.y - path[i].y
+                val d = dx * dx + dy * dy
+                if (d < bestD) { bestD = d; best = c }
+            }
+            if (best != null &&
+                kotlin.math.sqrt(bestD) <= 0.9f * unit) out.add(best)
+        }
+    }
+    return out
+}
+
+/** Local previous-word context for swipe ranking (common pairs). */
+val swipeBigrams: Map<String, Set<String>> = mapOf(
+    "i" to setOf("am", "have", "will", "can", "was", "love", "need",
+        "want", "think", "know", "got", "just"),
+    "you" to setOf("are", "have", "can", "will", "know", "want",
+        "need", "got", "too"),
+    "thank" to setOf("you"), "thanks" to setOf("for", "again"),
+    "how" to setOf("are", "much", "many", "long", "about"),
+    "what" to setOf("is", "are", "was", "time", "about", "happened"),
+    "going" to setOf("to", "home", "out", "back"),
+    "want" to setOf("to", "a", "the", "some"),
+    "need" to setOf("to", "a", "the", "some", "help"),
+    "on" to setOf("the", "my", "a", "it", "me"),
+    "in" to setOf("the", "a", "my", "this", "that"),
+    "to" to setOf("the", "a", "be", "go", "get", "see", "do"),
+    "of" to setOf("the", "a", "my", "this"),
+    "for" to setOf("the", "a", "me", "you", "real"),
+    "see" to setOf("you", "it", "the", "ya"),
+    "love" to setOf("you", "it", "this", "that"),
+    "good" to setOf("morning", "night", "luck", "job", "boy"),
+    "happy" to setOf("birthday", "new", "to"),
+    "merry" to setOf("christmas", "cronchmas"),
+    "the" to setOf("poultry", "council", "best", "same", "first",
+        "other", "way", "time")
+)
+
+class SwipeEngine(candidates: List<Pair<String, Int>>) {
+    private data class Entry(val display: String, val form: String,
+                             val rank: Int)
+    // Key form depends on layout centers, resolved at decode time
+    // per entry and cached by display word.
+    private val raw: List<Pair<String, Int>> = candidates
+    private var builtFor: Map<Char, SwipePoint>? = null
+    private var byFirstLast: Map<Pair<Char, Char>, List<Entry>> = emptyMap()
+
+    private fun build(centers: Map<Char, SwipePoint>) {
+        if (builtFor === centers) return
+        // Centers maps from the view are new instances per swipe;
+        // key-set equality is the real cache key.
+        if (builtFor != null && builtFor!!.keys == centers.keys &&
+            byFirstLast.isNotEmpty()) { builtFor = centers; return }
+        val map = HashMap<Pair<Char, Char>, ArrayList<Entry>>()
+        val seen = HashSet<String>()
+        for ((display, rank) in raw) {
+            val form = swipeKeyForm(display, centers) ?: continue
+            val collapsed = swipeCollapsed(form)
+            if (collapsed.length < 2) continue
+            if (!seen.add(display.lowercase())) continue
+            map.getOrPut(collapsed.first() to collapsed.last()) { ArrayList() }
+                .add(Entry(display, collapsed, rank))
+        }
+        byFirstLast = map
+        builtFor = centers
+    }
+
+    /**
+     * Decode a glide path. [centers]/[unit] in the same coordinate
+     * space as [path] (grid units in tests, pixels in the view).
+     * [extras] are learned/slang/tech/profanity/CRONCH candidates
+     * with pseudo-ranks; [allowed] gates every candidate (profanity
+     * + slur opt-in matrix). Best first, display forms.
+     */
+    fun decode(path: List<SwipePoint>, centers: Map<Char, SwipePoint>,
+               unit: Float,
+               extras: List<Pair<String, Int>> = emptyList(),
+               allowed: (String) -> Boolean = { true },
+               limit: Int = 8,
+               prevWord: String? = null): List<String> {
+        if (path.size < 2 || unit <= 0f || centers.isEmpty()) return emptyList()
+        build(centers)
+        val keySeq = swipeKeySequence(path, centers, unit)
+        val userResampled = resampleSwipePath(path)
+        val userLen = swipePathLength(path)
+        val start = path.first(); val end = path.last()
+        fun near(p: SwipePoint): List<Char> = centers.entries
+            .sortedBy { val dx = it.value.x - p.x; val dy = it.value.y - p.y
+                dx * dx + dy * dy }
+            .take(3).map { it.key }
+        val extraEntries = extras.mapNotNull { (display, rank) ->
+            val form = swipeKeyForm(display, centers) ?: return@mapNotNull null
+            val collapsed = swipeCollapsed(form)
+            if (collapsed.length < 2) null else Entry(display, collapsed, rank)
+        }
+        val pool = ArrayList<Entry>()
+        val seen = HashSet<String>()
+        for (f in near(start)) for (l in near(end)) {
+            for (e in byFirstLast[f to l].orEmpty()) {
+                if (seen.add(e.display.lowercase())) pool.add(e)
+            }
+        }
+        // Extras always considered (learned/CRONCH may start/end on
+        // a neighbor key); anchor penalty keeps them honest.
+        for (e in extraEntries) pool.add(e)
+
+        // Hoisted (1.1.11): loop letters depend only on the
+        // path, not the candidate. Was recomputed per candidate.
+        val loopLetters = swipeLoopLetters(path, centers, unit)
+        val scored = ArrayList<Pair<Double, String>>()
+        for (e in pool) {
+            if (!allowed(e.display)) continue
+            val lcs = swipeLcs(e.form, keySeq)
+            val miss = e.form.length - lcs
+            if (miss > maxOf(1, (e.form.length + 1) / 2)) continue
+            // Form letters all have keys by construction (key form).
+            val idealPts = e.form.map { centers[it]!! }
+            val ideal = resampleSwipePath(idealPts)
+            var dist = 0.0
+            for (i in userResampled.indices) {
+                val dx = userResampled[i].x - ideal[i].x
+                val dy = userResampled[i].y - ideal[i].y
+                dist += kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
+            }
+            dist /= userResampled.size * unit
+            val first = centers[e.form.first()]!!
+            val last = centers[e.form.last()]!!
+            val anchor = (kotlin.math.hypot(
+                (first.x - start.x).toDouble(), (first.y - start.y).toDouble()) +
+                kotlin.math.hypot(
+                (last.x - end.x).toDouble(), (last.y - end.y).toDouble())) / unit
+            val idealLen = swipePathLength(idealPts)
+            val lenPen = kotlin.math.abs(kotlin.math.ln(
+                maxOf(userLen, 0.1f * unit) / maxOf(idealLen, 0.1f * unit)
+            )).toDouble()
+            // Tuned weights (synthetic-path grid search, 1.1.5):
+            // shape dominates, rank breaks shape ties toward common
+            // words, anchor punishes wrong start/end letters.
+            var score = 0.6 * dist +
+                0.2 * kotlin.math.log10(e.rank + 10.0) +
+                0.55 * anchor + 0.2 * lenPen
+            // 1.1.7 smarter swipe: turning-point key sequence
+            // subsequence bonus, double-letter loop bonus, and
+            // previous-word context (local bigram table).
+            if (lcs == e.form.length)
+                score -= 0.08
+            val displayLower = e.display.lowercase()
+            for (c in loopLetters) {
+                if (displayLower.contains("$c$c")) score -= 0.12
+            }
+            val prev = prevWord?.lowercase()
+            if (prev != null &&
+                swipeBigrams[prev]?.contains(displayLower) == true)
+                score -= 0.15
+            scored.add(score to e.display)
+        }
+        scored.sortBy { it.first }
+        val out = ArrayList<String>()
+        val outSeen = HashSet<String>()
+        for ((_, display) in scored) {
+            if (outSeen.add(display.lowercase())) out.add(display)
+            if (out.size >= limit) break
+        }
+        return out
+    }
+}
+
+/**
+ * Extra swipe candidates beyond the dictionary pool, pseudo-ranked:
+ * CRONCH first, learned words near-common, profanity/slang/tech
+ * below common English. Toggles gate each list; offensive words
+ * only with Unfiltered dictionary on, same as typed predictions.
+ */
+/** Curated everyday words per shipped language (swipe rank). */
+val languageCommonWords: Map<String, List<String>> = mapOf(
+    "es" to listOf("hola", "gracias", "buenos", "buenas", "porque",
+        "también", "mañana", "quiero", "puedo", "tengo"),
+    "fr" to listOf("bonjour", "merci", "bonsoir", "salut", "oui",
+        "non", "pourquoi", "comment", "toujours", "bonheur"),
+    "de" to listOf("danke", "bitte", "hallo", "guten", "morgen",
+        "warum", "immer", "vielleicht", "zusammen", "tschüss"),
+    "pt" to listOf("obrigado", "obrigada", "bom", "dia", "boa",
+        "noite", "porque", "também", "quero", "posso"),
+    "it" to listOf("grazie", "ciao", "buongiorno", "buonasera",
+        "perché", "sempre", "voglio", "posso", "allora", "bene"),
+    "nl" to listOf("dank", "alsjeblieft", "hallo", "goedemorgen",
+        "waarom", "altijd", "misschien", "samen", "lekker", "doei"),
+    "sv" to listOf("tack", "hej", "god", "morgon", "varför",
+        "alltid", "kanske", "tillsammans", "lagom", "fika"),
+    "pl" to listOf("dziękuję", "cześć", "dzień", "dobry", "dlaczego",
+        "zawsze", "może", "razem", "proszę", "pa"),
+    "tr" to listOf("teşekkür", "merhaba", "günaydın", "neden",
+        "her", "zaman", "belki", "birlikte", "lütfen", "görüşürüz"),
+    "id" to listOf("terima", "kasih", "halo", "selamat", "pagi",
+        "kenapa", "selalu", "mungkin", "bersama", "tolong"))
+
+fun swipeExtras(learned: List<String>, cronchMode: Boolean,
+                allowOffensive: Boolean, allowSlurs: Boolean,
+                allowSlang: Boolean, allowTech: Boolean,
+                english: Boolean,
+                langCode: String = "en"): List<Pair<String, Int>> {
+    if (!english) {
+        // Everyday words corpus frequency ranks bury (danke,
+        // bonjour): curated common set, near-common rank.
+        val common = languageCommonWords[langCode].orEmpty()
+            .mapIndexed { i, w -> w to 120 + i }
+        return learned.mapIndexed { i, w -> w to 30 + i } + common
+    }
+    val out = ArrayList<Pair<String, Int>>()
+    if (cronchMode) out.add("CRONCH" to 5)
+    learned.forEachIndexed { i, w -> out.add(w to 30 + i) }
+    if (allowOffensive) {
+        Profanity.singleWords.forEachIndexed { i, w ->
+            if (Profanity.predictionAllowed(w, true, allowSlurs))
+                out.add(w to 1800 + i * 2)
+        }
+    }
+    if (allowSlang) Slang.singleWords.forEachIndexed { i, w ->
+        out.add(w to 2500 + i * 2)
+    }
+    if (allowTech) TechDict.singleTerms.forEachIndexed { i, w ->
+        out.add(w to 2500 + i * 2)
+    }
+    return out
+}
+
+
+// ---------- Unicode symbol panel (1.1.7) ----------
+
+/** One Unicode symbol: glyph, plain name, category. */
+data class UnicodeSymbol(val glyph: String, val name: String,
+                         val category: String) {
+    val codepoint: String
+        get() = "U+" + glyph.codePoints().toArray()
+            .joinToString(" U+") { "%04X".format(it) }
+}
+
+object UnicodeSymbols {
+    private fun cat(name: String, pairs: List<Pair<String, String>>) =
+        pairs.map { UnicodeSymbol(it.first, it.second, name) }
+    val categories: List<Pair<String, List<UnicodeSymbol>>> = listOf(
+        "Temperature" to cat("Temperature", listOf(
+            "°" to "degree", "℃" to "degrees celsius",
+            "℉" to "degrees fahrenheit", "°C" to "celsius",
+            "°F" to "fahrenheit", "°K" to "kelvin",
+            "☀" to "sun", "☁" to "cloud", "☂" to "umbrella rain",
+            "❄" to "snowflake", "⚡" to "lightning bolt",
+            "🌡" to "thermometer", "∆" to "delta change",
+            "µ" to "micro", "Ω" to "ohm omega")),
+        "Math" to cat("Math", listOf(
+            "∑" to "sum sigma", "∏" to "product", "√" to "square root",
+            "∞" to "infinity", "≈" to "approximately equal",
+            "≠" to "not equal", "≤" to "less or equal",
+            "≥" to "greater or equal", "±" to "plus minus",
+            "×" to "multiply times", "÷" to "divide",
+            "π" to "pi", "θ" to "theta", "λ" to "lambda",
+            "α" to "alpha", "β" to "beta", "γ" to "gamma",
+            "δ" to "delta", "ε" to "epsilon", "φ" to "phi",
+            "ω" to "omega", "∫" to "integral", "∂" to "partial",
+            "∈" to "element of", "∅" to "empty set",
+            "½" to "one half fraction", "⅓" to "one third fraction",
+            "¼" to "one quarter fraction", "¾" to "three quarters",
+            "²" to "superscript two squared", "³" to "superscript three cubed",
+            "⁻" to "superscript minus", "₁" to "subscript one",
+            "₂" to "subscript two")),
+        "Arrows" to cat("Arrows", listOf(
+            "←" to "left arrow", "→" to "right arrow",
+            "↑" to "up arrow", "↓" to "down arrow",
+            "↔" to "left right arrow", "⇒" to "implies double arrow",
+            "⇐" to "double left arrow", "⇑" to "double up arrow",
+            "⇓" to "double down arrow", "↩" to "return arrow",
+            "↪" to "hook arrow", "⟳" to "reload circular arrow")),
+        "Currency" to cat("Currency", listOf(
+            "$" to "dollar", "€" to "euro", "£" to "pound sterling",
+            "¥" to "yen yuan", "₹" to "rupee", "₽" to "ruble",
+            "₿" to "bitcoin", "¢" to "cent", "₩" to "won",
+            "₺" to "turkish lira", "zł" to "polish zloty")),
+        "Punctuation" to cat("Punctuation", listOf(
+            "—" to "em dash", "–" to "en dash", "…" to "ellipsis",
+            "«" to "left guillemet quote", "»" to "right guillemet quote",
+            "¿" to "inverted question mark",
+            "¡" to "inverted exclamation mark",
+            "“" to "left double quote", "”" to "right double quote",
+            "‘" to "left single quote", "’" to "right single quote apostrophe",
+            "•" to "bullet", "·" to "middle dot", "§" to "section sign",
+            "¶" to "paragraph pilcrow", "†" to "dagger",
+            "‡" to "double dagger")),
+        "Greek" to cat("Greek",
+            "αβγδεζηθικλμνξοπρστυφχψω".map { it.toString() to "greek $it" } +
+            "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ".map { it.toString() to "greek capital $it" }),
+        "Shapes" to cat("Shapes", listOf(
+            "★" to "star", "☆" to "hollow star", "●" to "filled circle",
+            "○" to "hollow circle", "■" to "filled square",
+            "□" to "hollow square", "▲" to "filled triangle",
+            "△" to "hollow triangle", "◆" to "filled diamond",
+            "◇" to "hollow diamond", "♥" to "heart suit",
+            "♦" to "diamond suit", "♣" to "club suit",
+            "♠" to "spade suit", "█" to "full block",
+            "▓" to "dark shade block", "▒" to "medium shade block",
+            "░" to "light shade block", "│" to "box vertical line",
+            "─" to "box horizontal line", "✓" to "check mark",
+            "✗" to "cross mark", "♪" to "music note",
+            "♫" to "music notes", "©" to "copyright",
+            "®" to "registered trademark", "™" to "trademark")),
+        "Weather" to cat("Weather", listOf(
+            "☀" to "sun sunny", "☁" to "cloud cloudy",
+            "☂" to "umbrella rain", "☃" to "snowman",
+            "❄" to "snowflake snow", "⚡" to "lightning storm",
+            "☾" to "moon crescent", "★" to "star night",
+            "♈" to "aries zodiac", "♉" to "taurus zodiac",
+            "♊" to "gemini zodiac", "♋" to "cancer zodiac",
+            "♌" to "leo zodiac", "♍" to "virgo zodiac",
+            "♎" to "libra zodiac", "♏" to "scorpio zodiac",
+            "♐" to "sagittarius zodiac", "♑" to "capricorn zodiac",
+            "♒" to "aquarius zodiac", "♓" to "pisces zodiac"))
+    )
+    val all: List<UnicodeSymbol> = categories.flatMap { it.second }
+
+    /** Search by name words or U+XXXX codepoint. Local index only. */
+    fun search(query: String, limit: Int = 40): List<UnicodeSymbol> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return emptyList()
+        val cp = q.removePrefix("u+").uppercase()
+        return all.filter {
+            it.name.contains(q) || it.codepoint.contains(cp) ||
+                it.glyph == query.trim()
+        }.distinctBy { it.glyph }.take(limit)
+    }
+}
+
+/** Recents list update: newest first, deduped, capped. */
+fun pushRecentSymbol(recents: List<String>, glyph: String,
+                     cap: Int = 24): List<String> =
+    (listOf(glyph) + recents.filter { it != glyph }).take(cap)
+
+// ---------- Live translate state (offline-gated) ----------
+
+/**
+ * Live translate ships as a toggle + panel shell in 1.1.7.
+ * No quality offline model route fits the license/size gate
+ * yet, and typed text never goes to a cloud API silently.
+ * Insert/replace only unlock when an offline model is present
+ * (1.1.8 downloadable per-pair models roadmap).
+ */
+data class TranslateState(
+    val enabled: Boolean = false,
+    val target: KbLanguage = KbLanguage.ES,
+    val modelReady: Boolean = false
+) {
+    val canInsert: Boolean get() = enabled && modelReady
+    fun toggled(on: Boolean) = copy(enabled = on)
+    fun withTarget(lang: KbLanguage) = copy(target = lang)
+}
+
+// ---------- Voice commands + formatting (1.1.7) ----------
+
+/**
+ * Spoken commands in a transcript: period, comma, question
+ * mark, exclamation mark, new line, new paragraph, delete
+ * that / scratch that (drops last sentence), caps on/off.
+ * Pure text transform; formatting toggle gates it in service.
+ */
+fun applyVoiceCommands(raw: String): String {
+    var t = " " + raw.trim() + " "
+    // delete that / scratch that: drop sentence before command.
+    for (cmd in listOf("delete that", "scratch that")) {
+        var idx = t.lowercase().indexOf(" $cmd")
+        while (idx >= 0) {
+            val before = t.substring(0, idx).trimEnd()
+            val cut = maxOf(before.lastIndexOf(". "),
+                before.lastIndexOf("! "), before.lastIndexOf("? "),
+                before.lastIndexOf("\n"))
+            val kept = if (cut >= 0) before.substring(0, cut + 1) else ""
+            val after = t.substring(idx + cmd.length + 1)
+            t = " " + kept.trim() + " " + after.trim() + " "
+            idx = t.lowercase().indexOf(" $cmd")
+        }
+    }
+    t = t.replace(Regex("(?i)\\s+new paragraph\\b"), "\n\n")
+        .replace(Regex("(?i)\\s+new line\\b"), "\n")
+        .replace(Regex("(?i)\\s+question mark\\b"), "?")
+        .replace(Regex("(?i)\\s+exclamation (mark|point)\\b"), "!")
+        .replace(Regex("(?i)\\s+period\\b"), ".")
+        .replace(Regex("(?i)\\s+comma\\b"), ",")
+        .replace(Regex("(?i)\\s+colon\\b"), ":")
+        .replace(Regex("(?i)\\s+semicolon\\b"), ";")
+    // caps on/off spans
+    val caps = Regex("(?i)caps on\\b(.*?)\\bcaps off\\b",
+        RegexOption.DOT_MATCHES_ALL)
+    t = caps.replace(t) { it.groupValues[1].uppercase() }
+    t = t.replace(Regex("(?i)\\bcaps (on|off)\\b"), " ")
+    // Emoji names, basic.
+    val emoji = mapOf(
+        "chicken emoji" to "🐔", "moai emoji" to "🗿",
+        "fire emoji" to "🔥", "heart emoji" to "❤️",
+        "laughing emoji" to "😂", "thumbs up emoji" to "👍")
+    for ((k, v) in emoji)
+        t = t.replace(Regex("(?i)\\b" + Regex.escape(k) + "\\b"), v)
+    return t.replace(Regex("[ \\t]+"), " ")
+        .replace(Regex(" +([,.!?;:])"), "$1")
+        .replace(Regex(" *\n *"), "\n").trim()
+}
+
+/** Spoken small numbers to digits (basic formatting). */
+fun formatSpokenNumbers(raw: String): String {
+    val ones = mapOf("zero" to 0, "one" to 1, "two" to 2,
+        "three" to 3, "four" to 4, "five" to 5, "six" to 6,
+        "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10,
+        "eleven" to 11, "twelve" to 12, "thirteen" to 13,
+        "fourteen" to 14, "fifteen" to 15, "sixteen" to 16,
+        "seventeen" to 17, "eighteen" to 18, "nineteen" to 19)
+    val tens = mapOf("twenty" to 20, "thirty" to 30, "forty" to 40,
+        "fifty" to 50, "sixty" to 60, "seventy" to 70,
+        "eighty" to 80, "ninety" to 90)
+    var t = raw
+    for ((w, v) in tens) for ((o, ov) in ones) {
+        if (ov in 1..9) t = t.replace(
+            Regex("(?i)\\b$w[ -]$o\\b"), (v + ov).toString())
+    }
+    for ((w, v) in tens + ones)
+        t = t.replace(Regex("(?i)\\b$w\\b"), v.toString())
+    return t
+}
+
+/** Live partial schedule: decode when enough new audio arrived. */
+fun livePartialDue(samplesNow: Int, samplesAtLastDecode: Int,
+                   msSinceLastDecode: Long,
+                   sampleRate: Int = 16_000): Boolean =
+    samplesNow >= sampleRate && // at least 1s of speech
+        samplesNow - samplesAtLastDecode >= sampleRate * 4 / 5 &&
+        msSinceLastDecode >= 900
+
+/** Composing region for the current word, or null. Pure. */
+fun composingRegion(wordLength: Int, cursorPos: Int): Pair<Int, Int>? =
+    if (wordLength <= 0 || cursorPos < wordLength) null
+    else (cursorPos - wordLength) to cursorPos
+
+/** Feature toggle defaults audit (plain copy in settings). */
+val featureToggleDefaults: Map<String, Boolean> = mapOf(
+    "live_transcription" to true,
+    "live_translate" to false,
+    "unicode_panel" to true,
+    "voice_formatting" to true,
+    "silence_auto_stop" to false,
+    "swipe_typing" to true,
+    "cursor_nub" to true,
+    "suggestions" to true,
+    "emoji_suggestions" to true,
+    "clip_suggestions" to true,
+    "clip_history_on" to true,
+    "metro_animations" to true,
+    "sound" to true,
+    "vibrate" to true,
+    "slang_dict" to true,
+    "tech_dict" to true,
+    "unfiltered_dictionary" to false,
+    "cronch_mode" to true,
+    "autofill_suggestions" to true,
+    "tts_readback" to false
+)
+
+// ---------- Screenshot / transient-hide restore guard (1.1.6) ----------
+
+/**
+ * Kyle: taking a screenshot while the keyboard is open closes it
+ * (HyperOS). Our code has no hide call anywhere; the system hides
+ * the IME window for the screenshot UI and does not bring it back.
+ *
+ * This guard decides whether a hide looks like that transient
+ * system interruption (restore the keyboard) or a real dismissal
+ * (never reopen). Restore requires ALL of:
+ *  - keyboard was visible when hidden,
+ *  - user did not intentionally dismiss (Back key),
+ *  - input connection still active (no finish/unbind = no app
+ *    switch, no field unfocus, no Home),
+ *  - a transient-interruption signal near the hide (volume/screenshot
+ *    key, config change, window focus loss, screenshot image saved
+ *    to MediaStore, screenshot image landing on the clipboard),
+ *  - hide is recent, attempts capped.
+ * A plain swipe-down/back dismissal has no signal or is marked
+ * intentional, so it is never fought. Pure logic for tests.
+ */
+enum class TransientSignal {
+    VOLUME_KEY, SCREENSHOT_KEY, CONFIG_CHANGE,
+    WINDOW_FOCUS_LOSS, CLIP_IMAGE, MEDIA_IMAGE,
+    // Android 14+ Activity screen-capture callback (positive mark).
+    SCREENSHOT_CALLBACK,
+    // Engaged nub drag exited the keyboard bounds (log-proven
+    // cursor-close: exit top y=-46..-321, then system hides IME).
+    // Finger was mid-cursor-drag, not an intentional dismissal.
+    NUB_EXIT,
+    // Cursor drag (nub/space/edit) was engaged or just ended
+    // when the system hid us (Kyle log 23:04:10 NO_SIGNAL after
+    // space-cursor hide). Not an intentional dismissal.
+    CURSOR_DRAG
+}
+
+enum class RestoreDecision {
+    RESTORE, NO_NOT_VISIBLE, NO_INTENTIONAL, NO_INPUT_INACTIVE,
+    NO_SIGNAL, NO_STALE, NO_ATTEMPTS_LEFT
+}
+
+class ImeVisibilityGuard(
+    private val signalWindowBeforeMs: Long = 4_000L,
+    private val restoreWindowMs: Long = 8_000L,
+    private val maxAttempts: Int = 2
+) {
+    var visible = false
+        private set
+    var inputActive = false
+        private set
+    var intentionalDismiss = false
+        private set
+    var attempts = 0
+        private set
+    var lastSignal: TransientSignal? = null
+        private set
+    private var signalAtMs = -1L
+    private var hiddenAtMs = -1L
+    private var wasVisibleAtHide = false
+
+    fun onShown() {
+        visible = true
+        intentionalDismiss = false
+        attempts = 0
+        hiddenAtMs = -1L
+        wasVisibleAtHide = false
+    }
+
+    /** Input started (or restarted) for a field. */
+    fun onInputStarted() { inputActive = true }
+
+    /** finishInput/unbind: app switch, field unfocus, Home. */
+    fun onInputFinished() { inputActive = false }
+
+    /** Back key while shown: user meant to dismiss. Never fight it. */
+    fun onIntentionalDismiss() { intentionalDismiss = true }
+
+    fun onTransientSignal(kind: TransientSignal, nowMs: Long) {
+        lastSignal = kind
+        signalAtMs = nowMs
+    }
+
+    /** Window hidden. Returns the restore decision at hide time. */
+    fun onHidden(nowMs: Long): RestoreDecision {
+        wasVisibleAtHide = visible
+        visible = false
+        hiddenAtMs = nowMs
+        return decide(nowMs)
+    }
+
+    /**
+     * Re-decide at attempt time: a screenshot signal (MediaStore /
+     * clipboard image) can land shortly AFTER the hide, so a
+     * NO_SIGNAL at hide time can become RESTORE a moment later.
+     */
+    fun decide(nowMs: Long): RestoreDecision {
+        if (!wasVisibleAtHide) return RestoreDecision.NO_NOT_VISIBLE
+        if (intentionalDismiss) return RestoreDecision.NO_INTENTIONAL
+        // A positively marked screenshot may come with a system
+        // finishInput cycle (Kyle's log: finishing=true -> start ->
+        // finishing=false -> hidden). Allow the decision; the
+        // service still requires a live input connection to show.
+        if (!inputActive &&
+            lastSignal != TransientSignal.SCREENSHOT_CALLBACK)
+            return RestoreDecision.NO_INPUT_INACTIVE
+        if (attempts >= maxAttempts) return RestoreDecision.NO_ATTEMPTS_LEFT
+        if (hiddenAtMs < 0L || nowMs - hiddenAtMs > restoreWindowMs)
+            return RestoreDecision.NO_STALE
+        val signalFresh = signalAtMs >= 0L &&
+            signalAtMs >= hiddenAtMs - signalWindowBeforeMs &&
+            signalAtMs <= nowMs
+        // Window focus loss alone is NOT enough: tapping the system
+        // hide-keyboard chevron also drops IME focus, and restore
+        // must never fight intentional dismissal. Screenshot hides
+        // carry a stronger mark (callback/media/clip/volume/config)
+        // or come back through same-editor restart.
+        if (!signalFresh ||
+            lastSignal == TransientSignal.WINDOW_FOCUS_LOSS)
+            return RestoreDecision.NO_SIGNAL
+        return RestoreDecision.RESTORE
+    }
+
+    fun noteAttempt() { attempts++ }
+
+    /**
+     * Fallback for pre-Android-14 / no-signal hides, from Kyle's
+     * log pattern: transient finish(false) + hidden, then the same
+     * editor restarts input shortly after. Same editor + recent +
+     * was visible + not intentional = restore, no signal needed.
+     * Caller verifies same-editor; input must be active again.
+     */
+    fun decideOnRestart(nowMs: Long): RestoreDecision {
+        if (!wasVisibleAtHide) return RestoreDecision.NO_NOT_VISIBLE
+        if (intentionalDismiss) return RestoreDecision.NO_INTENTIONAL
+        if (!inputActive) return RestoreDecision.NO_INPUT_INACTIVE
+        if (attempts >= maxAttempts) return RestoreDecision.NO_ATTEMPTS_LEFT
+        if (hiddenAtMs < 0L || nowMs - hiddenAtMs > restoreWindowMs)
+            return RestoreDecision.NO_STALE
+        return RestoreDecision.RESTORE
+    }
+
+    /** Milliseconds since hide, or -1 if not hidden. */
+    fun hiddenForMs(nowMs: Long): Long =
+        if (hiddenAtMs < 0L) -1L else nowMs - hiddenAtMs
+}
+
+/**
+ * Panel to reopen after a transient hide / input restart. Emoji,
+ * clipboard, edit and symbol panels survive a screenshot; the
+ * voice panel does not (recording is discarded on hide), so it
+ * falls back to letters. Unknown names fall back to letters.
+ */
+fun preservedPanelName(saved: String?): String = when (saved) {
+    "ALPHA", "SYM", "SYM2", "NUMBER", "EMOJI", "CLIPBOARD", "EDIT" -> saved
+    else -> "ALPHA"
+}
+
+// ---------- Cursor edge auto-repeat (1.1.6) ----------
+
+/**
+ * Root cause from Kyle's log 2026-12-25: dragging UP to move
+ * cursor lines, finger exits the IME window top (y=-46..-321),
+ * touch lands outside, editor/system finishes+hides the IME.
+ * Commits=0, no hide call from us. Fix: while engaged and the
+ * finger is held in an edge zone INSIDE the keyboard, the cursor
+ * keeps moving that direction at a speed-scaled rate, so there
+ * is never a need to drag outside. Release stops. Pure logic.
+ */
+enum class EdgeDir { NONE, LEFT, RIGHT, UP, DOWN }
+
+/**
+ * Edge direction for a finger at (x,y) in a w x h keyboard.
+ * Requires real travel from the touch-down point in that
+ * direction, so holding the nub still near the bottom/left
+ * anchor never auto-repeats. Dominant axis by edge distance.
+ */
+fun edgeRepeatDir(x: Float, y: Float, w: Float, h: Float,
+                  zonePx: Float, downX: Float, downY: Float,
+                  minTravelPx: Float): EdgeDir {
+    val candidates = ArrayList<Pair<Float, EdgeDir>>()
+    if (y <= zonePx && downY - y >= minTravelPx)
+        candidates.add(y to EdgeDir.UP)
+    if (h - y <= zonePx && y - downY >= minTravelPx)
+        candidates.add((h - y) to EdgeDir.DOWN)
+    if (x <= zonePx && downX - x >= minTravelPx)
+        candidates.add(x to EdgeDir.LEFT)
+    if (w - x <= zonePx && x - downX >= minTravelPx)
+        candidates.add((w - x) to EdgeDir.RIGHT)
+    if (candidates.isEmpty()) return EdgeDir.NONE
+    return candidates.minByOrNull { it.first }!!.second
+}
+
+/**
+ * Repeat interval: 150ms at the zone's inner edge easing to 55ms
+ * at/past the keyboard edge, scaled by Cursor speed percent
+ * (200% = twice as fast, 50% = half).
+ */
+fun edgeRepeatIntervalMs(speedPct: Int, depth01: Float): Long {
+    val depth = depth01.coerceIn(0f, 1f)
+    val base = 150f - 95f * depth
+    val scaled = base * 100f / Adjust.clampCursorSpeed(speedPct)
+    return scaled.toLong().coerceIn(28L, 300L)
+}
+
+/** Depth 0..1 of finger into an edge zone (1 = at/past edge). */
+fun edgeDepth01(x: Float, y: Float, w: Float, h: Float,
+                zonePx: Float, dir: EdgeDir): Float {
+    if (zonePx <= 0f) return 0f
+    val dist = when (dir) {
+        EdgeDir.UP -> y
+        EdgeDir.DOWN -> h - y
+        EdgeDir.LEFT -> x
+        EdgeDir.RIGHT -> w - x
+        EdgeDir.NONE -> return 0f
+    }
+    return (1f - dist / zonePx).coerceIn(0f, 1f)
+}
+
+// ---------- Cursor selection math (1.1.8) ----------
+//
+// Kyle video + log 2026-12-25 23:03-23:04: nub cursor control
+// scrolled the whole app screen and the editor restarted input
+// repeatedly DURING engaged drags. Root cause: cursor movement
+// sent DPAD key events; chat apps treat DPAD up/down as scroll /
+// focus movement, not text-cursor movement. Fix: compute the
+// new selection from the extracted text and setSelection.
+// No DPAD events in any cursor path.
+
+/** One grapheme-ish step left from [pos]: code point plus any
+ *  combining marks / variation selectors / ZWJ sequence, CRLF
+ *  as one. Never lands inside a surrogate pair. */
+fun cursorStepLeft(text: String, pos: Int): Int {
+    var i = pos.coerceIn(0, text.length)
+    if (i == 0) return 0
+    if (i >= 2 && text[i - 2] == '\r' && text[i - 1] == '\n') return i - 2
+    i -= Character.charCount(Character.codePointBefore(text, i))
+    // Swallow combining marks / variation selectors / skin tones
+    // that belong to the base char we just crossed, and ZWJ joins.
+    while (i > 0) {
+        val cp = Character.codePointBefore(text, i)
+        val type = Character.getType(cp)
+        if (type == Character.NON_SPACING_MARK.toInt() ||
+            type == Character.ENCLOSING_MARK.toInt() ||
+            cp in 0xFE00..0xFE0F || cp in 0x1F3FB..0x1F3FF) {
+            i -= Character.charCount(cp)
+        } else break
+    }
+    if (i > 0 && Character.codePointBefore(text, i) == 0x200D) {
+        return cursorStepLeft(text, i - 1)
+    }
+    return i
+}
+
+/** One grapheme-ish step right from [pos]. Mirror of left. */
+fun cursorStepRight(text: String, pos: Int): Int {
+    var i = pos.coerceIn(0, text.length)
+    if (i >= text.length) return text.length
+    if (i + 1 < text.length && text[i] == '\r' && text[i + 1] == '\n')
+        return i + 2
+    i += Character.charCount(Character.codePointAt(text, i))
+    while (i < text.length) {
+        val cp = Character.codePointAt(text, i)
+        val type = Character.getType(cp)
+        if (type == Character.NON_SPACING_MARK.toInt() ||
+            type == Character.ENCLOSING_MARK.toInt() ||
+            cp in 0xFE00..0xFE0F || cp in 0x1F3FB..0x1F3FF ||
+            cp == 0x200D) {
+            i += Character.charCount(cp)
+            if (cp == 0x200D && i < text.length)
+                i += Character.charCount(Character.codePointAt(text, i))
+        } else break
+    }
+    return i
+}
+
+private fun lineStartOf(text: String, pos: Int): Int {
+    var i = pos.coerceIn(0, text.length)
+    while (i > 0 && text[i - 1] != '\n') i--
+    return i
+}
+
+private fun lineEndOf(text: String, pos: Int): Int {
+    var i = pos.coerceIn(0, text.length)
+    while (i < text.length && text[i] != '\n') i++
+    return if (i > 0 && i <= text.length && i > pos &&
+        text.getOrNull(i - 1) == '\r') i - 1 else i
+}
+
+/** Column in code points from line start to [pos]. */
+private fun columnOf(text: String, pos: Int): Int =
+    Character.codePointCount(text, lineStartOf(text, pos),
+        pos.coerceIn(0, text.length))
+
+private fun posAtColumn(text: String, lineStart: Int, col: Int): Int {
+    val end = lineEndOf(text, lineStart)
+    var i = lineStart; var c = 0
+    while (i < end && c < col) {
+        i = cursorStepRight(text, i).coerceAtMost(end); c++
+    }
+    return i
+}
+
+/** Move [pos] one line up/down preserving column. Bounds-safe:
+ *  first line up = line start, last line down = line end. */
+fun cursorLineMove(text: String, pos: Int, dir: Int): Int {
+    val p = pos.coerceIn(0, text.length)
+    val col = columnOf(text, p)
+    return if (dir < 0) {
+        val ls = lineStartOf(text, p)
+        if (ls == 0) 0
+        else posAtColumn(text, lineStartOf(text, ls - 1), col)
+    } else {
+        val le = lineEndOf(text, p)
+        var next = le
+        if (next < text.length && text[next] == '\r') next++
+        if (next < text.length && text[next] == '\n') next++
+        if (next >= text.length && le >= text.length) text.length
+        else posAtColumn(text, next, col)
+    }
+}
+
+fun cursorWordLeft(text: String, pos: Int): Int {
+    var i = pos.coerceIn(0, text.length)
+    while (i > 0 && !text[i - 1].isLetterOrDigit()) i--
+    while (i > 0 && text[i - 1].isLetterOrDigit()) i--
+    return i
+}
+
+fun cursorWordRight(text: String, pos: Int): Int {
+    var i = pos.coerceIn(0, text.length)
+    while (i < text.length && !text[i].isLetterOrDigit()) i++
+    while (i < text.length && text[i].isLetterOrDigit()) i++
+    return i
+}
+
+/**
+ * New selection for a cursor move. [dx] chars, [dy] lines
+ * (applied line first, then chars). Without [extend], an
+ * existing selection collapses to its start (left/up) or end
+ * (right/down) like a hardware cursor key. With [extend],
+ * [anchor] stays fixed and the moving end travels; result is
+ * always (min, max). Pure for tests.
+ */
+fun moveCursorSelection(text: String, selStart: Int, selEnd: Int,
+                        dx: Int, dy: Int, extend: Boolean = false,
+                        anchor: Int = selStart): Pair<Int, Int> {
+    val len = text.length
+    val s = selStart.coerceIn(0, len); val e = selEnd.coerceIn(s, len)
+    var pos = when {
+        extend -> if (anchor == s && e > s) e else s
+        s != e && (dx < 0 || dy < 0) -> s
+        s != e -> e
+        else -> s
+    }
+    if (s != e && !extend && dx != 0 && dy == 0) {
+        // Collapse only; the step is spent collapsing.
+        return pos to pos
+    }
+    repeat(kotlin.math.abs(dy)) {
+        pos = cursorLineMove(text, pos, if (dy > 0) 1 else -1)
+    }
+    repeat(kotlin.math.abs(dx)) {
+        pos = if (dx > 0) cursorStepRight(text, pos)
+              else cursorStepLeft(text, pos)
+    }
+    return if (extend) {
+        val a = anchor.coerceIn(0, len)
+        minOf(a, pos) to maxOf(a, pos)
+    } else pos to pos
+}
+
+/** Home/end of line for the edit panel. */
+fun cursorHomeEnd(text: String, pos: Int, home: Boolean): Int =
+    if (home) lineStartOf(text, pos) else lineEndOf(text, pos)
+
+/**
+ * Voice model default migration (1.1.8): 1.1.7 spec is small
+ * final by default, but installs from <=1.1.6 carry a stored
+ * "base" pref (the old default/picker value), so Kyle's log
+ * resolves base READY while small sits verified. One-time
+ * migration: stored base -> small, once, flagged; a user who
+ * re-picks base in settings afterwards keeps base.
+ */
+fun voiceModelMigration(storedId: String?, migrated: Boolean): String? =
+    if (!migrated && storedId == VoiceModels.base.id)
+        VoiceModels.small.id else null
+
+/**
+ * Unfiltered dictionary migration (1.1.9): profanity and slur
+ * predictions fold under one opt-in toggle, off by default.
+ * Returns the value to store, or null to leave prefs alone.
+ * Existing installs keep their setup: Unfiltered turns ON only
+ * if either old toggle was explicitly stored ON. Fresh installs
+ * (neither old key present) and explicit-OFF installs stay OFF.
+ * Once migrated, the new toggle is authoritative.
+ */
+fun unfilteredMigration(oldOffensive: Boolean?, oldSlurs: Boolean?,
+                        existingNew: Boolean?,
+                        migrated: Boolean): Boolean? = when {
+    migrated -> null
+    existingNew != null -> existingNew
+    else -> oldOffensive == true || oldSlurs == true
+}

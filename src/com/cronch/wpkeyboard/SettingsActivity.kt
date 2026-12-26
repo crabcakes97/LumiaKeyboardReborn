@@ -1,0 +1,1877 @@
+package com.cronch.wpkeyboard
+
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Intent
+import android.content.SharedPreferences
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.view.GestureDetector
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.content.res.ColorStateList
+import android.widget.TextView
+import java.io.File
+
+/**
+ * Windows 10 Mobile style settings: pivot headers (setup / keyboard /
+ * typing / about), black or blue chrome, thin light type, flat accent
+ * tiles, WP toggle switches, bottom app bar. Copy is short and minimal.
+ * Original implementation, no Microsoft assets.
+ */
+class SettingsActivity : Activity() {
+
+    private lateinit var prefs: SharedPreferences
+    private var accentColor: Int = Accents.default
+    private var theme: KbTheme = KbTheme.BLUE
+    private var pageIndex: Int = 0
+
+    private lateinit var headerRow: LinearLayout
+    private lateinit var headerScroll: HorizontalScrollView
+    private lateinit var contentFrame: FrameLayout
+    private val pages = ArrayList<ScrollView>()
+    private val headerViews = ArrayList<TextView>()
+
+    private lateinit var step1Status: TextView
+    private lateinit var step2Status: TextView
+    private lateinit var enableBtn: TextView
+    private lateinit var selectBtn: TextView
+    private lateinit var hyperHelp: TextView
+    private lateinit var doneText: TextView
+    private lateinit var testField: EditText
+    private lateinit var accentName: TextView
+    private var preview: KeyboardView? = null
+    // Keys editor state (Adjust page).
+    private var selectedKeyCode: String = "q"
+    private var editorLabel: TextView? = null
+    private val editorUpdaters = ArrayList<() -> Unit>()
+
+    private val toggles = ArrayList<WpToggle>()
+    private val accentSquares = ArrayList<Pair<Int, FrameLayout>>()
+    private val segmentedUpdaters = ArrayList<() -> Unit>()
+    private val radioUpdaters = ArrayList<() -> Unit>()
+    private val sliders = ArrayList<SeekBar>()
+    private val sliderValues = ArrayList<TextView>()
+    private var tile: View? = null
+
+    private val density get() = resources.displayMetrics.density
+    private fun dp(v: Int) = (v * density).toInt()
+    private val light: Typeface get() = Typeface.create("sans-serif-light", Typeface.NORMAL)
+    private val regular: Typeface get() = Typeface.create("sans-serif", Typeface.NORMAL)
+
+    // Chrome colors by theme. Material You reads the system dynamic palette.
+    private val isLightChrome: Boolean
+        get() = theme == KbTheme.LIGHT || theme == KbTheme.KITTY ||
+            (theme == KbTheme.MATERIAL && Build.VERSION.SDK_INT >= 31 &&
+                (resources.configuration.uiMode and
+                    android.content.res.Configuration.UI_MODE_NIGHT_MASK) !=
+                    android.content.res.Configuration.UI_MODE_NIGHT_YES)
+
+    private fun sysColor(id: Int, fallback: Int): Int =
+        try { @Suppress("DEPRECATION") resources.getColor(id) } catch (e: Throwable) { fallback }
+
+    private val bgColor: Int
+        get() = when (resolveTheme(theme, Build.VERSION.SDK_INT)) {
+            KbTheme.BLUE -> 0xFF001226.toInt()
+            KbTheme.DARK -> Color.BLACK
+            KbTheme.LIGHT -> Color.WHITE
+            KbTheme.MATERIAL -> if (isLightChrome)
+                sysColor(android.R.color.system_neutral1_50, 0xFFFEF7FF.toInt())
+            else sysColor(android.R.color.system_neutral1_900, 0xFF1C1B1F.toInt())
+            KbTheme.CONTRAST -> Color.BLACK
+            KbTheme.MIDNIGHT -> 0xFF050510.toInt()
+            KbTheme.STRAWBERRY -> 0xFF1A0A12.toInt()
+            KbTheme.RANCH -> 0xFF0A1408.toInt()
+            KbTheme.MOAI -> 0xFF141414.toInt()
+            KbTheme.KITTY -> 0xFFFFE3F0.toInt()
+            KbTheme.OLED -> Color.BLACK
+        }
+    private val fgColor: Int get() = if (isLightChrome) Color.BLACK else Color.WHITE
+    private val subColor: Int
+        get() = if (isLightChrome) 0xFF555555.toInt() else 0xFFAAAAAA.toInt()
+    private val effectiveAccent: Int
+        get() = accentForTheme(theme, Build.VERSION.SDK_INT, accentColor,
+            sysColor(android.R.color.system_accent1_600, accentColor),
+            sysColor(android.R.color.system_accent1_200, accentColor),
+            isLightChrome)
+
+    private var screenshotMark: Any? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Android 14+ positive screenshot mark (see ScreenshotMark).
+        screenshotMark = ScreenshotMark.register(this)
+        Diag.installCrashHandler(this)
+        prefs = Prefs.get(this)
+        Prefs.ensureBlueMigration(prefs)
+        Prefs.ensureNumRowMigration(prefs)
+        Prefs.autocorrectMode(prefs)
+        accentColor = Prefs.accent(prefs)
+        theme = Prefs.theme(prefs)
+        pageIndex = savedInstanceState?.getInt("page", 0)
+            ?: intent.getIntExtra("page", 0)
+        if (Build.VERSION.SDK_INT >= 21) {
+            window.statusBarColor = bgColor
+            window.navigationBarColor = bgColor
+        }
+
+        val outer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bgColor)
+        }
+        // Title clipping fix: real status-bar inset + breathing room.
+        outer.setPadding(0, dp(36), 0, 0)
+        if (Build.VERSION.SDK_INT >= 20) {
+            outer.setOnApplyWindowInsetsListener { v, insets ->
+                @Suppress("DEPRECATION")
+                v.setPadding(0, insets.systemWindowInsetTop + dp(14), 0, 0)
+                insets
+            }
+        }
+
+        // Pivot headers: huge lowercase, next header peeking at the edge.
+        headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(20), 0, dp(60), 0)
+            setBackgroundColor(bgColor)
+        }
+        // Pivot clip fix (1.1.3): header height fits the 36sp
+        // selected title + padding + underline with room to spare
+        // (pivotHeaderHeightDp), opaque background, content frame
+        // below clips its own children. Nothing peeks or clips
+        // under the header on any pivot, scrolled or not.
+        headerScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setBackgroundColor(bgColor)
+            clipChildren = true
+            clipToPadding = true
+            isFillViewport = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(pivotHeaderHeightDp()))
+        }
+        headerScroll.addView(headerRow)
+        outer.addView(headerScroll)
+        // Solid divider: page content clips cleanly below the headers,
+        // nothing peeks under them while scrolling.
+        outer.addView(View(this).apply {
+            setBackgroundColor(if (isLightChrome) 0xFFCCCCCC.toInt() else 0xFF333333.toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+        })
+        val names = listOf("setup", "keyboard", "adjust", "typing", "about")
+        names.forEachIndexed { i, name ->
+            val tv = TextView(this).apply {
+                text = name
+                typeface = light
+                includeFontPadding = false
+                setPadding(0, dp(12), dp(22), dp(12))
+                setOnClickListener { showPage(i) }
+            }
+            headerViews.add(tv)
+            headerRow.addView(tv)
+        }
+
+        contentFrame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            setBackgroundColor(bgColor)
+            clipChildren = true
+            clipToPadding = true
+        }
+        outer.addView(contentFrame)
+        pages.add(scrollPage(buildSetupPage()))
+        pages.add(scrollPage(buildKeyboardPage()))
+        pages.add(scrollPage(buildAdjustPage()))
+        pages.add(scrollPage(buildTypingPage()))
+        pages.add(scrollPage(buildAboutPage()))
+        pages.forEach { contentFrame.addView(it) }
+        // Top fade (1.1.7): scrolled content (e.g. setup Step 1
+        // button border) fades under the pivot header instead of
+        // showing a hard-clipped white line at the divider.
+        contentFrame.addView(View(this).apply {
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(bgColor, bgColor and 0x00FFFFFF))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(setupTopFadeDp())).apply {
+                gravity = Gravity.TOP
+            }
+            isClickable = false; isFocusable = false
+        })
+
+        outer.addView(buildFooter())
+        outer.addView(buildAppBar())
+        setContentView(outer)
+        showPage(pageIndex.coerceIn(0, 4), animate = false)
+        applyAccent()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("page", pageIndex)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::enableBtn.isInitialized) refreshSetup()
+    }
+
+    private fun scrollPage(content: LinearLayout): ScrollView {
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(bgColor)
+            clipChildren = true
+            clipToPadding = true
+            isVerticalScrollBarEnabled = false
+        }
+        scroll.addView(content, ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // Horizontal swipe switches pivot page; vertical scroll still works.
+        val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onFling(
+                e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float
+            ): Boolean {
+                if (e1 == null) return false
+                val dx = e2.x - e1.x
+                if (kotlin.math.abs(dx) > dp(70) &&
+                    kotlin.math.abs(dx) > kotlin.math.abs(e2.y - e1.y) * 1.6f) {
+                    if (dx < 0 && pageIndex < 4) showPage(pageIndex + 1)
+                    else if (dx > 0 && pageIndex > 0) showPage(pageIndex - 1)
+                    return true
+                }
+                return false
+            }
+        })
+        scroll.setOnTouchListener { _, event -> detector.onTouchEvent(event); false }
+        return scroll
+    }
+
+    private fun showPage(index: Int, animate: Boolean = true) {
+        val old = pageIndex
+        pageIndex = index
+        pages.forEachIndexed { i, page ->
+            page.visibility = if (i == index) View.VISIBLE else View.GONE
+        }
+        // One pass: clear every background, underline only the selected
+        // header, exactly under its text. No stray fragments.
+        headerViews.forEachIndexed { i, tv ->
+            tv.textSize = if (i == index) 36f else 26f
+            tv.setTextColor(if (i == index) fgColor else subColor)
+            tv.setPadding(0, dp(12), dp(22), dp(12))
+            tv.background = if (i == index) object :
+                android.graphics.drawable.Drawable() {
+                override fun draw(canvas: Canvas) {
+                    val p = Paint().apply { color = effectiveAccent }
+                    val textW = tv.paint.measureText(tv.text.toString())
+                    canvas.drawRect(0f, bounds.height() - dp(3).toFloat(),
+                        textW, bounds.height().toFloat(), p)
+                }
+                override fun setAlpha(alpha: Int) {}
+                override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+                @Deprecated("deprecated") override fun getOpacity() =
+                    android.graphics.PixelFormat.TRANSLUCENT
+            } else null
+            tv.invalidate()
+        }
+        if (animate && old != index) {
+            val page = pages[index]
+            page.translationX = if (index > old) dp(36).toFloat() else -dp(36).toFloat()
+            page.alpha = 0.4f
+            page.animate().translationX(0f).alpha(1f).setDuration(180).start()
+        }
+        headerScroll.post {
+            val tv = headerViews[index]
+            headerScroll.smoothScrollTo(maxOf(0, tv.left - dp(20)), 0)
+        }
+        if (index == 0 && ::enableBtn.isInitialized) refreshSetup()
+        if (index == 2) refreshPreview()
+    }
+
+    private fun pageRoot(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundColor(bgColor)
+        setPadding(dp(20), dp(14), dp(20), dp(36))
+    }
+
+    // ---------- setup page ----------
+    private fun buildSetupPage(): LinearLayout {
+        val root = pageRoot()
+        root.addView(TextView(this).apply {
+            text = "Lumia Keyboard Reborn"
+            textSize = 32f
+            typeface = light
+            setTextColor(fgColor)
+            includeFontPadding = true
+        })
+        root.addView(bodyText("A Windows Phone style keyboard."))
+        root.addView(tileView())
+        root.addView(section("Setup"))
+        step1Status = statusText(); root.addView(step1Status)
+        enableBtn = flatButton("Step 1 · Turn it on") { openEnableSettings() }
+        root.addView(enableBtn)
+        hyperHelp = bodyText(
+            "On Xiaomi: Settings › Additional settings › Languages and input › " +
+                "Manage keyboards. Turn on Lumia Keyboard Reborn.")
+        root.addView(hyperHelp)
+        step2Status = statusText(); root.addView(step2Status)
+        selectBtn = flatButton("Step 2 · Choose it") { openPicker() }
+        root.addView(selectBtn)
+        doneText = TextView(this).apply {
+            text = "You are set. Tap the test box."
+            textSize = 16f; typeface = light
+            setPadding(0, dp(10), 0, 0)
+            visibility = View.GONE
+        }
+        root.addView(doneText)
+        root.addView(section("Test"))
+        testField = EditText(this).apply {
+            hint = "Tap here and type"
+            // Themed box (1.1.7): dark chrome gets a dark box with
+            // white text, not a harsh white slab; light stays white.
+            val (boxBg, boxFg) = testBoxColors(isLightChrome)
+            setHintTextColor(subColor)
+            setTextColor(boxFg)
+            textSize = 17f
+            typeface = regular
+            minLines = 2
+            gravity = Gravity.TOP
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                setColor(boxBg)
+                setStroke(dp(2), effectiveAccent)
+            }
+        }
+        root.addView(testField)
+        root.addView(section("Tips"))
+        root.addView(bodyText(
+            "Drag from the small nub to move the cursor. The nub stays in place. Set it left or right in Adjust.\n" +
+            "Hold a letter for accents. Hold the top row for numbers.\n" +
+            "Suggestions never change your word. Tap one to use it."))
+        return root
+    }
+
+    /**
+     * Live-tile preview: accent tile, mini WP keyboard with letter
+     * labels, nub at its fixed anchor. Tap = test.
+     */
+    private fun tileView(): View {
+        val tileView = object : View(this) {
+            private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            override fun onMeasure(w: Int, h: Int) {
+                setMeasuredDimension(MeasureSpec.getSize(w), dp(164))
+            }
+            override fun onDraw(canvas: Canvas) {
+                super.onDraw(canvas)
+                p.color = effectiveAccent
+                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), p)
+                p.color = Color.WHITE
+                p.typeface = light
+                p.textAlign = Paint.Align.LEFT
+                p.textSize = dp(17).toFloat()
+                canvas.drawText("Lumia Keyboard Reborn", dp(18).toFloat(),
+                    dp(28).toFloat(), p)
+                // Mini keyboard on the WP 10-unit grid: number/Q rows
+                // flush, A row half-unit offset, Z row shift 1.5 +
+                // letters + delete 1.5. Same math as real keys.
+                fun gridRow(labels: List<Pair<String, Float>>): List<Pair<String, Float>> = labels
+                val rows = listOf(
+                    gridRow("1234567890".map { it.toString() to 1f }),
+                    gridRow("qwertyuiop".map { it.toString() to 1f }),
+                    gridRow("asdfghjkl".map { it.toString() to 1f }),
+                    gridRow(listOf("" to 1.5f) +
+                        "zxcvbnm".map { it.toString() to 1f } +
+                        listOf("" to 1.5f))
+                )
+                val x0 = dp(18).toFloat()
+                val kbW = width - dp(36).toFloat()
+                val kh = dp(16).toFloat()
+                val y0 = dp(40).toFloat()
+                p.textAlign = Paint.Align.CENTER
+                rows.forEachIndexed { r, row ->
+                    val unit = kbW / GRID_UNITS
+                    val sum = row.sumOf { it.second.toDouble() }.toFloat()
+                    var left = x0 + gridOffsetUnits(sum) * unit
+                    for ((label, wgt) in row) {
+                        val kw = unit * wgt
+                        p.color = 0xFF1A1A1A.toInt()
+                        canvas.drawRect(left + dp(1), y0 + r * kh,
+                            left + kw - dp(1), y0 + (r + 1) * kh - dp(2), p)
+                        if (label.isNotEmpty()) {
+                            p.color = Color.WHITE
+                            p.textSize = dp(11).toFloat()
+                            canvas.drawText(label, left + kw / 2f,
+                                y0 + r * kh + kh / 2f + dp(4), p)
+                        }
+                        left += kw
+                    }
+                }
+                // Bottom row per photo: &123, ENG, comma, space, period, enter.
+                val by = y0 + 4 * kh
+                val weights = listOf(1.5f, 1.0f, 0.75f, 4.5f, 0.75f, 1.5f)
+                val labels = listOf("&123", "ENG", ",", "", ".", "")
+                val total = weights.sum()
+                var bx = x0
+                weights.forEachIndexed { i, wgt ->
+                    val bw = kbW * wgt / total
+                    p.color = if (i == 3) 0xFF1A1A1A.toInt() else 0x33000000
+                    canvas.drawRect(bx + dp(1), by, bx + bw - dp(1),
+                        by + kh - dp(2), p)
+                    if (labels[i].isNotEmpty()) {
+                        p.color = Color.WHITE
+                        p.textSize = dp(10).toFloat()
+                        canvas.drawText(labels[i], bx + bw / 2f,
+                            by + kh / 2f + dp(4), p)
+                    }
+                    bx += bw
+                }
+                // Nub: small dot at its fixed anchor (left z/x/comma
+                // or right by delete), same math as real keys.
+                // Tile rows: number row is kh, letter rows kh each.
+                val (ncx, ncy) = nubAnchor(Prefs.nubSide(prefs),
+                    x0, kbW, y0 + kh, kh, 0f)
+                p.color = Color.WHITE
+                p.alpha = 140
+                canvas.drawCircle(ncx, ncy, dp(8).toFloat(), p)
+                p.alpha = 255
+                p.color = effectiveAccent
+                canvas.drawCircle(ncx, ncy, dp(5).toFloat(), p)
+                p.color = Color.WHITE
+                p.textAlign = Paint.Align.LEFT
+                p.textSize = dp(13).toFloat()
+                canvas.drawText("Tap to test.", dp(18).toFloat(),
+                    height - dp(12).toFloat(), p)
+            }
+        }
+        tile = tileView
+        tileView.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(164)).apply {
+            setMargins(0, dp(14), 0, dp(4))
+        }
+        tileView.setOnClickListener {
+            showPage(0)
+            testField.requestFocus()
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(testField, InputMethodManager.SHOW_IMPLICIT)
+        }
+        return tileView
+    }
+
+    // ---------- keyboard page ----------
+    private fun buildKeyboardPage(): LinearLayout {
+        val root = pageRoot()
+        // Any age can use it: one tap sets the underlying toggles.
+        root.addView(section("For every age"))
+        val curPreset = Prefs.currentPreset(prefs)
+        root.addView(segmented(listOf("Simple", "Standard", "Power"),
+            when (curPreset) {
+                KbPreset.SIMPLE -> 0
+                KbPreset.POWER -> 2
+                else -> 1
+            }) { i ->
+            Prefs.applyPreset(prefs, when (i) {
+                0 -> KbPreset.SIMPLE
+                2 -> KbPreset.POWER
+                else -> KbPreset.STANDARD
+            })
+            recreateWithPage(1)
+        })
+        root.addView(bodyText(when (curPreset) {
+            KbPreset.SIMPLE ->
+                "Simple: big keys and text. Number row on. " +
+                "Slang off. Unfiltered dictionary off. " +
+                "Voice is in the strip."
+            KbPreset.POWER ->
+                "Power: full toolbar. Tech and slang on."
+            KbPreset.CUSTOM ->
+                "Custom: your own mix. Tap a preset to reset it."
+            KbPreset.STANDARD ->
+                "Standard: everyday defaults. Simple is best " +
+                "for new or older users."
+        }))
+        root.addView(section("Keyboard mode"))
+        val modes = KbUiMode.values().toList()
+        val curMode = Prefs.uiMode(prefs)
+        root.addView(radioList(modes.map { it.displayName },
+            modes.indexOf(curMode).coerceAtLeast(0)) { i ->
+            prefs.edit().putString(Prefs.UI_MODE, modes[i].id).apply()
+            recreateWithPage(1)
+        })
+        root.addView(bodyText(curMode.subtitle +
+            if (nubVisibleInMode(curMode)) ""
+            else " No nub in this mode. Hold space and slide, " +
+                "or use the edit panel, to move the cursor."))
+        root.addView(labelText("Toolbar style"))
+        root.addView(segmented(listOf("Auto", "Modern", "8.1 Circles"),
+            Prefs.toolbarStyle(prefs).ordinal) { i ->
+            prefs.edit().putString(Prefs.TOOLBAR_STYLE,
+                ToolbarStyle.values()[i].id).apply()
+        })
+        root.addView(bodyText(
+            "8.1 Circles: round copy, paste and edit buttons. " +
+            "Tap the three dots for more. Auto turns it on " +
+            "in Windows Phone 8 modes."))
+        root.addView(settingRow("Metro animations",
+            "Page slide and key press movement",
+            Prefs.METRO_ANIM, true))
+        root.addView(labelText("Spacebar drag"))
+        root.addView(segmented(listOf("Cursor", "Move", "Language"),
+            Prefs.spacebarMode(prefs).ordinal) { i ->
+            prefs.edit().putString(Prefs.SPACEBAR_MODE,
+                SpacebarMode.values()[i].id).apply()
+        })
+        root.addView(bodyText(
+            "Cursor: hold space, slide to move the cursor. " +
+            "Move: drag space up or down to move the keyboard. " +
+            "Language: swipe space sideways to switch language."))
+        root.addView(section("Theme"))
+        val themeOptions = themesForMode(Prefs.cronchMode(prefs),
+            Edition.MODERN).map { it to themeLabel(it) }
+        root.addView(radioList(themeOptions.map { it.second },
+            themeOptions.indexOfFirst { it.first == theme }.coerceAtLeast(0)) { i ->
+            theme = themeOptions[i].first
+            Prefs.setTheme(prefs, theme)
+            recreateWithPage(1)
+        })
+        if (!Prefs.cronchMode(prefs)) {
+            root.addView(bodyText(
+                "CRONCH themes are hidden while CRONCH Mode is off."))
+        }
+        if (Edition.MODERN && Build.VERSION.SDK_INT < 31) {
+            root.addView(bodyText("Material You needs Android 12 or newer. Using WP Blue."))
+        }
+        root.addView(section("Style"))
+        root.addView(segmented(
+            listOf("Flat", "Material", "Modern 2026"),
+            Prefs.style(prefs).ordinal) { i ->
+            prefs.edit().putString(Prefs.STYLE,
+                KbStyle.values()[i].id).apply()
+            refreshPreview()
+        })
+        root.addView(bodyText(
+            "Flat keeps the Microsoft era look. Material uses " +
+            "your wallpaper colors on Android 12 and newer. " +
+            "Modern 2026 floats with rounded keys and pills."))
+        root.addView(settingRow("Gradient accent",
+            "Two-color enter key and highlights in Material " +
+            "and Modern styles", Prefs.GRADIENT_ACCENT, false))
+        root.addView(labelText("Gradient pair"))
+        root.addView(segmented(
+            Accents.gradientPairs.take(4).map { it.first },
+            prefs.getInt(Prefs.GRADIENT_PAIR, 0).coerceIn(0, 3)) { i ->
+            prefs.edit().putInt(Prefs.GRADIENT_PAIR, i).apply()
+        })
+        root.addView(segmented(
+            Accents.gradientPairs.drop(4).map { it.first },
+            (prefs.getInt(Prefs.GRADIENT_PAIR, 0) - 4)
+                .coerceIn(0, 3)) { i ->
+            prefs.edit().putInt(Prefs.GRADIENT_PAIR, i + 4).apply()
+        })
+        root.addView(section("Accent"))
+        root.addView(accentGrid())
+        accentName = TextView(this).apply {
+            text = (Accents.all.firstOrNull { it.second == accentColor }?.first ?: "blue")
+                .replaceFirstChar { it.uppercaseChar() }
+            textSize = 15f; typeface = light; setTextColor(fgColor)
+            setPadding(0, dp(8), 0, 0)
+        }
+        root.addView(accentName)
+        root.addView(bodyText("The nub and highlights use this color. " +
+            Accents.all.size + " colors. Tap one."))
+        root.addView(labelText("Custom color"))
+        val hexField = android.widget.EditText(this).apply {
+            hint = "#E3008C"
+            setText("#%06X".format(accentColor and 0xFFFFFF))
+            setTextColor(fgColor); setHintTextColor(subColor)
+            textSize = 16f; typeface = light
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+        }
+        root.addView(hexField)
+        val hexStatus = bodyText("")
+        root.addView(flatButton("Use custom color") {
+            val parsed = parseHexColor(hexField.text.toString())
+            if (parsed == null) {
+                hexStatus.text = "Use hex like #E3008C."
+            } else {
+                accentColor = parsed
+                prefs.edit().putInt(Prefs.ACCENT, parsed).apply()
+                val saved = (prefs.getString(Prefs.CUSTOM_COLORS, "")
+                    ?.split(",")?.filter { it.isNotEmpty() }
+                    ?: emptyList())
+                val next = (listOf(parsed.toString()) + saved)
+                    .distinct().take(12)
+                prefs.edit().putString(Prefs.CUSTOM_COLORS,
+                    next.joinToString(",")).apply()
+                hexStatus.text = if (accentReadable(parsed, bgColor))
+                    "Saved. Readable on this theme."
+                else "Saved. Warning: low contrast on this theme."
+                applyAccent(); refreshPreview()
+            }
+        })
+        root.addView(hexStatus)
+        // HSV sliders for the custom color.
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(accentColor, hsv)
+        fun applyHsv() {
+            accentColor = android.graphics.Color.HSVToColor(hsv)
+            prefs.edit().putInt(Prefs.ACCENT, accentColor).apply()
+            hexField.setText("#%06X".format(accentColor and 0xFFFFFF))
+            applyAccent(); refreshPreview()
+        }
+        root.addView(boundSlider("Hue", 0, 360,
+            { hsv[0].toInt() }, { v -> hsv[0] = v.toFloat(); applyHsv() }))
+        root.addView(boundSlider("Saturation", 0, 100,
+            { (hsv[1] * 100).toInt() },
+            { v -> hsv[1] = v / 100f; applyHsv() }))
+        root.addView(boundSlider("Brightness", 0, 100,
+            { (hsv[2] * 100).toInt() },
+            { v -> hsv[2] = v / 100f; applyHsv() }))
+
+        root.addView(section("Layout"))
+        root.addView(settingRow("Number row", "Extra row on top",
+            Prefs.NUMBER_ROW, true))
+        root.addView(labelText("Key height"))
+        root.addView(segmented(listOf("Compact", "Normal", "Tall"),
+            prefs.getInt(Prefs.KEY_HEIGHT, 1).coerceIn(0, 2)) { i ->
+            prefs.edit().putInt(Prefs.KEY_HEIGHT, i).apply()
+        })
+        root.addView(labelText("One hand"))
+        root.addView(segmented(listOf("Off", "Left", "Right"),
+            Prefs.oneHand(prefs)) { i ->
+            prefs.edit().putInt(Prefs.ONE_HAND, i).apply()
+        })
+        root.addView(settingRow("Cursor nub",
+            "Hold it or drag from it to move the cursor. Lumia mode only.",
+            Prefs.CURSOR_NUB, true))
+        root.addView(labelText("Nub position"))
+        root.addView(segmented(listOf("Left", "Right"),
+            if (Prefs.nubSide(prefs) == NubSide.RIGHT) 1 else 0,
+            sync = { if (Prefs.nubSide(prefs) == NubSide.RIGHT) 1 else 0 }) { i ->
+            Prefs.setNubSide(prefs,
+                if (i == 1) NubSide.RIGHT else NubSide.LEFT)
+            refreshPreview(); tile?.invalidate()
+        })
+        root.addView(bodyText(
+            "Left sits by the Z and X keys. " +
+            "Right sits by the delete key. " +
+            "Reset adjustments puts it back on the left."))
+        root.addView(settingRow("Spacebar drag", "Hold space, then slide",
+            Prefs.SPACE_DRAG, true))
+        root.addView(labelText("Long-press delay"))
+        root.addView(segmented(listOf("Short", "Normal", "Long"),
+            prefs.getInt(Prefs.LONG_PRESS, 1).coerceIn(0, 2)) { i ->
+            prefs.edit().putInt(Prefs.LONG_PRESS, i).apply()
+        })
+        root.addView(section("Features"))
+        root.addView(settingRow("Live transcription",
+            "Words appear while you speak. Tiny model, on this phone.",
+            Prefs.LIVE_TRANSCRIPTION, true))
+        root.addView(settingRow("Voice formatting",
+            "Spoken period, comma, new line, delete that, numbers.",
+            Prefs.VOICE_FORMATTING, true))
+        root.addView(settingRow("Stop when quiet",
+            "Finish voice after 2.5 seconds of silence.",
+            Prefs.SILENCE_AUTO_STOP, false))
+        root.addView(settingRow("Unicode symbols",
+            "Temperature, math, arrows and more. In the three-dots menu.",
+            Prefs.UNICODE_PANEL, true))
+        root.addView(settingRow("Live translate",
+            "Panel in the three-dots menu. Offline models later. " +
+            "No text leaves this phone.",
+            Prefs.LIVE_TRANSLATE, false))
+        root.addView(section("Accessibility"))
+        root.addView(settingRow("Read words aloud",
+            "Speaks each word you pick. Off unless you turn it on.",
+            Prefs.TTS_READBACK, false))
+        root.addView(bodyText(
+            "High Contrast is in Theme above. Key text size " +
+            "is in Adjust. One hand is in Layout above."))
+        root.addView(section("Sound and vibration"))
+        root.addView(settingRow("Key sound", null, Prefs.SOUND, true))
+        root.addView(labelText("Sound pack"))
+        root.addView(segmented(
+            listOf("None", "Soft", "Mechanical", "Bubble"),
+            Prefs.soundPack(prefs).ordinal) { i ->
+            prefs.edit().putString(Prefs.SOUND_PACK,
+                SoundPack.values()[i].id).apply()
+        })
+        root.addView(settingRow("Vibration", null, Prefs.VIBRATE, true))
+        root.addView(labelText("Vibration strength"))
+        root.addView(segmented(listOf("Light", "Normal", "Strong"),
+            Prefs.vibrateStrength(prefs)) { i ->
+            prefs.edit().putInt(Prefs.VIBRATE_STRENGTH, i).apply()
+        })
+        return root
+    }
+
+    private fun accentGrid(): GridLayout {
+        val grid = GridLayout(this).apply { columnCount = 6 }
+        for ((name, color) in Accents.all) {
+            val frame = FrameLayout(this).apply {
+                layoutParams = GridLayout.LayoutParams().apply {
+                    width = dp(46); height = dp(46)
+                    setMargins(0, 0, dp(6), dp(6))
+                }
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+                contentDescription = name
+                setOnClickListener {
+                    accentColor = color
+                    prefs.edit().putInt(Prefs.ACCENT, color).apply()
+                    accentName.text = name.replaceFirstChar { it.uppercaseChar() }
+                    applyAccent()
+                }
+            }
+            frame.addView(View(this).apply {
+                setBackgroundColor(color)
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT)
+            })
+            accentSquares.add(color to frame)
+            grid.addView(frame)
+        }
+        return grid
+    }
+
+    // ---------- adjust page ----------
+    private fun refreshPreview() {
+        val pv = preview ?: return
+        pv.theme = theme
+        pv.style = Prefs.style(prefs)
+        pv.accent = accentColor
+        pv.keyHeightDp = Prefs.keyHeightDp(prefs)
+        pv.numberRowEnabled = Prefs.numberRow(prefs)
+        pv.nubEnabled = Prefs.cursorNub(prefs)
+        pv.nubSide = Prefs.nubSide(prefs)
+        pv.uiMode = Prefs.uiMode(prefs)
+        pv.toolbarStyle = Prefs.toolbarStyle(prefs)
+        pv.spacebarMode = Prefs.spacebarMode(prefs)
+        pv.metroAnim = Prefs.metroAnim(prefs)
+        pv.language = Prefs.activeLanguage(prefs)
+        pv.editorMode = true
+        pv.selectedKeyCode = selectedKeyCode
+        pv.oneHand = 0
+        pv.suggestionsEnabled = true
+        pv.suggestions = listOf("the", "them", "then")
+        pv.applyAdjustments(prefs)
+    }
+
+    private fun sliderRow(
+        label: String, key: String, min: Int, max: Int, def: Int,
+        unit: String
+    ): LinearLayout {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, dp(2))
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(TextView(this).apply {
+            text = label; textSize = 17f; typeface = light
+            setTextColor(fgColor)
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val value = TextView(this).apply {
+            textSize = 15f; typeface = light; setTextColor(effectiveAccent)
+        }
+        head.addView(value)
+        root.addView(head)
+        val bar = SeekBar(this).apply {
+            this.max = max - min
+            progress = (prefs.getInt(key, def).coerceIn(min, max) - min)
+            progressTintList = ColorStateList.valueOf(effectiveAccent)
+            thumbTintList = ColorStateList.valueOf(effectiveAccent)
+            progressBackgroundTintList = ColorStateList.valueOf(subColor)
+            setPadding(dp(2), dp(10), dp(2), dp(10))
+            contentDescription = label
+        }
+        fun show(v: Int) { value.text = "$v$unit" }
+        show(bar.progress + min)
+        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, prog: Int, fromUser: Boolean) {
+                val v = prog + min
+                show(v)
+                if (fromUser) {
+                    prefs.edit().putInt(key, v).apply()
+                    refreshPreview()
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        sliders.add(bar); sliderValues.add(value)
+        root.addView(bar)
+        return root
+    }
+
+    private fun keyDisplayName(code: String): String = when (code) {
+        Layouts.SHIFT -> "Shift"
+        Layouts.BACK -> "Delete"
+        Layouts.SPACE -> "Space"
+        Layouts.ENTER -> "Enter"
+        Layouts.SYM -> "&123"
+        Layouts.SYM2 -> "Symbols"
+        Layouts.ABC -> "abc"
+        Layouts.EMOJI -> "Emoji"
+        Layouts.ENG -> "ENG"
+        "," -> "Comma"
+        "." -> "Period"
+        else -> code.uppercase()
+    }
+
+    private fun refreshKeyEditor() {
+        editorLabel?.text = "Selected key: " + keyDisplayName(selectedKeyCode)
+        editorUpdaters.forEach { it() }
+    }
+
+    /** Slider bound to a live getter/setter (Keys editor). */
+    private fun boundSlider(
+        label: String, min: Int, max: Int,
+        get: () -> Int, set: (Int) -> Unit
+    ): LinearLayout {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, dp(2))
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(TextView(this).apply {
+            text = label; textSize = 17f; typeface = light
+            setTextColor(fgColor)
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val value = TextView(this).apply {
+            textSize = 15f; typeface = light; setTextColor(effectiveAccent)
+        }
+        head.addView(value)
+        root.addView(head)
+        val bar = SeekBar(this).apply {
+            this.max = max - min
+            progress = get().coerceIn(min, max) - min
+            progressTintList = ColorStateList.valueOf(effectiveAccent)
+            thumbTintList = ColorStateList.valueOf(effectiveAccent)
+            progressBackgroundTintList = ColorStateList.valueOf(subColor)
+            setPadding(dp(2), dp(10), dp(2), dp(10))
+            contentDescription = label
+        }
+        value.text = "${get().coerceIn(min, max)}%"
+        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, prog: Int, fromUser: Boolean) {
+                val v = prog + min
+                value.text = "$v%"
+                if (fromUser) {
+                    set(v)
+                    refreshPreview()
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        sliders.add(bar); sliderValues.add(value)
+        editorUpdaters.add {
+            val v = get().coerceIn(min, max)
+            bar.progress = v - min
+            value.text = "$v%"
+        }
+        root.addView(bar)
+        return root
+    }
+
+    private fun buildAdjustPage(): LinearLayout {
+        val root = pageRoot()
+        root.addView(bodyText("Preview. Changes apply to the real keyboard."))
+        val pv = KeyboardView(this).apply {
+            // Auto-scale to the container: aspect preserved, height
+            // capped, no clipping or peeking under the pivot header
+            // on any screen size or orientation.
+            autoScaleToContainer = true
+            previewMaxHeightDp = 320
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(0, dp(6), 0, dp(6))
+            }
+        }
+        preview = pv
+        pv.keySelectListener = { code ->
+            selectedKeyCode = code
+            refreshKeyEditor()
+            refreshPreview()
+        }
+        root.addView(pv)
+        refreshPreview()
+
+        // Keys editor: tap a key in the preview, size it on its own.
+        root.addView(section("Keys"))
+        root.addView(bodyText("Tap a key in the preview to select it."))
+        val selLabel = labelText("")
+        editorLabel = selLabel
+        root.addView(selLabel)
+        fun curOv(): KeyOverride =
+            Prefs.keyOverrides(prefs)[selectedKeyCode] ?: KeyOverride()
+        root.addView(boundSlider("Key width",
+            KeyOverride.WIDTH_MIN, KeyOverride.WIDTH_MAX,
+            { curOv().widthPct },
+            { v -> Prefs.setKeyOverride(prefs, selectedKeyCode,
+                curOv().copy(widthPct = v)) }))
+        root.addView(boundSlider("Key height",
+            KeyOverride.HEIGHT_MIN, KeyOverride.HEIGHT_MAX,
+            { curOv().heightPct },
+            { v -> Prefs.setKeyOverride(prefs, selectedKeyCode,
+                curOv().copy(heightPct = v)) }))
+        root.addView(boundSlider("Key label size",
+            KeyOverride.LABEL_MIN, KeyOverride.LABEL_MAX,
+            { curOv().labelPct },
+            { v -> Prefs.setKeyOverride(prefs, selectedKeyCode,
+                curOv().copy(labelPct = v)) }))
+        root.addView(flatButton("Reset this key") {
+            Prefs.setKeyOverride(prefs, selectedKeyCode, KeyOverride())
+            refreshKeyEditor(); refreshPreview()
+        })
+        root.addView(labelText("Row height"))
+        val rowNames = listOf(
+            "number" to "Number row", "top" to "Top row",
+            "home" to "Home row", "z" to "Z row", "bottom" to "Bottom row")
+        for ((id, name) in rowNames) {
+            root.addView(boundSlider(name, RowHeights.MIN, RowHeights.MAX,
+                { Prefs.rowHeights(prefs)[id] ?: 100 },
+                { v -> Prefs.setRowHeight(prefs, id, v) }))
+        }
+        root.addView(flatButton("Reset all keys") {
+            Prefs.resetKeyAdjustments(prefs)
+            refreshKeyEditor(); refreshPreview()
+        })
+        refreshKeyEditor()
+
+        root.addView(section("Size"))
+        val curSize = sizePresetFor(Prefs.adjHeight(prefs),
+            Prefs.adjLabel(prefs))
+        root.addView(labelText("Keyboard size"))
+        root.addView(segmented(listOf("Small", "Medium", "Large"),
+            when (curSize) {
+                KbSizePreset.SMALL -> 0
+                KbSizePreset.LARGE -> 2
+                else -> 1
+            }) { i ->
+            val (h, l) = sizePresetValues(when (i) {
+                0 -> KbSizePreset.SMALL
+                2 -> KbSizePreset.LARGE
+                else -> KbSizePreset.MEDIUM
+            })
+            prefs.edit().putInt(Prefs.ADJ_HEIGHT, h)
+                .putInt(Prefs.ADJ_LABEL, l).apply()
+            recreateWithPage(2)
+        })
+        if (curSize == KbSizePreset.CUSTOM)
+            root.addView(bodyText("Custom size. Sliders below."))
+        root.addView(sliderRow("Keyboard height", Prefs.ADJ_HEIGHT,
+            Adjust.HEIGHT_MIN, Adjust.HEIGHT_MAX, Adjust.HEIGHT_DEF, "%"))
+        root.addView(sliderRow("Key spacing", Prefs.ADJ_GAP,
+            Adjust.GAP_MIN, Adjust.GAP_MAX, Adjust.GAP_DEF, " dp"))
+        root.addView(sliderRow("Key text size", Prefs.ADJ_LABEL,
+            Adjust.LABEL_MIN, Adjust.LABEL_MAX, Adjust.LABEL_DEF, "%"))
+        root.addView(sliderRow("Bottom padding", Prefs.ADJ_BOTTOM,
+            Adjust.BOTTOM_MIN, Adjust.BOTTOM_MAX, Adjust.BOTTOM_DEF, " dp"))
+        root.addView(sliderRow("Toolbar height", Prefs.ADJ_STRIP,
+            Adjust.STRIP_MIN, Adjust.STRIP_MAX, Adjust.STRIP_DEF, " dp"))
+        root.addView(settingRow("Show toolbar", "Clipboard, paste, voice, edit",
+            Prefs.ADJ_TOOLBAR, true) { refreshPreview() })
+        root.addView(settingRow("Wide spacebar", null,
+            Prefs.ADJ_SPACE_WIDE, false) { refreshPreview() })
+        root.addView(settingRow("Key borders", null,
+            Prefs.ADJ_BORDERS, false) { refreshPreview() })
+
+        root.addView(section("Key popup"))
+        root.addView(settingRow("Show popup", "Big letter while pressing",
+            Prefs.ADJ_POPUP_ON, true) { refreshPreview() })
+        root.addView(sliderRow("Popup size", Prefs.ADJ_POPUP,
+            Adjust.POPUP_MIN, Adjust.POPUP_MAX, Adjust.POPUP_DEF, "%"))
+
+        root.addView(section("Cursor nub"))
+        root.addView(settingRow("Show nub", "Hold it or drag from it to move the cursor. It stays in place.",
+            Prefs.CURSOR_NUB, true) { refreshPreview() })
+        root.addView(labelText("Nub position"))
+        root.addView(segmented(listOf("Left", "Right"),
+            if (Prefs.nubSide(prefs) == NubSide.RIGHT) 1 else 0,
+            sync = { if (Prefs.nubSide(prefs) == NubSide.RIGHT) 1 else 0 }) { i ->
+            Prefs.setNubSide(prefs,
+                if (i == 1) NubSide.RIGHT else NubSide.LEFT)
+            refreshPreview(); tile?.invalidate()
+        })
+        root.addView(bodyText("Left sits by the Z and X keys. Right sits by the delete key."))
+        root.addView(sliderRow("Nub size", Prefs.ADJ_NUB_SIZE,
+            Adjust.NUB_MIN, Adjust.NUB_MAX, Adjust.NUB_DEF, "%"))
+        root.addView(sliderRow("Nub opacity", Prefs.ADJ_NUB_ALPHA,
+            Adjust.NUB_ALPHA_MIN, Adjust.NUB_ALPHA_MAX, Adjust.NUB_ALPHA_DEF, "%"))
+        root.addView(sliderRow("Cursor speed", Prefs.ADJ_CURSOR_SPEED,
+            Adjust.CURSOR_SPEED_MIN, Adjust.CURSOR_SPEED_MAX,
+            Adjust.CURSOR_SPEED_DEF, "%"))
+        root.addView(bodyText(
+            "Cursor speed also applies to spacebar drag. " +
+            "Hold the nub or drag from it to move the cursor."))
+
+        root.addView(section("Press"))
+        root.addView(labelText("Long-press delay"))
+        root.addView(segmented(listOf("Short", "Normal", "Long"),
+            prefs.getInt(Prefs.LONG_PRESS, 1).coerceIn(0, 2)) { i ->
+            prefs.edit().putInt(Prefs.LONG_PRESS, i).apply()
+        })
+        root.addView(flatButton("Reset adjustments") {
+            Prefs.resetAdjustments(prefs)
+            recreateWithPage(2)
+        })
+        return root
+    }
+
+    // ---------- typing page ----------
+    private fun buildTypingPage(): LinearLayout {
+        val root = pageRoot()
+        root.addView(section("Suggestions"))
+        root.addView(settingRow("Suggestions", "Word strip while typing",
+            Prefs.SUGGESTIONS, true))
+        root.addView(settingRow("Emoji suggestions",
+            "Type crunch, tap the chicken",
+            Prefs.EMOJI_SUGGESTIONS, true))
+        val cronchStatus = bodyText("")
+        root.addView(settingRow("CRONCH Mode",
+            "Poultry Prediction Engine, CRONCH suggestions " +
+            "and CRONCH themes.",
+            Prefs.CRONCH_MODE, true) {
+            val on = prefs.getBoolean(Prefs.CRONCH_MODE, true)
+            val fallback = Prefs.setCronchMode(prefs, on)
+            cronchStatus.text = when {
+                fallback != null -> "CRONCH Mode off. Theme switched to " +
+                    themeLabel(fallback) + "."
+                on -> "CRONCH Mode on. CRONCH themes are back in " +
+                    "the theme list."
+                else -> "CRONCH Mode off. CRONCH themes are hidden."
+            }
+            if (fallback != null) theme = fallback
+        })
+        root.addView(cronchStatus)
+        root.addView(labelText("Auto-correct"))
+        val modes = listOf(
+            AutocorrectMode.OFF to "Off",
+            AutocorrectMode.SUGGEST to "Suggest only",
+            AutocorrectMode.AUTOFIX to "Auto-fix"
+        )
+        root.addView(radioList(modes.map { it.second },
+            modes.indexOfFirst { it.first == Prefs.autocorrectMode(prefs) }
+                .coerceAtLeast(1)) { i ->
+            Prefs.setAutocorrectMode(prefs, modes[i].first)
+        })
+        root.addView(bodyText(
+            "Suggest only: space keeps your word. Tap a suggestion to use it."))
+        root.addView(settingRow("Auto-capitalize", null, Prefs.AUTOCAP, true))
+        root.addView(settingRow("Double-space period", null, Prefs.DOUBLE_SPACE, true))
+        root.addView(settingRow("Swipe typing",
+            "Glide across letters to type a word",
+            Prefs.SWIPE_TYPING, true))
+        Prefs.ensureUnfilteredMigration(prefs)
+        root.addView(settingRow("Unfiltered dictionary",
+            "Suggests every word in the dictionary, " +
+            "including offensive ones.",
+            Prefs.UNFILTERED_DICTIONARY, false) {
+            val on = prefs.getBoolean(Prefs.UNFILTERED_DICTIONARY, false)
+            prefs.edit().putBoolean(Prefs.UNFILTERED_MIGRATED, true)
+                .putBoolean(Prefs.ALLOW_OFFENSIVE, on)
+                .putBoolean(Prefs.RACIAL_SLUR_PREDICTIONS, on).apply()
+        })
+        root.addView(settingRow("Slang dictionary",
+            "Gen X to Gen Alpha, plus CRONCH", Prefs.SLANG_DICT, true))
+        root.addView(settingRow("Tech dictionary",
+            "adb, fastboot, HyperOS, every maker and OS",
+            Prefs.TECH_DICT, true))
+        root.addView(settingRow("Clipboard suggestions",
+            "Fresh copy shows in the strip for a few seconds",
+            Prefs.CLIP_SUGGESTIONS, true))
+        root.addView(settingRow("Screenshot paste",
+            "A fresh screenshot shows in the strip. Tap to paste it.",
+            Prefs.SCREENSHOT_CHIP, true))
+        val shotPerm = if (Build.VERSION.SDK_INT >= 33)
+            android.Manifest.permission.READ_MEDIA_IMAGES
+        else android.Manifest.permission.READ_EXTERNAL_STORAGE
+        val shotGranted = Build.VERSION.SDK_INT < 23 ||
+            checkSelfPermission(shotPerm) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!shotGranted) {
+            root.addView(bodyText(
+                "Screenshot paste needs photo access to see new " +
+                "screenshots. Nothing is uploaded."))
+            root.addView(flatButton("Allow photo access") {
+                requestPermissions(arrayOf(shotPerm), 41)
+            })
+        }
+        if (Edition.MODERN) {
+            root.addView(settingRow("Autofill suggestions",
+                "From your autofill provider. Android 11 or newer.",
+                Prefs.AUTOFILL_SUGGESTIONS, true))
+            if (Build.VERSION.SDK_INT >= 26) {
+                val am = getSystemService(
+                    android.view.autofill.AutofillManager::class.java)
+                if (am != null && !am.hasEnabledAutofillServices()) {
+                    root.addView(bodyText(
+                        "No autofill provider is turned on in Android settings."))
+                }
+            }
+        }
+        root.addView(settingRow("Switch back after emoticon",
+            "Return to letters after an ASCII face",
+            Prefs.EMOTICON_SWITCH_BACK, false))
+
+        root.addView(section("Learned words"))
+        root.addView(settingRow("Learn words", "Saved on this phone only",
+            Prefs.LEARN, true))
+        val learnedCount = LearnedWords.decode(
+            prefs.getString(Prefs.LEARNED, null)).learnedCount
+        root.addView(bodyText("$learnedCount learned. Hold a suggestion to add it."))
+        root.addView(flatButton("Clear learned words") {
+            prefs.edit().remove(Prefs.LEARNED).apply()
+            recreateWithPage(3)
+        })
+
+        root.addView(section("Clipboard"))
+        root.addView(settingRow("Clipboard history", "Text and images, on this phone",
+            Prefs.CLIP_HISTORY_ON, true))
+        root.addView(flatButton("Clear clipboard history") {
+            prefs.edit().remove(Prefs.CLIP_HISTORY).remove(Prefs.CLIP_IMAGES).apply()
+            File(filesDir, "clip_images").listFiles()?.forEach { it.delete() }
+            recreateWithPage(3)
+        })
+        root.addView(bodyText("Image paste works in apps that accept images."))
+
+        root.addView(section("Language"))
+        root.addView(bodyText(
+            "Tap to turn languages on. Tap the language key to switch. " +
+            "Hold it to come back here."))
+        val enabled = Prefs.enabledLanguages(prefs).toMutableList()
+        var active = Prefs.activeLanguage(prefs)
+        for (lang in KbLanguage.values()) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(9), 0, dp(9))
+            }
+            val name = TextView(this).apply {
+                text = lang.displayName +
+                    if (lang == active) "  ·  current" else ""
+                textSize = 17f; typeface = light; setTextColor(fgColor)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val state = TextView(this).apply {
+                text = if (lang in enabled) "On" else "Off"
+                textSize = 15f; typeface = regular
+                setTextColor(if (lang in enabled) effectiveAccent else subColor)
+            }
+            row.addView(name); row.addView(state)
+            row.setOnClickListener {
+                if (lang in enabled) {
+                    if (enabled.size > 1) enabled.remove(lang)
+                } else enabled.add(lang)
+                if (active !in enabled) active = enabled.first()
+                Prefs.setLanguages(prefs, enabled, active)
+                recreateWithPage(3)
+            }
+            name.setOnLongClickListener {
+                if (lang !in enabled) enabled.add(lang)
+                active = lang
+                Prefs.setLanguages(prefs, enabled, active)
+                recreateWithPage(3)
+                true
+            }
+            root.addView(row)
+        }
+        root.addView(bodyText("Hold a language to make it current."))
+
+        if (Edition.MODERN) {
+            root.addView(section("Voice"))
+            val baseVerified =
+                VoiceModelsStore.bundledVerified(this, VoiceModels.small)
+            root.addView(bodyText(
+                "Whisper runs on this phone. Audio is not saved or sent. " +
+                if (baseVerified)
+                    "Small, base and tiny models are built in. " +
+                    "Tiny shows live text. Small writes the final text."
+                else "Bundled models unavailable in this build."))
+            val engines = listOf(
+                VoiceEnginePref.AUTO to "Auto",
+                VoiceEnginePref.WHISPER to "Whisper",
+                VoiceEnginePref.ANDROID to "Android")
+            root.addView(radioList(engines.map { it.second },
+                engines.indexOfFirst { it.first == Prefs.voiceEngine(prefs) }
+                    .coerceAtLeast(0)) { i ->
+                prefs.edit().putString(Prefs.VOICE_ENGINE, engines[i].first.id)
+                    .apply()
+            })
+            val model = Prefs.voiceModel(prefs)
+            root.addView(bodyText(
+                voiceAvailabilityText(
+                    VoiceModelsStore.availability(this, model))))
+            val models = VoiceModels.all
+            root.addView(radioList(models.map {
+                it.label + " · " + formatBytes(it.sizeBytes)
+            }, models.indexOf(model).coerceAtLeast(0)) { i ->
+                prefs.edit().putString(Prefs.VOICE_MODEL, models[i].id).apply()
+                recreateWithPage(3)
+            })
+            if (!model.bundled) {
+                val present = VoiceModelsStore.presentFile(this, model) != null
+                if (present) {
+                    root.addView(flatButton("Delete downloaded model") {
+                        VoiceModelsStore.delete(this, model)
+                        recreateWithPage(3)
+                    })
+                } else {
+                    val status = bodyText("")
+                    root.addView(flatButton(
+                        "Download ${formatBytes(model.sizeBytes)}") {
+                        status.text = "Downloading… 0%"
+                        Thread {
+                            val ok = VoiceModelsStore.download(this, model) { pct ->
+                                runOnUiThread {
+                                    status.text = if (pct < 0)
+                                        "Download failed. Check connection."
+                                    else "Downloading… $pct%"
+                                }
+                            }
+                            runOnUiThread {
+                                if (ok) recreateWithPage(3)
+                                else status.text =
+                                    "Download failed. Nothing was kept."
+                            }
+                        }.start()
+                    })
+                    root.addView(status)
+                    root.addView(bodyText(
+                        "Only downloads when you tap. Checked by SHA-256."))
+                }
+            }
+        } else {
+            root.addView(section("Voice"))
+            root.addView(bodyText(
+                "Legacy uses Android voice typing. Whisper is in Modern."))
+        }
+        return root
+    }
+
+    // ---------- about page ----------
+    private fun buildAboutPage(): LinearLayout {
+        val root = pageRoot()
+        root.addView(TextView(this).apply {
+            text = "About"
+            textSize = 42f; typeface = light; setTextColor(fgColor)
+            includeFontPadding = true
+        })
+        root.addView(bodyText(
+            "Lumia Keyboard Reborn 1.1.12 · " + Edition.NAME + " Edition"))
+        root.addView(bodyText(if (Edition.MODERN)
+            "Android 8 or newer. Whisper voice, inline autofill, " +
+            "image paste, Material You, big dictionary."
+        else
+            "Android 4.0 or newer. Lightweight: typing, languages, " +
+            "ASCII faces, clipboard text, cursor nub."))
+        root.addView(bodyText("Poultry Prediction Engine™"))
+        root.addView(TextView(this).apply {
+            text = "CRONCH Labs — Engineering meets ✨fashion✨."
+            textSize = 16f; typeface = light; setTextColor(effectiveAccent)
+            setPadding(0, dp(6), 0, dp(6))
+        })
+        root.addView(section("What it is"))
+        root.addView(bodyText(
+            "A Windows Phone style keyboard, rebuilt from how it worked. " +
+            "Original code. No Microsoft code or assets."))
+        root.addView(section("Privacy"))
+        root.addView(bodyText(
+            "Clipboard and learned words stay on this phone. " +
+            "Voice audio is processed on this phone and not saved. " +
+            "Autofill suggestions come from your provider; credentials " +
+            "never pass through this keyboard. The only network use " +
+            "is a model download you tap yourself."))
+        root.addView(section("Keyboard log"))
+        root.addView(bodyText(
+            "Events only, tagged by part: cursor, swipe, voice, " +
+            "dictionary, mode, crash. Never typed, clipboard, or " +
+            "transcript contents. Last 500 events, on this phone."))
+        root.addView(settingRow("Diagnostics log",
+            "Record events for bug reports", Prefs.DIAGNOSTICS, true))
+        root.addView(flatButton("Copy log") {
+            val cm = getSystemService(CLIPBOARD_SERVICE)
+                as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                "keyboard log", Diag.exportText(this)))
+            android.widget.Toast.makeText(this, "Log copied.",
+                android.widget.Toast.LENGTH_SHORT).show()
+        })
+        root.addView(flatButton("Share log") {
+            try {
+                startActivity(Intent.createChooser(
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT,
+                            "Lumia Keyboard Reborn log")
+                        putExtra(Intent.EXTRA_TEXT,
+                            Diag.exportText(this@SettingsActivity))
+                    }, "Share log"))
+            } catch (_: Exception) { }
+        })
+        root.addView(flatButton("Save log to Downloads") {
+            val name = "lumia-keyboard-log-" +
+                System.currentTimeMillis() + ".txt"
+            val ok = try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val values = android.content.ContentValues()
+                        .apply {
+                            put(android.provider.MediaStore.Downloads
+                                .DISPLAY_NAME, name)
+                            put(android.provider.MediaStore.Downloads
+                                .MIME_TYPE, "text/plain")
+                        }
+                    val uri = contentResolver.insert(
+                        android.provider.MediaStore.Downloads
+                            .EXTERNAL_CONTENT_URI, values)
+                    uri != null && contentResolver
+                        .openOutputStream(uri)?.use {
+                            it.write(Diag.exportText(this)
+                                .toByteArray())
+                        } != null
+                } else {
+                    val dir = getExternalFilesDir(
+                        android.os.Environment.DIRECTORY_DOWNLOADS)
+                    dir != null && java.io.File(dir, name).apply {
+                        writeText(Diag.exportText(this@SettingsActivity))
+                    }.exists()
+                }
+            } catch (_: Exception) { false }
+            android.widget.Toast.makeText(this,
+                if (ok) "Saved $name" else "Could not save log.",
+                android.widget.Toast.LENGTH_SHORT).show()
+        })
+        root.addView(flatButton("Clear log") {
+            Diag.clear(this)
+            android.widget.Toast.makeText(this, "Log cleared.",
+                android.widget.Toast.LENGTH_SHORT).show()
+        })
+        root.addView(section("Credits"))
+        root.addView(bodyText(
+            "Whisper: whisper.cpp and OpenAI Whisper models, MIT. " +
+            "Inline autofill: AndroidX Autofill, Apache 2.0. " +
+            "Dictionaries: FrequencyWords (MIT), AOSP LatinIME " +
+            "(Apache 2.0), SCOWL (permissive, Kevin Atkinson), " +
+            "GeoNames place names (CC BY 4.0)."))
+        root.addView(section("Roadmap"))
+        root.addView(bodyText(
+            "GIF support later. Offline translate models later, " +
+            "download per language pair. Medium voice model as " +
+            "an optional download later."))
+        root.addView(TextView(this).apply {
+            text = "Made with love by crabcakes97"
+            textSize = 16f; typeface = light
+            setTextColor(effectiveAccent)
+            setPadding(0, dp(6), 0, dp(6))
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/crabcakes97")))
+                } catch (_: Exception) { }
+            }
+        })
+        return root
+    }
+
+    /** Persistent footer above the app bar, visible on every pivot. */
+    private fun buildFooter(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(bgColor)
+            setPadding(dp(16), dp(7), dp(16), dp(7))
+        }
+        bar.addView(TextView(this).apply {
+            text = "Made by CRONCH Labs  ·  "
+            textSize = 13f; typeface = light; setTextColor(subColor)
+        })
+        bar.addView(TextView(this).apply {
+            text = "github.com/crabcakes97"
+            tag = "footerLink"
+            textSize = 13f; typeface = light; setTextColor(effectiveAccent)
+            setPadding(dp(2), dp(4), dp(2), dp(4))
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/crabcakes97")))
+                } catch (_: Exception) { }
+            }
+        })
+        return bar
+    }
+
+    // ---------- bottom app bar ----------
+    private fun buildAppBar(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(if (isLightChrome) 0xFFF2F2F2.toInt() else 0xFF0A0A0A.toInt())
+            setPadding(dp(8), dp(6), dp(8), dp(8))
+        }
+        val items = listOf(
+            Triple("Enable", "check") { openEnableSettings() },
+            Triple("Select", "keyboard") { openPicker() },
+            Triple("Test", "pencil") {
+                showPage(0)
+                testField.requestFocus()
+                val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showSoftInput(testField, InputMethodManager.SHOW_IMPLICIT)
+            },
+            Triple("About", "info") { showPage(4) }
+        )
+        for ((label, icon, action) in items) {
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener { action() }
+            }
+            cell.addView(AppBarIcon(this, icon, fgColor).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+            })
+            cell.addView(TextView(this).apply {
+                text = label
+                textSize = 11f; typeface = light
+                setTextColor(subColor)
+                gravity = Gravity.CENTER
+            })
+            bar.addView(cell)
+        }
+        return bar
+    }
+
+    private fun recreateWithPage(page: Int) {
+        intent.putExtra("page", page)
+        recreate()
+    }
+
+    // ---------- setup state ----------
+    private fun isEnabled(): Boolean {
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        return imm.enabledInputMethodList.any { it.packageName == packageName }
+    }
+
+    private fun isDefault(): Boolean {
+        val id = Settings.Secure.getString(
+            contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+        return isOurImeId(id, packageName)
+    }
+
+    private fun refreshSetup() {
+        when (setupStep(isEnabled(), isDefault())) {
+            SetupStep.ENABLE -> {
+                step1Status.text = "Turn on Lumia Keyboard Reborn first."
+                styleButton(enableBtn, primary = true, active = true)
+                enableBtn.text = "Step 1 · Turn it on"
+                hyperHelp.visibility = View.VISIBLE
+                step2Status.text = "Then choose it as your keyboard."
+                styleButton(selectBtn, primary = false, active = false)
+                selectBtn.text = "Step 2 · Choose it"
+                doneText.visibility = View.GONE
+            }
+            SetupStep.SELECT -> {
+                step1Status.text = "Step 1 done."
+                styleButton(enableBtn, primary = false, active = true)
+                enableBtn.text = "Step 1 · Manage keyboards"
+                hyperHelp.visibility = View.GONE
+                step2Status.text = "Choose Lumia Keyboard Reborn in the list."
+                styleButton(selectBtn, primary = true, active = true)
+                selectBtn.text = "Step 2 · Choose it"
+                doneText.visibility = View.GONE
+            }
+            SetupStep.DONE -> {
+                step1Status.text = "Step 1 done."
+                styleButton(enableBtn, primary = false, active = true)
+                enableBtn.text = "Step 1 · Manage keyboards"
+                hyperHelp.visibility = View.GONE
+                step2Status.text = "Lumia Keyboard Reborn is your keyboard."
+                styleButton(selectBtn, primary = false, active = true)
+                selectBtn.text = "Step 2 · Switch keyboard"
+                doneText.setTextColor(effectiveAccent)
+                doneText.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun openEnableSettings() {
+        val attempts = listOf(
+            Intent(Settings.ACTION_INPUT_METHOD_SETTINGS),
+            Intent().setComponent(ComponentName("com.android.settings",
+                "com.android.settings.Settings\$InputMethodAndLanguageSettingsActivity")),
+            Intent().setComponent(ComponentName("com.android.settings",
+                "com.android.settings.inputmethod.InputMethodSettings")),
+            Intent(Settings.ACTION_SETTINGS)
+        )
+        for (intent in attempts) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+                return
+            } catch (e: Exception) { /* next known screen */ }
+        }
+    }
+
+    private fun openPicker() {
+        if (!isEnabled()) { showPage(0); refreshSetup(); return }
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.showInputMethodPicker()
+    }
+
+    // ---------- Metro building blocks, minimal text ----------
+    private fun section(text: String): TextView = TextView(this).apply {
+        this.text = text.uppercase()
+        textSize = 13f; typeface = regular
+        if (Build.VERSION.SDK_INT >= 21) letterSpacing = 0.18f
+        setTextColor(subColor)
+        setPadding(0, dp(26), 0, dp(10))
+    }
+
+    private fun labelText(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 16f; typeface = light; setTextColor(fgColor)
+        setPadding(0, dp(14), 0, dp(8))
+    }
+
+    private fun statusText(): TextView = TextView(this).apply {
+        textSize = 15f; typeface = light; setTextColor(fgColor)
+        setPadding(0, 0, 0, dp(10))
+    }
+
+    private fun bodyText(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 14f; typeface = light; setTextColor(subColor)
+        setLineSpacing(0f, 1.25f)
+        setPadding(0, dp(4), 0, dp(4))
+    }
+
+    private fun flatButton(text: String, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = 17f; typeface = light; gravity = Gravity.CENTER
+            setPadding(dp(12), dp(14), dp(12), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(0, dp(6), 0, dp(6))
+            }
+            background = GradientDrawable().apply {
+                setColor(Color.TRANSPARENT)
+                setStroke(dp(2), if (isLightChrome) Color.BLACK else Color.WHITE)
+            }
+            setTextColor(fgColor)
+            setOnClickListener { onClick() }
+        }
+
+    private fun styleButton(btn: TextView, primary: Boolean, active: Boolean) {
+        btn.isEnabled = active
+        when {
+            primary && active -> {
+                btn.background = GradientDrawable().apply { setColor(effectiveAccent) }
+                btn.setTextColor(Color.WHITE)
+            }
+            active -> {
+                btn.background = GradientDrawable().apply {
+                    setColor(Color.TRANSPARENT)
+                    setStroke(dp(2), fgColor)
+                }
+                btn.setTextColor(fgColor)
+            }
+            else -> {
+                btn.background = GradientDrawable().apply {
+                    setColor(Color.TRANSPARENT)
+                    setStroke(dp(2), 0xFF444444.toInt())
+                }
+                btn.setTextColor(0xFF666666.toInt())
+            }
+        }
+    }
+
+    private fun segmented(
+        options: List<String>, selected: Int,
+        sync: (() -> Int)? = null, onPick: (Int) -> Unit
+    ): LinearLayout {
+        var current = selected
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val cells = ArrayList<TextView>()
+        options.forEachIndexed { i, name ->
+            val cell = TextView(this).apply {
+                text = name
+                textSize = 15f; typeface = light; gravity = Gravity.CENTER
+                setPadding(dp(6), dp(10), dp(6), dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                ).apply { if (i > 0) setMargins(dp(6), 0, 0, 0) }
+                setOnClickListener {
+                    current = i; onPick(i)
+                    segmentedUpdaters.forEach { it() }
+                }
+            }
+            cells.add(cell); row.addView(cell)
+        }
+        val update = {
+            if (sync != null) current = sync()
+            cells.forEachIndexed { i, cell ->
+                if (i == current) {
+                    cell.background = GradientDrawable().apply { setColor(effectiveAccent) }
+                    cell.setTextColor(Color.WHITE)
+                } else {
+                    cell.background = GradientDrawable().apply {
+                        setColor(Color.TRANSPARENT)
+                        setStroke(dp(2), subColor)
+                    }
+                    cell.setTextColor(subColor)
+                }
+            }
+        }
+        segmentedUpdaters.add(update); update()
+        return row
+    }
+
+    /** WP radio list: accent ring + filled dot on the selected row. */
+    private fun radioList(
+        options: List<String>, selected: Int, onPick: (Int) -> Unit
+    ): LinearLayout {
+        var current = selected
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val rows = ArrayList<LinearLayout>()
+        options.forEachIndexed { i, name ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(7), 0, dp(7))
+                setOnClickListener {
+                    current = i; onPick(i)
+                    radioUpdaters.forEach { it() }
+                }
+            }
+            val ring = object : View(this) {
+                private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                override fun onMeasure(w: Int, h: Int) =
+                    setMeasuredDimension(dp(24), dp(24))
+                override fun onDraw(canvas: Canvas) {
+                    super.onDraw(canvas)
+                    p.style = Paint.Style.STROKE
+                    p.strokeWidth = dp(2).toFloat()
+                    p.color = if (isSelected) effectiveAccent else subColor
+                    canvas.drawCircle(width / 2f, height / 2f, dp(10).toFloat(), p)
+                    if (isSelected) {
+                        p.style = Paint.Style.FILL
+                        p.color = effectiveAccent
+                        canvas.drawCircle(width / 2f, height / 2f, dp(5).toFloat(), p)
+                    }
+                }
+            }
+            ring.tag = "ring"
+            row.addView(ring)
+            row.addView(TextView(this).apply {
+                text = name
+                textSize = 17f; typeface = light; setTextColor(fgColor)
+                setPadding(dp(14), 0, 0, 0)
+            })
+            rows.add(row); col.addView(row)
+        }
+        val update = {
+            rows.forEachIndexed { i, row ->
+                val ring = row.findViewWithTag<View>("ring")
+                // reflect selection through a redraw with state in tag2
+                ring.contentDescription = if (i == current) "selected" else ""
+                // store on-state via alpha-independent trick: use isSelected
+                ring.isSelected = i == current
+                // custom view reads isSelected in onDraw via parent check:
+                ring.invalidate()
+            }
+        }
+        radioUpdaters.add(update); update()
+        return col
+    }
+
+    private fun settingRow(
+        label: String, desc: String?, key: String, default: Boolean,
+        extra: (() -> Unit)? = null
+    ): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(7), 0, dp(7))
+        }
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        texts.addView(TextView(this).apply {
+            text = label
+            textSize = 17f; typeface = light; setTextColor(fgColor)
+        })
+        if (desc != null) texts.addView(TextView(this).apply {
+            text = desc
+            textSize = 13f; typeface = light; setTextColor(subColor)
+        })
+        row.addView(texts)
+        val toggle = WpToggle(this).apply {
+            checked = prefs.getBoolean(key, default)
+            accent = effectiveAccent
+            contentDescription = label
+            onChange = { checked ->
+                prefs.edit().putBoolean(key, checked).apply(); extra?.invoke()
+            }
+        }
+        toggles.add(toggle)
+        row.addView(toggle)
+        return row
+    }
+
+    private fun applyAccent() {
+        window.decorView.findViewWithTag<TextView>("footerLink")
+            ?.setTextColor(effectiveAccent)
+        // Every slider follows the accent, not just ones made after
+        // the change (purple-accent screenshot showed blue sliders).
+        for (bar in sliders) {
+            bar.progressTintList = ColorStateList.valueOf(effectiveAccent)
+            bar.thumbTintList = ColorStateList.valueOf(effectiveAccent)
+            bar.invalidate()
+        }
+        for (v in sliderValues) v.setTextColor(effectiveAccent)
+        headerViews.forEach { it.invalidate() }
+        tile?.invalidate()
+        for (t in toggles) { t.accent = effectiveAccent; t.invalidate() }
+        for ((color, frame) in accentSquares) {
+            frame.setBackgroundColor(
+                if (color == accentColor) fgColor else Color.TRANSPARENT)
+        }
+        segmentedUpdaters.forEach { it() }
+        radioUpdaters.forEach { it() }
+        if (::testField.isInitialized) {
+            testField.background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                setStroke(dp(2), effectiveAccent)
+            }
+        }
+        if (::enableBtn.isInitialized) refreshSetup()
+        refreshPreview()
+        showPage(pageIndex, animate = false)
+    }
+    override fun onDestroy() {
+        ScreenshotMark.unregister(this, screenshotMark)
+        screenshotMark = null
+        super.onDestroy()
+    }
+
+}
+
+/** Bottom app-bar monochrome line icon, drawn in code. */
+class AppBarIcon(ctx: android.content.Context, private val kind: String,
+                 private val color: Int) : View(ctx) {
+    private val density = resources.displayMetrics.density
+    private fun dp(v: Float) = v * density
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f; val cy = height / 2f
+        p.color = color; p.strokeWidth = dp(2f)
+        when (kind) {
+            "check" -> canvas.drawPath(Path().apply {
+                moveTo(cx - dp(8f), cy); lineTo(cx - dp(2f), cy + dp(7f))
+                lineTo(cx + dp(9f), cy - dp(8f))
+            }, p)
+            "keyboard" -> {
+                canvas.drawRect(cx - dp(11f), cy - dp(7f), cx + dp(11f), cy + dp(7f), p)
+                p.style = Paint.Style.FILL
+                for (r in 0 until 2) for (c in 0 until 5) {
+                    canvas.drawCircle(cx - dp(8f) + c * dp(4f),
+                        cy - dp(3f) + r * dp(6f), dp(1.1f), p)
+                }
+                p.style = Paint.Style.STROKE
+            }
+            "pencil" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(cx - dp(8f), cy + dp(8f)); lineTo(cx + dp(6f), cy - dp(9f))
+                    lineTo(cx + dp(9f), cy - dp(6f)); lineTo(cx - dp(5f), cy + dp(9f))
+                    close()
+                }, p)
+            }
+            else -> { // info
+                canvas.drawCircle(cx, cy, dp(10f), p)
+                p.style = Paint.Style.FILL
+                canvas.drawCircle(cx, cy - dp(4.5f), dp(1.6f), p)
+                p.style = Paint.Style.STROKE
+                canvas.drawLine(cx, cy - dp(1f), cx, cy + dp(6f), p)
+            }
+        }
+    }
+}
+
+/** Windows Phone toggle: rectangular track, accent fill, square knob. */
+class WpToggle(ctx: android.content.Context) : View(ctx) {
+    var checked: Boolean = false
+    var accent: Int = Accents.default
+    var onChange: ((Boolean) -> Unit)? = null
+
+    private val density = resources.displayMetrics.density
+    private fun dp(v: Float) = v * density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    init {
+        isClickable = true
+        setOnClickListener {
+            checked = !checked
+            invalidate()
+            onChange?.invoke(checked)
+        }
+    }
+
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        setMeasuredDimension(dp(56f).toInt(), dp(32f).toInt())
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat(); val h = height.toFloat(); val border = dp(2f)
+        paint.style = Paint.Style.FILL
+        paint.color = if (checked) accent else Color.TRANSPARENT
+        canvas.drawRect(0f, 0f, w, h, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = border
+        paint.color = if (checked) accent else 0xFF888888.toInt()
+        canvas.drawRect(border / 2, border / 2, w - border / 2, h - border / 2, paint)
+        val knob = h - dp(10f)
+        val left = if (checked) w - knob - dp(5f) else dp(5f)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.WHITE
+        canvas.drawRect(left, dp(5f), left + knob, dp(5f) + knob, paint)
+    }
+}

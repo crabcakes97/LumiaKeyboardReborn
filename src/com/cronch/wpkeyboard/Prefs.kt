@@ -1,0 +1,430 @@
+package com.cronch.wpkeyboard
+
+import android.content.Context
+import android.content.SharedPreferences
+
+object Prefs {
+    const val FILE = "wpkeyboard"
+    const val DARK = "dark" // legacy, kept in sync with THEME
+    const val THEME = "theme" // blue | dark | light
+    const val BLUE_MIGRATED = "blue_migrated_110"
+    const val ACCENT = "accent"
+    const val SOUND = "sound"
+    const val VIBRATE = "vibrate"
+    const val SUGGESTIONS = "suggestions"
+    const val AUTOCAP = "autocap"
+    const val AUTOCORRECT = "autocorrect" // legacy boolean, superseded by mode
+    const val AUTOCORRECT_MODE = "autocorrect_mode"
+    const val AUTOCORRECT_MIGRATED = "autocorrect_migrated_110"
+    const val KEY_HEIGHT = "key_height" // 0 compact, 1 normal, 2 tall
+    const val CURSOR_NUB = "cursor_nub"
+    const val NUMBER_ROW = "number_row"
+    const val ONE_HAND = "one_hand" // 0 off, 1 left, 2 right
+    const val LEARN = "learn_words"
+    const val LEARNED = "learned_words"
+    const val CLIP_HISTORY = "clip_history"
+    const val RECENT_EMOJI = "recent_emoji"
+    const val LONG_PRESS = "long_press" // 0 short, 1 normal, 2 long
+    const val SPACE_DRAG = "space_drag"
+    const val DOUBLE_SPACE = "double_space"
+    const val CLIP_HISTORY_ON = "clip_history_on"
+    const val ALLOW_OFFENSIVE = "allow_offensive" // legacy, pre-1.1.9
+    const val RACIAL_SLUR_PREDICTIONS = "racial_slur_predictions" // legacy
+    const val UNFILTERED_DICTIONARY = "unfiltered_dictionary"
+    const val UNFILTERED_MIGRATED = "unfiltered_migrated_119"
+    const val EMOJI_SUGGESTIONS = "emoji_suggestions"
+    const val CRONCH_MODE = "cronch_mode"
+    const val LAST_NORMAL_THEME = "last_normal_theme"
+    const val VIBRATE_STRENGTH = "vibrate_strength" // 0 light, 1 normal, 2 strong
+    const val CLIP_IMAGES = "clip_images"
+    const val STYLE = "style"
+    const val ADJ_HEIGHT = "adj_height_pct"
+    const val ADJ_GAP = "adj_gap_dp"
+    const val ADJ_LABEL = "adj_label_pct"
+    const val ADJ_BOTTOM = "adj_bottom_dp"
+    const val ADJ_STRIP = "adj_strip_dp"
+    const val ADJ_TOOLBAR = "adj_show_toolbar"
+    const val ADJ_POPUP_ON = "adj_popup_on"
+    const val ADJ_POPUP = "adj_popup_pct"
+    const val ADJ_BORDERS = "adj_key_borders"
+    const val ADJ_NUB_SIZE = "adj_nub_size_pct"
+    const val ADJ_NUB_ALPHA = "adj_nub_opacity_pct"
+    const val ADJ_SPACE_WIDE = "adj_space_wide"
+    const val NUMROW_MIGRATED = "numrow_migrated_111"
+    const val NUB_FX = "nub_fx" // legacy 1.1.1 movable nub, cleared in 1.1.2
+    const val NUB_FY = "nub_fy"
+    const val NUB_SIDE = "nub_side" // left | right, fixed anchor
+    const val NUB_FIXED_MIGRATED = "nub_fixed_migrated_112"
+    const val KEY_OVERRIDES = "key_overrides"
+    const val ROW_HEIGHTS = "row_heights"
+    const val VOICE_ENGINE = "voice_engine" // auto | whisper | android
+    const val VOICE_MODEL = "voice_model" // small | base | tiny
+    const val VOICE_MODEL_MIGRATED = "voice_model_migrated_118"
+    const val SLANG_DICT = "slang_dict"
+    const val TECH_DICT = "tech_dict"
+    const val DIAG_LOG = "diag_log"
+    const val SCREENSHOT_AT = "screenshot_at_ms"
+    const val LANGUAGE_ACTIVE = "language_active"
+    const val LANGUAGES_ENABLED = "languages_enabled"
+    const val CLIP_SUGGESTIONS = "clip_suggestions"
+    const val SCREENSHOT_CHIP = "screenshot_chip"
+    const val EMOTICON_SWITCH_BACK = "emoticon_switch_back"
+    const val AUTOFILL_SUGGESTIONS = "autofill_suggestions"
+    const val SWIPE_TYPING = "swipe_typing"
+    const val ADJ_CURSOR_SPEED = "adj_cursor_speed_pct"
+    const val UI_MODE = "ui_mode" // lumia | wp8 | win8 | win8split | pc
+    const val SPACEBAR_MODE = "spacebar_mode" // cursor | move | language
+    const val TOOLBAR_STYLE = "toolbar_style" // auto | modern | circles81
+    const val METRO_ANIM = "metro_animations"
+    const val SOUND_PACK = "sound_pack" // none | soft | mechanical | bubble
+    const val TTS_READBACK = "tts_readback"
+    const val LIVE_TRANSCRIPTION = "live_transcription"
+    const val LIVE_TRANSLATE = "live_translate"
+    const val UNICODE_PANEL = "unicode_panel"
+    const val VOICE_FORMATTING = "voice_formatting"
+    const val SILENCE_AUTO_STOP = "silence_auto_stop"
+    const val TRANSLATE_TARGET = "translate_target"
+    const val UNICODE_RECENTS = "unicode_recents"
+    const val GRADIENT_ACCENT = "gradient_accent"
+    const val GRADIENT_PAIR = "gradient_pair"
+    const val CUSTOM_COLORS = "custom_colors"
+    const val DIAGNOSTICS = "diagnostics"
+
+    fun get(ctx: Context): SharedPreferences = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    /**
+     * One-time 1.1.0 migration: Kyle asked for the blue theme, so existing
+     * installs switch to blue theme + blue accent exactly once. After the
+     * flag is set, whatever the user picks in settings sticks.
+     */
+    fun ensureBlueMigration(p: SharedPreferences) {
+        if (!p.getBoolean(BLUE_MIGRATED, false)) {
+            p.edit()
+                .putString(THEME, KbTheme.BLUE.id)
+                .putInt(ACCENT, Accents.default)
+                .putBoolean(DARK, true)
+                .putBoolean(BLUE_MIGRATED, true)
+                .apply()
+        }
+    }
+
+    fun lastNormalTheme(p: SharedPreferences): KbTheme? =
+        p.getString(LAST_NORMAL_THEME, null)
+            ?.let { KbTheme.fromId(it) }?.takeIf { !it.isCronch }
+
+    fun theme(p: SharedPreferences): KbTheme {
+        ensureBlueMigration(p)
+        val stored = KbTheme.fromId(p.getString(THEME, KbTheme.BLUE.id))
+        // CRONCH Mode off never renders a CRONCH theme, even if
+        // one is still stored (1.1.11).
+        return themeAfterCronchMode(stored, cronchMode(p),
+            lastNormalTheme(p))
+    }
+
+    fun setTheme(p: SharedPreferences, t: KbTheme) {
+        val e = p.edit().putString(THEME, t.id)
+            .putBoolean(DARK, t != KbTheme.LIGHT)
+            .putBoolean(BLUE_MIGRATED, true)
+        if (!t.isCronch) e.putString(LAST_NORMAL_THEME, t.id)
+        e.apply()
+    }
+
+    /**
+     * Set CRONCH Mode. Turning it off with a CRONCH theme active
+     * switches to the last normal theme (else WP Blue) and
+     * returns it so the UI can say so. Otherwise returns null.
+     * Turning it back on restores access, never forces a theme.
+     */
+    fun setCronchMode(p: SharedPreferences, on: Boolean): KbTheme? {
+        p.edit().putBoolean(CRONCH_MODE, on).apply()
+        if (on) return null
+        val stored = KbTheme.fromId(p.getString(THEME, KbTheme.BLUE.id))
+        val next = themeAfterCronchMode(stored, false, lastNormalTheme(p))
+        if (next == stored) return null
+        setTheme(p, next)
+        return next
+    }
+
+    fun dark(p: SharedPreferences) = theme(p) != KbTheme.LIGHT
+    fun accent(p: SharedPreferences) = p.getInt(ACCENT, Accents.default)
+    fun sound(p: SharedPreferences) = p.getBoolean(SOUND, true)
+    fun vibrate(p: SharedPreferences) = p.getBoolean(VIBRATE, true)
+    fun suggestions(p: SharedPreferences) = p.getBoolean(SUGGESTIONS, true)
+    fun autocap(p: SharedPreferences) = p.getBoolean(AUTOCAP, true)
+    fun autocorrect(p: SharedPreferences) = p.getBoolean(AUTOCORRECT, true)
+    fun cursorNub(p: SharedPreferences) = p.getBoolean(CURSOR_NUB, true)
+    /**
+     * Fixed nub side (1.1.2). One-time migration clears the 1.1.1
+     * movable position so the nub is back at its anchor (Left by
+     * default, by the Z/X keys), then the Left/Right choice sticks.
+     */
+    fun nubSide(p: SharedPreferences): NubSide {
+        val (side, clearLegacy, mark) = nubFixedMigration(
+            p.getString(NUB_SIDE, null),
+            p.contains(NUB_FX) || p.contains(NUB_FY),
+            p.getBoolean(NUB_FIXED_MIGRATED, false))
+        if (clearLegacy || mark) {
+            val e = p.edit()
+            if (clearLegacy) e.remove(NUB_FX).remove(NUB_FY)
+            if (mark) e.putBoolean(NUB_FIXED_MIGRATED, true)
+            e.apply()
+        }
+        return side
+    }
+    fun setNubSide(p: SharedPreferences, side: NubSide) {
+        p.edit().putString(NUB_SIDE, side.id)
+            .remove(NUB_FX).remove(NUB_FY)
+            .putBoolean(NUB_FIXED_MIGRATED, true).apply()
+    }
+    fun numberRow(p: SharedPreferences) = p.getBoolean(NUMBER_ROW, true)
+
+    /** One-time: number row on for existing installs, then toggle sticks. */
+    fun ensureNumRowMigration(p: SharedPreferences) {
+        val (on, migrated) = numRowMigration(
+            p.getBoolean(NUMBER_ROW, true), p.getBoolean(NUMROW_MIGRATED, false))
+        if (migrated && !p.getBoolean(NUMROW_MIGRATED, false)) {
+            p.edit().putBoolean(NUMBER_ROW, on)
+                .putBoolean(NUMROW_MIGRATED, true).apply()
+        }
+    }
+    fun oneHand(p: SharedPreferences) = p.getInt(ONE_HAND, 0).coerceIn(0, 2)
+    fun learn(p: SharedPreferences) = p.getBoolean(LEARN, true)
+    fun keyHeightDp(p: SharedPreferences) = when (p.getInt(KEY_HEIGHT, 1)) {
+        0 -> 48; 2 -> 64; else -> 56
+    }
+
+    /**
+     * Autocorrect mode with one-time migration to Suggest only (manual
+     * choose). Kyle explicitly does not want force correcting, so the
+     * old boolean never maps to auto-fix.
+     */
+    fun autocorrectMode(p: SharedPreferences): AutocorrectMode {
+        if (!p.getBoolean(AUTOCORRECT_MIGRATED, false)) {
+            p.edit().putString(AUTOCORRECT_MODE, AutocorrectMode.SUGGEST.id)
+                .putBoolean(AUTOCORRECT_MIGRATED, true).apply()
+            return AutocorrectMode.SUGGEST
+        }
+        return AutocorrectMode.fromId(p.getString(AUTOCORRECT_MODE, AutocorrectMode.SUGGEST.id))
+    }
+
+    fun setAutocorrectMode(p: SharedPreferences, m: AutocorrectMode) {
+        p.edit().putString(AUTOCORRECT_MODE, m.id)
+            .putBoolean(AUTOCORRECT_MIGRATED, true)
+            .putBoolean(AUTOCORRECT, m != AutocorrectMode.OFF).apply()
+    }
+
+    fun longPressDelayMs(p: SharedPreferences): Long = when (p.getInt(LONG_PRESS, 1)) {
+        0 -> 250L; 2 -> 500L; else -> 350L
+    }
+    fun spaceDrag(p: SharedPreferences) = p.getBoolean(SPACE_DRAG, true)
+    fun doubleSpace(p: SharedPreferences) = p.getBoolean(DOUBLE_SPACE, true)
+    fun clipHistoryOn(p: SharedPreferences) = p.getBoolean(CLIP_HISTORY_ON, true)
+    /**
+     * One-time (1.1.9): fold the two legacy toggles into the
+     * Unfiltered dictionary. ON only if either legacy toggle was
+     * explicitly stored ON; fresh installs default OFF.
+     */
+    fun ensureUnfilteredMigration(p: SharedPreferences) {
+        if (p.getBoolean(UNFILTERED_MIGRATED, false)) return
+        val target = unfilteredMigration(
+            if (p.contains(ALLOW_OFFENSIVE))
+                p.getBoolean(ALLOW_OFFENSIVE, false) else null,
+            if (p.contains(RACIAL_SLUR_PREDICTIONS))
+                p.getBoolean(RACIAL_SLUR_PREDICTIONS, false) else null,
+            if (p.contains(UNFILTERED_DICTIONARY))
+                p.getBoolean(UNFILTERED_DICTIONARY, false) else null,
+            migrated = false)
+        val e = p.edit().putBoolean(UNFILTERED_MIGRATED, true)
+        if (target != null) e.putBoolean(UNFILTERED_DICTIONARY, target)
+        e.apply()
+    }
+    /** Opt-in, OFF by default. Gates profanity + slur predictions. */
+    fun unfilteredDictionary(p: SharedPreferences): Boolean {
+        ensureUnfilteredMigration(p)
+        return p.getBoolean(UNFILTERED_DICTIONARY, false)
+    }
+    // Legacy accessors, now both read the one Unfiltered toggle.
+    fun allowOffensive(p: SharedPreferences) = unfilteredDictionary(p)
+    fun racialSlurPredictions(p: SharedPreferences) =
+        unfilteredDictionary(p)
+    fun cronchMode(p: SharedPreferences) = p.getBoolean(CRONCH_MODE, true)
+    fun emojiSuggestions(p: SharedPreferences) =
+        p.getBoolean(EMOJI_SUGGESTIONS, true)
+    fun vibrateStrength(p: SharedPreferences) = p.getInt(VIBRATE_STRENGTH, 1).coerceIn(0, 2)
+    fun style(p: SharedPreferences): KbStyle =
+        KbStyle.fromId(p.getString(STYLE, KbStyle.WP.id))
+
+    // Size adjustments (see Adjust for ranges/defaults).
+    fun adjHeight(p: SharedPreferences) =
+        Adjust.clampHeight(p.getInt(ADJ_HEIGHT, Adjust.HEIGHT_DEF))
+    fun adjGap(p: SharedPreferences) =
+        Adjust.clampGap(p.getInt(ADJ_GAP, Adjust.GAP_DEF))
+    fun adjLabel(p: SharedPreferences) =
+        Adjust.clampLabel(p.getInt(ADJ_LABEL, Adjust.LABEL_DEF))
+    fun adjBottom(p: SharedPreferences) =
+        Adjust.clampBottom(p.getInt(ADJ_BOTTOM, Adjust.BOTTOM_DEF))
+    fun adjStrip(p: SharedPreferences) =
+        Adjust.clampStrip(p.getInt(ADJ_STRIP, Adjust.STRIP_DEF))
+    fun adjToolbar(p: SharedPreferences) = p.getBoolean(ADJ_TOOLBAR, true)
+    fun adjPopupOn(p: SharedPreferences) = p.getBoolean(ADJ_POPUP_ON, true)
+    fun adjPopup(p: SharedPreferences) =
+        Adjust.clampPopup(p.getInt(ADJ_POPUP, Adjust.POPUP_DEF))
+    fun adjBorders(p: SharedPreferences) = p.getBoolean(ADJ_BORDERS, false)
+    fun adjNubSize(p: SharedPreferences) =
+        Adjust.clampNub(p.getInt(ADJ_NUB_SIZE, Adjust.NUB_DEF))
+    fun adjNubAlpha(p: SharedPreferences) =
+        Adjust.clampNubAlpha(p.getInt(ADJ_NUB_ALPHA, Adjust.NUB_ALPHA_DEF))
+    fun adjSpaceWide(p: SharedPreferences) = p.getBoolean(ADJ_SPACE_WIDE, false)
+    fun adjCursorSpeed(p: SharedPreferences) =
+        Adjust.clampCursorSpeed(p.getInt(ADJ_CURSOR_SPEED,
+            Adjust.CURSOR_SPEED_DEF))
+
+    fun keyOverrides(p: SharedPreferences): Map<String, KeyOverride> =
+        KeyOverrides.decode(p.getString(KEY_OVERRIDES, null))
+    fun setKeyOverride(p: SharedPreferences, code: String, ov: KeyOverride) {
+        p.edit().putString(KEY_OVERRIDES,
+            KeyOverrides.encode(KeyOverrides.with(keyOverrides(p), code, ov))).apply()
+    }
+    fun rowHeights(p: SharedPreferences): Map<String, Int> =
+        RowHeights.decode(p.getString(ROW_HEIGHTS, null))
+    fun setRowHeight(p: SharedPreferences, id: String, pct: Int) {
+        p.edit().putString(ROW_HEIGHTS,
+            RowHeights.encode(RowHeights.with(rowHeights(p), id, pct))).apply()
+    }
+    fun resetKeyAdjustments(p: SharedPreferences) {
+        p.edit().remove(KEY_OVERRIDES).remove(ROW_HEIGHTS).apply()
+    }
+
+    fun voiceEngine(p: SharedPreferences): VoiceEnginePref =
+        VoiceEnginePref.fromId(p.getString(VOICE_ENGINE, VoiceEnginePref.AUTO.id))
+    fun slangDict(p: SharedPreferences) = p.getBoolean(SLANG_DICT, true)
+    fun techDict(p: SharedPreferences) = p.getBoolean(TECH_DICT, true)
+    fun clipSuggestions(p: SharedPreferences) =
+        p.getBoolean(CLIP_SUGGESTIONS, true)
+    fun screenshotChip(p: SharedPreferences) =
+        p.getBoolean(SCREENSHOT_CHIP, true)
+    fun autofillSuggestions(p: SharedPreferences) =
+        p.getBoolean(AUTOFILL_SUGGESTIONS, true)
+    fun emoticonSwitchBack(p: SharedPreferences) =
+        p.getBoolean(EMOTICON_SWITCH_BACK, false)
+    /** Swipe/shape gesture typing, default on (1.1.5). */
+    fun swipeTyping(p: SharedPreferences) =
+        p.getBoolean(SWIPE_TYPING, true)
+    fun activeLanguage(p: SharedPreferences): KbLanguage =
+        KbLanguage.fromCode(p.getString(LANGUAGE_ACTIVE, "en"))
+    fun enabledLanguages(p: SharedPreferences): List<KbLanguage> =
+        KbLanguage.enabledFrom(p.getString(LANGUAGES_ENABLED, "en"))
+    fun setLanguages(p: SharedPreferences, enabled: List<KbLanguage>,
+                     active: KbLanguage) {
+        p.edit()
+            .putString(LANGUAGES_ENABLED, KbLanguage.encodeEnabled(enabled))
+            .putString(LANGUAGE_ACTIVE, active.code)
+            .apply()
+    }
+    /** Learned words are kept per language; English keeps the old key. */
+    fun learnedKey(lang: KbLanguage): String =
+        if (lang == KbLanguage.EN) LEARNED else LEARNED + "_" + lang.code
+
+    fun uiMode(p: SharedPreferences): KbUiMode =
+        KbUiMode.fromId(p.getString(UI_MODE, KbUiMode.LUMIA.id))
+    fun spacebarMode(p: SharedPreferences): SpacebarMode =
+        SpacebarMode.fromId(p.getString(SPACEBAR_MODE,
+            SpacebarMode.CURSOR.id))
+    fun toolbarStyle(p: SharedPreferences): ToolbarStyle =
+        ToolbarStyle.fromId(p.getString(TOOLBAR_STYLE,
+            ToolbarStyle.AUTO.id))
+    fun metroAnim(p: SharedPreferences) = p.getBoolean(METRO_ANIM, true)
+    fun soundPack(p: SharedPreferences): SoundPack =
+        SoundPack.fromId(p.getString(SOUND_PACK, SoundPack.SOFT.id))
+    fun ttsReadback(p: SharedPreferences) =
+        p.getBoolean(TTS_READBACK, false)
+    fun liveTranscription(p: SharedPreferences) =
+        p.getBoolean(LIVE_TRANSCRIPTION, true)
+    fun liveTranslate(p: SharedPreferences) =
+        p.getBoolean(LIVE_TRANSLATE, false)
+    fun unicodePanel(p: SharedPreferences) =
+        p.getBoolean(UNICODE_PANEL, true)
+    fun voiceFormatting(p: SharedPreferences) =
+        p.getBoolean(VOICE_FORMATTING, true)
+    fun silenceAutoStop(p: SharedPreferences) =
+        p.getBoolean(SILENCE_AUTO_STOP, false)
+    fun translateTarget(p: SharedPreferences): KbLanguage =
+        KbLanguage.fromCode(p.getString(TRANSLATE_TARGET, "es"))
+    fun gradientAccent(p: SharedPreferences) =
+        p.getBoolean(GRADIENT_ACCENT, false)
+    fun gradientPair(p: SharedPreferences): Pair<Int, Int> {
+        val i = p.getInt(GRADIENT_PAIR, 0)
+            .coerceIn(0, Accents.gradientPairs.lastIndex)
+        return Accents.gradientPairs[i].second
+    }
+    fun diagnostics(p: SharedPreferences) =
+        p.getBoolean(DIAGNOSTICS, true)
+    /** One-time: stored base (old default) -> small (1.1.8). */
+    fun ensureVoiceModelMigration(p: SharedPreferences) {
+        val target = voiceModelMigration(
+            p.getString(VOICE_MODEL, null),
+            p.getBoolean(VOICE_MODEL_MIGRATED, false))
+        val e = p.edit().putBoolean(VOICE_MODEL_MIGRATED, true)
+        if (target != null) e.putString(VOICE_MODEL, target)
+        e.apply()
+    }
+    fun voiceModel(p: SharedPreferences): VoiceModel {
+        ensureVoiceModelMigration(p)
+        return VoiceModels.byId(p.getString(VOICE_MODEL, VoiceModels.small.id))
+    }
+
+    /** Current values in preset shape, for Custom divergence. */
+    fun currentPresetSettings(p: SharedPreferences): PresetSettings =
+        PresetSettings(
+            heightPct = adjHeight(p), labelPct = adjLabel(p),
+            keyHeightIdx = p.getInt(KEY_HEIGHT, 1),
+            stripDp = adjStrip(p), toolbar = adjToolbar(p),
+            numberRow = numberRow(p),
+            autocorrect = autocorrectMode(p),
+            slang = slangDict(p), tech = techDict(p),
+            unfiltered = unfilteredDictionary(p),
+            swipe = swipeTyping(p), nub = cursorNub(p))
+
+    fun currentPreset(p: SharedPreferences): KbPreset =
+        presetFor(currentPresetSettings(p))
+
+    /** Apply an age-friendly preset to the underlying toggles. */
+    fun applyPreset(p: SharedPreferences, preset: KbPreset) {
+        val s = presetSettings(preset)
+        p.edit()
+            .putInt(ADJ_HEIGHT, s.heightPct)
+            .putInt(ADJ_LABEL, s.labelPct)
+            .putInt(KEY_HEIGHT, s.keyHeightIdx)
+            .putInt(ADJ_STRIP, s.stripDp)
+            .putBoolean(ADJ_TOOLBAR, s.toolbar)
+            .putBoolean(NUMBER_ROW, s.numberRow)
+            .putString(AUTOCORRECT_MODE, s.autocorrect.id)
+            .putBoolean(AUTOCORRECT_MIGRATED, true)
+            .putBoolean(SLANG_DICT, s.slang)
+            .putBoolean(TECH_DICT, s.tech)
+            .putBoolean(UNFILTERED_DICTIONARY, s.unfiltered)
+            .putBoolean(UNFILTERED_MIGRATED, true)
+            // Keep legacy keys in sync for downgrade safety.
+            .putBoolean(ALLOW_OFFENSIVE, s.unfiltered)
+            .putBoolean(RACIAL_SLUR_PREDICTIONS, s.unfiltered)
+            .putBoolean(SWIPE_TYPING, s.swipe)
+            .putBoolean(CURSOR_NUB, s.nub)
+            .apply()
+    }
+
+    fun resetAdjustments(p: SharedPreferences) {
+        p.edit()
+            .putInt(ADJ_HEIGHT, Adjust.HEIGHT_DEF).putInt(ADJ_GAP, Adjust.GAP_DEF)
+            .putInt(ADJ_LABEL, Adjust.LABEL_DEF).putInt(ADJ_BOTTOM, Adjust.BOTTOM_DEF)
+            .putInt(ADJ_STRIP, Adjust.STRIP_DEF).putBoolean(ADJ_TOOLBAR, true)
+            .putBoolean(ADJ_POPUP_ON, true).putInt(ADJ_POPUP, Adjust.POPUP_DEF)
+            .putBoolean(ADJ_BORDERS, false).putInt(ADJ_NUB_SIZE, Adjust.NUB_DEF)
+            .putInt(ADJ_NUB_ALPHA, Adjust.NUB_ALPHA_DEF)
+            .putBoolean(ADJ_SPACE_WIDE, false)
+            .putInt(ADJ_CURSOR_SPEED, Adjust.CURSOR_SPEED_DEF)
+            .putString(NUB_SIDE, NubSide.LEFT.id)
+            .remove(NUB_FX).remove(NUB_FY)
+            .remove(KEY_OVERRIDES).remove(ROW_HEIGHTS).apply()
+    }
+}
+
