@@ -543,6 +543,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     // finger never needs to leave the window (log-proven close:
     // exit top y=-255..-321, then system hides the IME).
     private var edgeDir: EdgeDir = EdgeDir.NONE
+    private var nubArrowDir: EdgeDir = EdgeDir.NONE
     private var cursorDownX = 0f
     private var cursorDownY = 0f
     private val edgeRepeatRunnable = object : Runnable {
@@ -1797,15 +1798,15 @@ class KeyboardView(ctx: Context) : View(ctx) {
             }
             paint.alpha = 255
         }
-        // Four arrows while engaged (WP hold-to-engage). The
-        // edge-repeat direction arrow highlights white + larger.
+        // Four arrows while engaged. Normal drag direction and edge repeat
+        // both highlight the active arrow, independently of cursor movement.
         if (nubDragging) {
             val d = if (historicalNub) contentW / GRID_UNITS * 0.62f else dp(26f)
             val a = if (historicalNub) contentW / GRID_UNITS * 0.105f else dp(6f)
             fun arrow(cx: Float, cy: Float, dx: Float, dy: Float,
                       dir: EdgeDir) {
-                val hot = edgeDir == dir
-                paint.color = if (hot) Color.WHITE else effectiveAccent()
+                val hot = (if (edgeDir != EdgeDir.NONE) edgeDir else nubArrowDir) == dir
+                paint.color = if (hot) palette().text else effectiveAccent()
                 val aa = if (hot) a * 1.5f else a
                 val path = Path().apply {
                     moveTo(cx + dx * aa, cy + dy * aa)
@@ -3111,6 +3112,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 stopEdgeRepeat("new-down")
                 cursor.reset()
                 nubDragDx = 0f; nubDragDy = 0f
+                nubArrowDir = EdgeDir.NONE
                 panelMoved = false; panelDownY = y; panelDownItem = null
                 emojiGridTouchActive = false; emojiThumbDragging = false
 
@@ -3408,9 +3410,14 @@ class KeyboardView(ctx: Context) : View(ctx) {
                             // points fed so batching adds no lag.
                             val wasEngaged = cursor.engaged
                             val (stepX, stepY) = feedCursorEvent(event, idx)
+                            val beforeArrow = nubArrowDir
+                            if (cursor.engaged) {
+                                nubArrowDir = nubArrowDirection(rawX-lastTouchX, rawY-lastTouchY,
+                                    dp(1.5f), nubArrowDir)
+                            }
                             lastTouchX = rawX; lastTouchY = rawY
                             updateEdgeRepeat(rawX, rawY)
-                            if (stepX != 0 || stepY != 0 ||
+                            if (stepX != 0 || stepY != 0 || nubArrowDir != beforeArrow ||
                                 cursor.engaged != wasEngaged) invalidate()
                             return true
                         }
@@ -3784,7 +3791,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 stripDownEntry = null; stripMoved = false
                 nubPointerId = -1
                 resetSwipe()
-                nubDragDx = 0f; nubDragDy = 0f; longPressFired = false
+                nubDragDx = 0f; nubDragDy = 0f; nubArrowDir = EdgeDir.NONE; longPressFired = false
                 stripLongAction = null; clipLongAction = null
                 invalidate()
                 return true

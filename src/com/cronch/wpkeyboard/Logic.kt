@@ -5935,6 +5935,16 @@ fun pageForRestart(saved: String?): String = preservedPanelName(saved)
  */
 enum class EdgeDir { NONE, LEFT, RIGHT, UP, DOWN }
 
+/** Visual highlight only: report deliberate dominant-axis finger motion. */
+fun nubArrowDirection(dx: Float, dy: Float, deadZonePx: Float, previous: EdgeDir = EdgeDir.NONE): EdgeDir {
+    val ax = kotlin.math.abs(dx); val ay = kotlin.math.abs(dy)
+    if (maxOf(ax, ay) < deadZonePx) return previous
+    return if (ax >= ay) {
+        if (dx < 0f) EdgeDir.LEFT else EdgeDir.RIGHT
+    } else if (dy < 0f) EdgeDir.UP else EdgeDir.DOWN
+}
+
+
 /**
  * Edge direction for a finger at (x,y) in a w x h keyboard.
  * Requires real travel from the touch-down point in that

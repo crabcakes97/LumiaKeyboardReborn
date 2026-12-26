@@ -10,6 +10,15 @@ fun check(name: String, cond: Boolean) {
 }
 
 private fun screenshotGradientRegression() {
+    check("nub arrow follows all four drag directions",
+        nubArrowDirection(-5f, 1f, 2f) == EdgeDir.LEFT &&
+        nubArrowDirection(5f, 1f, 2f) == EdgeDir.RIGHT &&
+        nubArrowDirection(1f, -5f, 2f) == EdgeDir.UP &&
+        nubArrowDirection(1f, 5f, 2f) == EdgeDir.DOWN)
+    check("nub arrow ignores jitter and changes on reversal",
+        nubArrowDirection(.5f, .5f, 2f, EdgeDir.UP) == EdgeDir.UP &&
+        nubArrowDirection(0f, 8f, 2f, EdgeDir.UP) == EdgeDir.DOWN)
+
     check("emoji Flat grid and lower tabs receive touch",
         emojiPanelTouch(120f, 300f, 344f, 70f, 300f) == EmojiPanelTouch.GRID &&
         emojiPanelTouch(320f, 300f, 344f, 70f, 300f) == EmojiPanelTouch.TABS)
