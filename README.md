@@ -9,6 +9,10 @@ It brings back the clean, flat, fast typing feel people loved, then adds the too
 
 No account. No cloud typing. Your words stay on your phone.
 
+Latest release: [v1.1.13](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.13)
+
+Fixed duplicate spaces after swipe typing and improved punctuation spacing. 823/823 tests passed according to the supplied build report; on-device verification remains pending.
+
 Editions
 --------
 
@@ -95,7 +99,7 @@ Requires JDK 21, Android SDK 34 (build-tools and platform), and kotlinc. Set `LU
 ./build.sh legacy
 ```
 
-[Detailed v1.1.12 documentation, build instructions, and third-party licenses](docs/DETAILED_README.md)
+[Detailed v1.1.13 documentation, build instructions, and third-party licenses](docs/DETAILED_README.md)
 
 Bug reports
 -----------

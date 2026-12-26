@@ -4528,6 +4528,30 @@ fun swipeExtras(learned: List<String>, cronchMode: Boolean,
 }
 
 
+
+// ---------- Swipe auto-space (1.1.13) ----------
+
+/**
+ * Swipe commits word + one auto-space. A space tap right after
+ * that word is the same separator, not a second one (Kyle
+ * 2026-12-26: swipe left 2 spaces). True only when the text
+ * before the cursor ends with exactly that swipe word + space.
+ */
+fun swipeAutoSpacePending(before: String, lastSwipeWord: String?): Boolean =
+    !lastSwipeWord.isNullOrEmpty() && before.endsWith("$lastSwipeWord ")
+
+/** Auto-space to append after a swipe/suggestion word: none when
+ *  a space already follows the cursor (mid-text swipe), else one. */
+fun autoSpaceAfterWord(after: String): String =
+    if (after.startsWith(" ")) "" else " "
+
+/** Punctuation typed right after a swipe word attaches to the
+ *  word: the auto-space is trimmed first ("word ." -> "word."). */
+fun swipePunctTrimsSpace(before: String, lastSwipeWord: String?,
+                         out: String): Boolean =
+    out.length == 1 && out[0] in ".,!?;:%)]}" &&
+        swipeAutoSpacePending(before, lastSwipeWord)
+
 // ---------- Unicode symbol panel (1.1.7) ----------
 
 /** One Unicode symbol: glyph, plain name, category. */

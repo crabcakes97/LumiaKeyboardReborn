@@ -1,4 +1,4 @@
-# Lumia Keyboard Reborn 1.1.12
+# Lumia Keyboard Reborn 1.1.13
 
 CRONCH Labs — Engineering meets ✨fashion✨.
 
@@ -10,7 +10,7 @@ Made by CRONCH Labs. Made with love by crabcakes97.
 https://github.com/crabcakes97
 
 Two editions from one shared source tree, same signing key,
-version 1.1.12, versionCode 15, targetSdk 34:
+version 1.1.13, versionCode 16, targetSdk 34:
 
 | Feature | Legacy | Modern |
 |---|---|---|
@@ -71,6 +71,18 @@ If a drag still exits and the system hides us, that hide is
 treated as transient and the keyboard is restored; Back and
 the hide chevron are never fought. Cursor-close on device
 remains open until Kyle retests with a fresh log.
+
+## 1.1.13: swipe double-space fix
+
+Swipe typing left 2 spaces: a swipe already commits the word
+plus one auto-space, and tapping space after it added a second.
+Now that space tap is consumed as the same separator, so a
+swipe word leaves exactly one trailing space and consecutive
+swipes stay single-spaced. A second quick space tap still
+makes the double-space period when that toggle is on. Swiping
+mid-text no longer adds a space when one already follows the
+cursor, and punctuation right after a swipe word attaches to
+the word ("word." not "word .").
 
 ## 1.1.12: clipboard scroll speed
 
@@ -862,12 +874,12 @@ android-34, kotlinc. Override with `ANDROID_SDK` / `KOTLINC`.
 
     ./build.sh all      # or: modern / legacy
 
-Produces `LumiaKeyboardReborn-Modern-1.1.12.apk` (plus a plain
-`LumiaKeyboardReborn-1.1.12.apk` copy) and
-`LumiaKeyboardReborn-Legacy-1.1.12.apk`, both signed with the
+Produces `LumiaKeyboardReborn-Modern-1.1.13.apk` (plus a plain
+`LumiaKeyboardReborn-1.1.13.apk` copy) and
+`LumiaKeyboardReborn-Legacy-1.1.13.apk`, both signed with the
 existing dev keystore (cert SHA-256
 `3dca61b0f14ca2055b8bad69e991b9a904e326ddf8f10005adf2e3652716f72b`).
-Modern installs over 1.1.11; Legacy installs alongside. Native
+Modern installs over 1.1.12; Legacy installs alongside. Native
 Whisper libraries rebuild with `native/build-native.sh` (pinned
 whisper.cpp, arm64-v8a + armeabi-v7a, android-21 platform).
 The Modern APK is over 30 MB: deliver it by download link, not

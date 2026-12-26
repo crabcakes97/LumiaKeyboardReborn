@@ -1160,6 +1160,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private fun textBefore(n: Int = 64): String =
         currentInputConnection?.getTextBeforeCursor(n, 0)?.toString() ?: ""
 
+    private fun textAfter(n: Int = 8): String =
+        currentInputConnection?.getTextAfterCursor(n, 0)?.toString() ?: ""
+
     private var lastSoundMs = 0L
 
     /**
@@ -1268,6 +1271,13 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                     "editor rejected composing, commit fallback len=${w.length}")
             }
         } else {
+            // Punctuation right after a swipe word: drop the
+            // auto-space so it reads "word." not "word ." (1.1.13).
+            if (composingText.isEmpty() &&
+                swipePunctTrimsSpace(textBefore(), lastSwipeWord, out)) {
+                ic.deleteSurroundingText(1, 0)
+                lastSwipeWord = null; lastSwipeAlternatives = emptyList()
+            }
             val w = composingText; composingText = ""
             ic.commitText(w + out, 1)
             if (w.isNotEmpty()) Diag.log(this, "COMPOSE",
@@ -1296,7 +1306,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         // still right before the cursor (shift tap keeps them).
         val swipeWord = lastSwipeWord
         if (swipeWord != null &&
-            textBefore(swipeWord.length + 1).endsWith("$swipeWord ")) {
+            (textBefore(swipeWord.length + 1).endsWith("$swipeWord ") ||
+                (textBefore(swipeWord.length).endsWith(swipeWord) &&
+                    textAfter(1).startsWith(" ")))) {
             v.suggestions = lastSwipeAlternatives
             v.emojiSuggestions = emptyList()
             return
@@ -1444,10 +1456,13 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val ic = currentInputConnection ?: return
         // Swipe alternative: replace the whole glide word.
         val swipeWord = lastSwipeWord
-        if (swipeWord != null &&
-            textBefore(swipeWord.length + 1).endsWith("$swipeWord ")) {
-            ic.deleteSurroundingText(swipeWord.length + 1, 0)
-            ic.commitText("$word ", 1)
+        val swipeTrail = if (swipeWord != null &&
+            textBefore(swipeWord.length + 1).endsWith("$swipeWord ")) 1 else 0
+        if (swipeWord != null && (swipeTrail == 1 ||
+                (textBefore(swipeWord.length).endsWith(swipeWord) &&
+                    textAfter(1).startsWith(" ")))) {
+            ic.deleteSurroundingText(swipeWord.length + swipeTrail, 0)
+            ic.commitText(word + autoSpaceAfterWord(textAfter()), 1)
             lastSwipeAlternatives = (listOf(swipeWord) +
                 lastSwipeAlternatives).filter { it != word }
             lastSwipeWord = word
@@ -1565,15 +1580,19 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val best = cased(candidates[0])
         feedback(best)
         if (clipChip.onTyping()) updateClipChipUi()
+        // Exactly one trailing space (1.1.13): none added when a
+        // space already follows the cursor mid-text.
+        val trail = autoSpaceAfterWord(textAfter())
         if (composingText.isNotEmpty()) {
-            composingText = ""; ic.commitText("$best ", 1)
+            composingText = ""; ic.commitText(best + trail, 1)
         } else {
             val cur = currentWord(textBefore())
             if (cur.isNotEmpty()) ic.deleteSurroundingText(cur.length, 0)
-            ic.commitText("$best ", 1)
+            ic.commitText(best + trail, 1)
         }
         observeTypedWord(candidates[0].lowercase())
         lastAutoFix = null; view?.revertWord = null
+        lastSpaceMs = 0L
         lastSwipeWord = best
         lastSwipeAlternatives = candidates.drop(1).map { cased(it) }
         view?.suggestions = lastSwipeAlternatives
@@ -2625,6 +2644,27 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val before = textBefore()
         val p = Prefs.get(this)
         val word = typedWord()
+
+        // Space tap right after a swipe word (1.1.13): swipe
+        // already added the separator, so this tap adds nothing
+        // (was: 2 spaces). A second quick tap still makes the
+        // double-space period when that toggle is on.
+        if (swipeAutoSpacePending(before, lastSwipeWord)) {
+            if (Prefs.doubleSpace(p) && lastSpaceMs != 0L &&
+                now - lastSpaceMs < 450 &&
+                before.length >= 2 &&
+                before[before.length - 2].isLetter()) {
+                ic.deleteSurroundingText(1, 0)
+                ic.commitText(". ", 1)
+                lastSpaceMs = 0L
+                lastSwipeWord = null; lastSwipeAlternatives = emptyList()
+                lastAutoFix = null; view?.revertWord = null
+                afterEdit()
+            } else {
+                lastSpaceMs = now
+            }
+            return
+        }
         lastSwipeWord = null; lastSwipeAlternatives = emptyList()
 
         // Double-space period (toggleable).

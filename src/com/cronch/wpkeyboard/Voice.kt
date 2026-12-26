@@ -323,7 +323,7 @@ object Diag {
 
     /** Extractable export: header + events, contents never logged. */
     fun exportText(ctx: Context): String = diagExport(
-        version = "1.1.12", edition = Edition.NAME,
+        version = "1.1.13", edition = Edition.NAME,
         api = android.os.Build.VERSION.SDK_INT,
         device = android.os.Build.MODEL ?: "unknown",
         logText = text(ctx))

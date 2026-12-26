@@ -2673,5 +2673,44 @@ fun main(args: Array<String>) {
         blobRound.size == 2 && blobRound.wordAt(0) == "abc" &&
         blobRound.contains("def") && !blobRound.contains("xyz"))
 
+
+    // Swipe auto-space (1.1.13, Kyle: swipe left 2 spaces).
+    // Swipe commits word + one space; a space tap right after
+    // is the same separator and must add nothing.
+    check("swipe leaves exactly one trailing space",
+        ("hello" + autoSpaceAfterWord("")) == "hello " &&
+        autoSpaceAfterWord("world") == " ")
+    check("swipe mid-text adds no second space",
+        autoSpaceAfterWord(" world") == "" &&
+        ("hello" + autoSpaceAfterWord(" world") + " world") ==
+            "hello world")
+    var swipeDraft = ""
+    for (w in listOf("hello", "brave", "new", "world")) {
+        // Consecutive swipes, space tapped after each (old bug:
+        // auto-space + tap = 2). Tap is consumed while pending.
+        swipeDraft += w + autoSpaceAfterWord("")
+        if (!swipeAutoSpacePending(swipeDraft, w)) swipeDraft += " "
+    }
+    check("consecutive swipes single spaces",
+        swipeDraft == "hello brave new world " &&
+        !swipeDraft.contains("  "))
+    check("space tap after swipe pending only for that word",
+        swipeAutoSpacePending("hello ", "hello") &&
+        !swipeAutoSpacePending("hello ", "world") &&
+        !swipeAutoSpacePending("hello", "hello") &&
+        !swipeAutoSpacePending("hello  ", "hello") &&
+        !swipeAutoSpacePending("hello ", null) &&
+        !swipeAutoSpacePending("", "hello"))
+    check("punctuation after swipe trims auto-space",
+        swipePunctTrimsSpace("hello ", "hello", ".") &&
+        swipePunctTrimsSpace("hello ", "hello", "?") &&
+        swipePunctTrimsSpace("hello ", "hello", ",") &&
+        ("hello ".dropLast(1) + ".") == "hello.")
+    check("punctuation elsewhere unchanged",
+        !swipePunctTrimsSpace("hello", "hello", ".") &&
+        !swipePunctTrimsSpace("hello ", null, ".") &&
+        !swipePunctTrimsSpace("hello ", "hello", "a") &&
+        !swipePunctTrimsSpace("hello ", "hello", ".."))
+
     println("ALL $passed TESTS PASSED")
 }
