@@ -623,6 +623,18 @@ fun main(args: Array<String>) {
     check("material below sdk31 falls back to chosen accent",
         accentForTheme(KbTheme.MATERIAL, 30, purple, 111, 222, false) == purple)
 
+    check("strawberry uses matching pink by default", resolveStaticAccent(KbTheme.STRAWBERRY, Accents.default, false) == 0xFFD98CA8.toInt())
+    check("hello kitty and ranch use their theme accents", resolveStaticAccent(KbTheme.KITTY, Accents.default, false) == 0xFFA64D73.toInt() && resolveStaticAccent(KbTheme.RANCH, Accents.default, false) == 0xFF9CC48C.toInt())
+    check("midnight and moai theme accents", resolveStaticAccent(KbTheme.MIDNIGHT, Accents.default, false) == 0xFF9A9AC4.toInt() && resolveStaticAccent(KbTheme.MOAI, Accents.default, false) == 0xFFA8A29A.toInt())
+    check("explicit blue still possible in strawberry", resolveStaticAccent(KbTheme.STRAWBERRY, Accents.default, true) == Accents.default)
+    check("previous non-default accent migrates as manual", accentIsCustom(purple, null) && !accentIsCustom(Accents.default, null))
+    check("explicit preference wins over inference", accentIsCustom(Accents.default, true) && !accentIsCustom(purple, false))
+    check("manual purple preserved across themes", KbTheme.values().all { resolveStaticAccent(it, purple, true) == purple })
+    check("neutral WP default stays blue", resolveStaticAccent(KbTheme.DARK, Accents.default, false) == Accents.default && resolveStaticAccent(KbTheme.LIGHT, Accents.default, false) == Accents.default)
+    check("colored theme suggestion label matches resolved nub accent", themedSuggestionColor(KbTheme.STRAWBERRY, resolveStaticAccent(KbTheme.STRAWBERRY, Accents.default, false), 0xFF999999.toInt()) == 0xFFD98CA8.toInt())
+    check("colored theme custom suggestion label matches custom accent", themedSuggestionColor(KbTheme.STRAWBERRY, purple, 0xFF999999.toInt()) == purple)
+    check("neutral stock suggestion label stays neutral", themedSuggestionColor(KbTheme.LIGHT, purple, 123) == 123)
+
     // ---- 1.1.1: live key-letter case (Kyle: proper capitalization) ----
     check("key label lowercase normally",
         keyLabelCase("q", "q", ShiftMode.OFF) == "q")

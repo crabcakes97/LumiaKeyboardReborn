@@ -1352,7 +1352,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     i == 0 && !isWpReplica() -> effectiveAccent()
                     i == 0 -> pal.text
                     word.startsWith("+") -> effectiveAccent()
-                    else -> pal.sub
+                    else -> themedSuggestionColor(theme, effectiveAccent(), pal.sub)
                 }
                 textPaint.typeface = Typeface.create("sans-serif",
                     if (i == 0) Typeface.BOLD else Typeface.NORMAL)

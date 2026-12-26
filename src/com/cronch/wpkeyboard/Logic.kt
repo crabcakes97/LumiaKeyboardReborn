@@ -1558,6 +1558,28 @@ fun presetFor(settings: PresetSettings): KbPreset =
 fun resolveTheme(theme: KbTheme, sdkInt: Int): KbTheme =
     if (theme == KbTheme.MATERIAL && sdkInt < 31) KbTheme.BLUE else theme
 
+/** Automatic theme accents match the palette's suggestion color. Explicit user
+ * choices (including blue) always override these original themed defaults. */
+fun themePaletteAccent(theme: KbTheme): Int? = when (theme) {
+    KbTheme.STRAWBERRY -> 0xFFD98CA8.toInt()
+    KbTheme.KITTY -> 0xFFA64D73.toInt()
+    KbTheme.RANCH -> 0xFF9CC48C.toInt()
+    KbTheme.MOAI -> 0xFFA8A29A.toInt()
+    KbTheme.MIDNIGHT -> 0xFF9A9AC4.toInt()
+    else -> null
+}
+
+fun accentIsCustom(storedAccent: Int, explicitChoice: Boolean?): Boolean =
+    explicitChoice ?: (storedAccent != Accents.default)
+
+fun resolveStaticAccent(theme: KbTheme, storedAccent: Int, customChoice: Boolean): Int =
+    if (customChoice) storedAccent else themePaletteAccent(theme) ?: Accents.default
+
+// Alternative suggestion labels use the same accent on colored theme packs;
+// neutral stock-WP suggestions retain their original subdued typography.
+fun themedSuggestionColor(theme: KbTheme, effectiveAccent: Int, neutral: Int): Int =
+    if (themePaletteAccent(theme) != null) effectiveAccent else neutral
+
 /**
  * Accent resolution, pure for tests: WP themes always use the chosen
  * accent (purple stays purple everywhere, sliders included); Material

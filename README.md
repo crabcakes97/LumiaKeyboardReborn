@@ -11,6 +11,8 @@ No account. No cloud typing. Your words stay on your phone.
 
 Latest release: [v1.1.15](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.15)
 
+**1.1.16 development:** Theme-aware accent resolution fixes mismatched blue cursor nubs and suggestion accents on colored themes. Custom accent selections remain available; Use theme accent restores the coordinated palette.
+
 **1.1.15 — Project Lumia Archaeology.** The Windows Phone archaeology profiles are now automatic in Flat phone modes: four-row era-specific layouts, symbol and language placement, tap or swipe behavior by generation, refined theme-matched cursor nub, independent contextual predictions and Metro click sound. CRONCH toolbars and features remain intact. The original modern and desktop styles are unchanged. 884/884 regression checks passed, and both editions compile against Android SDK 34. Physical-device verification is still pending. Both production APKs are signed and verified.
 
 **Important:** 1.1.15 uses a new release signing key. Android cannot install it over v1.1.14 or earlier. Uninstall the old edition before installing the matching 1.1.15 APK; this can erase local keyboard settings, learned words, and clipboard history. Keep the older version if you need to preserve that data. See the [complete changelog](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.15).

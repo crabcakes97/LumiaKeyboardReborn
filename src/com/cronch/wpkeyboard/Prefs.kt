@@ -9,6 +9,7 @@ object Prefs {
     const val THEME = "theme" // blue | dark | light
     const val BLUE_MIGRATED = "blue_migrated_110"
     const val ACCENT = "accent"
+    const val ACCENT_CUSTOM = "accent_custom"
     const val SOUND = "sound"
     const val SOUND_VOLUME = "sound_volume" // percent 0-100
     const val VIBRATE = "vibrate"
@@ -103,7 +104,7 @@ object Prefs {
         if (!p.getBoolean(BLUE_MIGRATED, false)) {
             p.edit()
                 .putString(THEME, KbTheme.BLUE.id)
-                .putInt(ACCENT, Accents.default)
+                .putInt(ACCENT, Accents.default).putBoolean(ACCENT_CUSTOM, false)
                 .putBoolean(DARK, true)
                 .putBoolean(BLUE_MIGRATED, true)
                 .apply()
@@ -148,7 +149,17 @@ object Prefs {
     }
 
     fun dark(p: SharedPreferences) = theme(p) != KbTheme.LIGHT
-    fun accent(p: SharedPreferences) = p.getInt(ACCENT, Accents.default)
+    fun accentIsCustom(p: SharedPreferences): Boolean =
+        accentIsCustom(p.getInt(ACCENT, Accents.default),
+            if (p.contains(ACCENT_CUSTOM)) p.getBoolean(ACCENT_CUSTOM, false) else null)
+    fun accent(p: SharedPreferences): Int = resolveStaticAccent(theme(p),
+        p.getInt(ACCENT, Accents.default), accentIsCustom(p))
+    fun setAccent(p: SharedPreferences, color: Int) {
+        p.edit().putInt(ACCENT, color).putBoolean(ACCENT_CUSTOM, true).apply()
+    }
+    fun useThemeAccent(p: SharedPreferences) {
+        p.edit().putInt(ACCENT, Accents.default).putBoolean(ACCENT_CUSTOM, false).apply()
+    }
     fun sound(p: SharedPreferences) = p.getBoolean(SOUND, true)
     fun soundVolume(p: SharedPreferences): Int =
         clampSoundVolume(p.getInt(SOUND_VOLUME, SOUND_VOLUME_DEFAULT))

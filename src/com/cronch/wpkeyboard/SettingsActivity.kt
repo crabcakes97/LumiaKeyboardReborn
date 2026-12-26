@@ -593,14 +593,20 @@ class SettingsActivity : Activity() {
         root.addView(section("Accent"))
         root.addView(accentGrid())
         accentName = TextView(this).apply {
-            text = (Accents.all.firstOrNull { it.second == accentColor }?.first ?: "blue")
-                .replaceFirstChar { it.uppercaseChar() }
+            text = if (!Prefs.accentIsCustom(prefs)) "Theme accent" else
+                (Accents.all.firstOrNull { it.second == accentColor }?.first ?: "Custom")
+                    .replaceFirstChar { it.uppercaseChar() }
             textSize = 15f; typeface = light; setTextColor(fgColor)
             setPadding(0, dp(8), 0, 0)
         }
         root.addView(accentName)
-        root.addView(bodyText("The nub and highlights use this color. " +
-            Accents.all.size + " colors. Tap one."))
+        root.addView(bodyText("The nub, suggestion accents and highlights follow this color. " +
+            Accents.all.size + " colors. Choose one to override the theme."))
+        root.addView(flatButton("Use theme accent") {
+            Prefs.useThemeAccent(prefs)
+            accentColor = Prefs.accent(prefs)
+            recreateWithPage(1)
+        })
         root.addView(labelText("Custom color"))
         val hexField = android.widget.EditText(this).apply {
             hint = "#E3008C"
@@ -617,7 +623,8 @@ class SettingsActivity : Activity() {
                 hexStatus.text = "Use hex like #E3008C."
             } else {
                 accentColor = parsed
-                prefs.edit().putInt(Prefs.ACCENT, parsed).apply()
+                Prefs.setAccent(prefs, parsed)
+                accentName.text = "Custom"
                 val saved = (prefs.getString(Prefs.CUSTOM_COLORS, "")
                     ?.split(",")?.filter { it.isNotEmpty() }
                     ?: emptyList())
@@ -637,7 +644,8 @@ class SettingsActivity : Activity() {
         android.graphics.Color.colorToHSV(accentColor, hsv)
         fun applyHsv() {
             accentColor = android.graphics.Color.HSVToColor(hsv)
-            prefs.edit().putInt(Prefs.ACCENT, accentColor).apply()
+            Prefs.setAccent(prefs, accentColor)
+            accentName.text = "Custom"
             hexField.setText("#%06X".format(accentColor and 0xFFFFFF))
             applyAccent(); refreshPreview()
         }
@@ -744,9 +752,9 @@ class SettingsActivity : Activity() {
                 contentDescription = name
                 setOnClickListener {
                     accentColor = color
-                    prefs.edit().putInt(Prefs.ACCENT, color).apply()
+                    Prefs.setAccent(prefs, color)
                     accentName.text = name.replaceFirstChar { it.uppercaseChar() }
-                    applyAccent()
+                    applyAccent(); refreshPreview()
                 }
             }
             frame.addView(View(this).apply {
@@ -1344,7 +1352,7 @@ class SettingsActivity : Activity() {
             includeFontPadding = true
         })
         root.addView(bodyText(
-            "Lumia Keyboard Reborn 1.1.15 · " + Edition.NAME + " Edition"))
+            "Lumia Keyboard Reborn 1.1.16 · " + Edition.NAME + " Edition"))
         root.addView(bodyText(if (Edition.MODERN)
             "Android 8 or newer. Whisper voice, inline autofill, " +
             "image paste, Material You, big dictionary."
