@@ -2370,6 +2370,18 @@ fun main(args: Array<String>) {
             enCenters, 1f, swipeExtrasAll, allowDefault, 8,
             prevWord = "thank").take(3)
             .any { it.lowercase() == "you" })
+    check("swipe context removes replacing partial word",
+        swipeContextBefore("good mo") == "good " &&
+        swipePreviousWord(swipeContextBefore("good mo")) == "good")
+    check("swipe context stops at sentence punctuation",
+        swipePreviousWord(swipeContextBefore("done. ne")) == null)
+    val ambiguousSwipe = SwipeEngine(listOf("helo" to 100, "hello" to 100))
+    check("local context ranks identical swipe shapes",
+        ambiguousSwipe.decode(synthSwipe("hello", enCenters, 1), enCenters, 1f,
+            contextWords = listOf("hello")).firstOrNull() == "hello")
+    check("local context cannot override candidate filter",
+        ambiguousSwipe.decode(synthSwipe("hello", enCenters, 1), enCenters, 1f,
+            allowed = { it != "hello" }, contextWords = listOf("hello")) == listOf("helo"))
     val benchWords = wl.swipePool.map { it.first.lowercase() }
         .filter { w -> w.length in 3..10 && w.all { it.isLetter() } }
         .distinct().filterIndexed { i, _ -> i % 8 == 0 }

@@ -1641,15 +1641,21 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             allowTech = english && Prefs.techDict(p),
             english = english,
             langCode = activeLang.code)
+        val beforeSwipe = swipeContextBefore(textBefore())
+        val mode = Prefs.uiMode(p)
+        val contextCandidates = ((if (contextLearningAllowed && Prefs.learn(p) &&
+            Archaeology.active(mode, Prefs.style(p)) && !isWp7Era(mode))
+            sessionContext.suggest(beforeSwipe, "") else emptyList()) +
+            Archaeology.contextWords(mode, activeLang, beforeSwipe, ""))
+            .distinct().take(5)
         val candidates = swipeEngine!!.decode(points, centers, unitPx,
             extras = extras,
             allowed = { w -> Profanity.predictionAllowed(
                 w, Prefs.allowOffensive(p),
                 Prefs.racialSlurPredictions(p)) },
             limit = 9,
-            prevWord = textBefore().trimEnd()
-                .split(Regex("\\s+")).lastOrNull()
-                ?.filter { it.isLetter() })
+            prevWord = swipePreviousWord(beforeSwipe),
+            contextWords = contextCandidates)
         Diag.log(this, "swipe decode candidates=${candidates.size} " +
             "points=${points.size}")
         if (candidates.isEmpty()) return

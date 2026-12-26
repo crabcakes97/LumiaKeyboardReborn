@@ -1351,7 +1351,7 @@ class SettingsActivity : Activity() {
             includeFontPadding = true
         })
         root.addView(bodyText(
-            "Lumia Keyboard Reborn 1.1.17 · " + Edition.NAME + " Edition"))
+            "Lumia Keyboard Reborn 1.1.18 · " + Edition.NAME + " Edition"))
         root.addView(bodyText(if (Edition.MODERN)
             "Android 8 or newer. Whisper voice, inline autofill, " +
             "image paste, Material You, big dictionary."

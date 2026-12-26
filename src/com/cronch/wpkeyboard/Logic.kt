@@ -5180,9 +5180,61 @@ val swipeBigrams: Map<String, Set<String>> = mapOf(
         "other", "way", "time")
 )
 
+/** The current partial word is replaced by a swipe, not used as its context. */
+fun swipeContextBefore(before: String): String =
+    before.dropLast(currentWord(before).length)
+
+fun swipePreviousWord(context: String): String? =
+    context.trimEnd().takeLastWhile { it.isLetter() || it == '\'' }
+        .takeIf { it.isNotEmpty() }?.lowercase()
+
 class SwipeEngine(candidates: List<Pair<String, Int>>) {
     private data class Entry(val display: String, val form: String,
                              val rank: Int)
+    private data class Scored(val score: Double, val entry: Entry,
+                             val shapeCost: Double)
+
+    // Original multi-channel reranking: ideal key-centre paths plus two
+    // rounded/corner-cut alternatives approximate natural finger movement.
+    // A bounded offset models imprecise thumb placement without ignoring
+    // the absolute location. Work only on the existing shortlist.
+    private fun robustShapeCost(user: List<SwipePoint>, userLen: Float,
+                                ideal: List<SwipePoint>, unit: Float): Double {
+        var best = Double.POSITIVE_INFINITY
+        for (cut in listOf(0f, 0.18f, 0.32f)) {
+            val corners = ideal.mapIndexed { i, p ->
+                if (i == 0 || i == ideal.lastIndex) p else {
+                    val a = ideal[i-1]; val b = ideal[i+1]
+                    SwipePoint(p.x + ((a.x+b.x)*0.5f-p.x)*cut,
+                        p.y + ((a.y+b.y)*0.5f-p.y)*cut)
+                }
+            }
+            val template = resampleSwipePath(corners, user.size)
+            var meanX = 0f; var meanY = 0f
+            for (i in user.indices) {
+                meanX += user[i].x - template[i].x
+                meanY += user[i].y - template[i].y
+            }
+            val cap = 0.30f * unit
+            meanX = (meanX / user.size).coerceIn(-cap, cap)
+            meanY = (meanY / user.size).coerceIn(-cap, cap)
+            var location = 0.0; var relative = 0.0
+            for (i in user.indices) {
+                val dx = user[i].x - template[i].x
+                val dy = user[i].y - template[i].y
+                location += kotlin.math.sqrt((dx*dx+dy*dy).toDouble())
+                val x = dx-meanX; val y = dy-meanY
+                relative += kotlin.math.sqrt((x*x+y*y).toDouble())
+            }
+            val distance = (0.55*location + 0.45*relative)/(user.size*unit)
+            val len = swipePathLength(corners)
+            val lengthCost = kotlin.math.abs(kotlin.math.ln(
+                maxOf(userLen,0.1f*unit)/maxOf(len,0.1f*unit))).toDouble()
+            val cost = 0.6*distance + 0.2*lengthCost + cut*0.09
+            if (cost < best) best = cost
+        }
+        return best
+    }
     // Key form depends on layout centers, resolved at decode time
     // per entry and cached by display word.
     private val raw: List<Pair<String, Int>> = candidates
@@ -5221,7 +5273,8 @@ class SwipeEngine(candidates: List<Pair<String, Int>>) {
                extras: List<Pair<String, Int>> = emptyList(),
                allowed: (String) -> Boolean = { true },
                limit: Int = 8,
-               prevWord: String? = null): List<String> {
+               prevWord: String? = null,
+               contextWords: List<String> = emptyList()): List<String> {
         if (path.size < 2 || unit <= 0f || centers.isEmpty()) return emptyList()
         build(centers)
         val keySeq = swipeKeySequence(path, centers, unit)
@@ -5251,7 +5304,10 @@ class SwipeEngine(candidates: List<Pair<String, Int>>) {
         // Hoisted (1.1.11): loop letters depend only on the
         // path, not the candidate. Was recomputed per candidate.
         val loopLetters = swipeLoopLetters(path, centers, unit)
-        val scored = ArrayList<Pair<Double, String>>()
+        val scored = ArrayList<Scored>()
+        val staticContext = prevWord?.lowercase()?.let { swipeBigrams[it] }.orEmpty()
+        val contextual = contextWords.map { it.lowercase() }.distinct().take(5)
+            .withIndex().associate { it.value to it.index }
         for (e in pool) {
             if (!allowed(e.display)) continue
             val lcs = swipeLcs(e.form, keySeq)
@@ -5292,16 +5348,23 @@ class SwipeEngine(candidates: List<Pair<String, Int>>) {
             for (c in loopLetters) {
                 if (displayLower.contains("$c$c")) score -= 0.12
             }
-            val prev = prevWord?.lowercase()
-            if (prev != null &&
-                swipeBigrams[prev]?.contains(displayLower) == true)
-                score -= 0.15
-            scored.add(score to e.display)
+            if (displayLower in staticContext) score -= 0.15
+            // Bounded local context helps resolve near-identical shapes.
+            // It cannot add an out-of-dictionary or disallowed word.
+            contextual[displayLower]?.let { score -= 0.12 / (1 + it * 0.35) }
+            scored.add(Scored(score, e, 0.6 * dist + 0.2 * lenPen))
         }
-        scored.sortBy { it.first }
+        scored.sortBy { it.score }
+        val shortlist = scored.take(maxOf(48, limit)).map { candidate ->
+            val points = candidate.entry.form.map { centers.getValue(it) }
+            val robust = robustShapeCost(userResampled, userLen, points, unit)
+            candidate.copy(score = candidate.score +
+                (robust - candidate.shapeCost).coerceAtMost(0.0))
+        }.sortedBy { it.score }
         val out = ArrayList<String>()
         val outSeen = HashSet<String>()
-        for ((_, display) in scored) {
+        for (candidate in shortlist + scored.drop(shortlist.size)) {
+            val display = candidate.entry.display
             if (outSeen.add(display.lowercase())) out.add(display)
             if (out.size >= limit) break
         }
