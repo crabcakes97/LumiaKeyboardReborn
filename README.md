@@ -11,7 +11,7 @@ No account. No cloud typing. Your words stay on your phone.
 
 **Research and development:** Project Lumia Archaeology involved substantial comparison of public Lumia documentation, reference screenshots, and catalogue metadata across Windows Phone 7.8 through Windows 10 Mobile, plus published gesture-recognition and motor-control research. The custom Kotlin/Canvas IME and Poultry Prediction engine are written independently; AOSP LatinIME combined wordlists (Apache 2.0) contribute dictionary inputs alongside FrequencyWords, SCOWL and GeoNames. The exact LatinIME wordlist revision is not recorded. No Microsoft code, fonts, sounds or proprietary keyboard assets are incorporated. See the [research notes and 1.1.19 changelog](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.19).
 
-Latest release: [v1.1.19](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.19)
+Latest release: [v1.1.20](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.20)
 
 **1.1.20 — Everyday polish:** Cursor nub arrows follow all four directions; batched touch input uses the original sample timestamps, bounded cursor steps, unaccelerated vertical travel, and slower edge-repeat. The setup test field keeps a stable height. Themes and CRONCH theme availability refresh live, switching styles clears stale touch state, and selected emoji matches appear near the front of the suggestion strip. English names and keywords now cover all 1,864 non-ASCII emoji glyphs in the panel. Screenshot pickup restores the simple MediaStore compatibility query and keeps its suggestion toggle independent from regular clipboard suggestions. The swipe decoder is unchanged; physical-device verification remains separate.
 
