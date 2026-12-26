@@ -9,9 +9,9 @@ It brings back the clean, flat, fast typing feel people loved, then adds the too
 
 No account. No cloud typing. Your words stay on your phone.
 
-Latest release: [v1.1.15](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.15)
+Latest release: [v1.1.18](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.18)
 
-**1.1.18 development:** Poultry Prediction swipe decoder reranks the existing shortlist using human-like rounded-corner gesture templates, absolute location and bounded thumb-offset compensation. Adds local previous-word and context-based ranking for ambiguous swipes without new data collection or network access. Includes a deterministic synthetic swipe benchmark.
+**1.1.18 — Poultry Prediction:** Poultry Prediction swipe decoder reranks the existing shortlist using human-like rounded-corner gesture templates, absolute location and bounded thumb-offset compensation. Adds local previous-word and context-based ranking for ambiguous swipes without new data collection or network access. Includes a deterministic synthetic swipe benchmark. All 927 tests passed; first-choice accuracy improved from 62.0% to 79.2% across 2,000 synthetic English words. Physical Word Flow comparison remains unverified.
 
 **1.1.17:** Removes the duplicate ABC category tab, keeps the Favorites clock first and bottom ABC return key, and adds a dedicated Animals and Nature category with a paw icon in every keyboard mode and both editions. Expands offline emoji suggestions with 1,496 keywords and aliases, preserves CRONCH mappings, and avoids ambiguous partial-word suggestions. Fixes invisible setup test-box text after an accent change by applying matching foreground/background colors on every refresh. Includes the 1.1.16 improvements below.
 
