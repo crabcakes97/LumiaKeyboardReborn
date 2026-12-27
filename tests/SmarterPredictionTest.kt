@@ -1,0 +1,70 @@
+package com.cronch.wpkeyboard
+
+import java.util.Locale
+
+fun main() {
+    val curated = listOf("know", "see", "try")
+    val corpus = listOf("go", "have", "get", "see")
+    val local = listOf("work")
+    fun merge(specific: List<String>, learned: List<String> = local) =
+        mergeContextSuggestions(learned,corpus,curated,"",5,specific){ true }
+    check(merge(emptyList()).take(3)==listOf("work","go","have"))
+    check(merge(curated).take(3)==listOf("work","go","know"))
+    check(merge(curated,listOf("work","say","have")).take(3)==listOf("work","say","have"))
+    check(merge(listOf("go")).take(3)==listOf("work","go","have"))
+    check(mergeContextSuggestions(local,corpus,curated,"",5,curated){it!="know"}.take(3)==listOf("work","go","see"))
+    check(Archaeology.specificContextWords(KbUiMode.WP81,KbLanguage.EN,"i would like to ","")==curated)
+    check(Archaeology.specificContextWords(KbUiMode.WP78,KbLanguage.EN,"i would like to ","").isEmpty())
+    check(Archaeology.specificContextWords(KbUiMode.LUMIA,KbLanguage.EN,"good ","").isEmpty())
+    check(Archaeology.specificContextWords(KbUiMode.LUMIA,KbLanguage.EN,"i would like. to ","").isEmpty())
+    check(Archaeology.specificContextWords(KbUiMode.WP81,KbLanguage.EN,"i would like to kn","kn")==listOf("know"))
+    check(swipeContextTieBonus(.001,.001,true,0)==.15)
+    check(swipeContextTieBonus(.01,.01,false,0)==.12)
+    check(swipeContextTieBonus(.151,.001,true,0)==0.0)
+    check(swipeContextTieBonus(.01,.076,true,0)==0.0)
+    val rare = listOf("Maklochek","Maklog","Maklok","Maklokovo","Maklom","Maklongmerang","maklouba","makloubeh")
+    check(rankSupplementalCompletions("maklo",rare).take(2)==listOf("maklouba","makloubeh"))
+    check(rankSupplementalCompletions("Maklo",rare).first().first().isUpperCase())
+    val partial=WordList(listOf("because","beach","became","keyboard","key","the","teh"))
+    val oldOrder=listOf("beach","becau","because")
+    check(preferLiteralCompletions("becau",oldOrder,listOf("because"),false,false,partial::isFrequentWord).first()=="because")
+    check(preferLiteralCompletions("teh",listOf("the","teh"),listOf("tehran"),false,partial.explicitCorrection("teh"),{true}).first()=="the")
+    check(preferLiteralCompletions("key",listOf("key","keyboard"),listOf("keyboard"),true,false,{true}).first()=="key")
+    val pending=DeferredSwipeLearning()
+    pending.propose("editor","world","Hello world ",true)
+    pending.propose("editor","word","Hello word ",true) // replace wrong candidate
+    check(pending.accept("editor","word","Hello word ",true)=="word")
+    check(!pending.hasPending && pending.accept("editor","word","Hello word ",true)==null)
+    pending.propose("editor","word","Hello word ",true)
+    check(pending.accept("other","word","Hello word ",true)==null)
+    pending.propose("editor","word","Hello word ",true)
+    check(pending.accept("editor","word","Changed word ",true)==null)
+    pending.propose("editor","word","Hello word ",true);pending.discard()
+    check(pending.accept("editor","word","Hello word ",true)==null)
+    pending.propose("editor","word","Hello word ",false)
+    check(!pending.hasPending)
+    pending.propose("editor","word","sword ",true)
+    check(!pending.hasPending)
+    val en=Locale.ENGLISH
+    check(predictionCase("Ch","chicken",ShiftMode.OFF,en)=="Chicken")
+    check(predictionCase("CH","chicken",ShiftMode.OFF,en)=="CHICKEN")
+    check(predictionCase("","chicken",ShiftMode.ONCE,en)=="Chicken")
+    check(predictionCase("","chicken",ShiftMode.LOCK,en)=="CHICKEN")
+    check(predictionCase("ch","chicken",ShiftMode.OFF,en)=="chicken")
+    check(predictionCase("Tw","TWRP",ShiftMode.OFF,en)=="TWRP")
+    check(predictionCase("İ","istanbul",ShiftMode.OFF,Locale("tr"))=="İstanbul")
+    val words=WordList(listOf("the","phone","there","their","hello","helo","world","word","cat","bat","dog"))
+    val engine=SwipeEngine(words.swipePool)
+    val centers=swipeKeyCenters(KbLanguage.EN)
+    for (clear in listOf("phone","world","hello","dog","cat")) {
+        val path=resampleSwipePath(swipeCollapsed(swipeKeyForm(clear,centers)!!).map{centers.getValue(it)},40)
+        val neutral=engine.decode(path,centers,1f).firstOrNull()
+        val misleading=engine.decode(path,centers,1f,prevWord="the",contextWords=listOf("their","word","bat")).firstOrNull()
+        check(neutral==misleading) { "$clear changed $neutral to $misleading on clear trace" }
+    }
+    val shapeTie=SwipeEngine(listOf("helo" to 100,"hello" to 100))
+    val path=resampleSwipePath(swipeCollapsed(swipeKeyForm("hello",centers)!!).map{centers.getValue(it)},40)
+    check(shapeTie.decode(path,centers,1f,contextWords=listOf("hello")).first()=="hello")
+    check(shapeTie.decode(path,centers,1f,allowed={it!="hello"},contextWords=listOf("hello"))==listOf("helo"))
+    println("PASS specific-context reserve and learned guards, shape tie/dominance, deferred acceptance, case, and clear-path protection")
+}

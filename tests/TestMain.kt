@@ -384,6 +384,102 @@ private fun audit23Regression() {
         .all(Archaeology::heldLanguageSelector) && !Archaeology.heldLanguageSelector(KbUiMode.WP78))
 }
 
+private fun deliberatePrefixRegression(wl: WordList) {
+    for (prefix in listOf("ch", "ni", "fu", "sh", "bi", "is")) {
+        val suggestions = wl.suggest(prefix, emptySet(), Profanity.singleWords, 12,
+            allowOffensive = true, allowSlurs = true)
+        check("ordinary ambiguous prefix $prefix has no flagged completion",
+            suggestions.none(Profanity::deliberateOnly))
+    }
+    check("20 scrollable suggestions when candidates exist",
+        MAX_STRIP_SUGGESTIONS == 20 &&
+        wl.suggest("co", emptySet(), emptyList(), MAX_STRIP_SUGGESTIONS,
+            true, true, true, true).size == 20)
+    check("long dictionary words recognized without 12-letter cutoff",
+        listOf("internationalization", "electroencephalography", "antidisestablishmentarianism")
+            .all(wl::contains))
+    check("reported CH case keeps ordinary words first",
+        wl.suggest("ch", emptySet(), emptyList(), 12, true, true, true, true)
+            .any { it.equals("change", true) } &&
+        stripSuggestionsUnfiltered(listOf("change"), listOf("chink", "christkiller", "check"),
+            "ch", 12, true) == listOf("change", "check"))
+    check("near literal prefix may reveal flagged words only at tail",
+        stripSuggestionsUnfiltered(listOf("china"), listOf("chink", "chin"), "chin", 10, true) ==
+            listOf("china", "chink"))
+    check("three-letter literal completion remains available one letter before completion",
+        wl.suggest("cu", emptySet(), emptyList(), 12, true, true, true, true)
+            .lastOrNull()?.equals("cum", true) == true &&
+        wl.suggest("c", emptySet(), emptyList(), 12, true, true, true, true).none(Profanity::deliberateOnly))
+    check("neutral spice family remains eligible",
+        listOf("spice", "spicy", "spices", "spiced").all { Profanity.predictionAllowed(it, false, false) })
+    check("all flagged dictionary words blocked without literal prefix",
+        Profanity.words.filter(Profanity::deliberateOnly).all { !Profanity.predictionAllowed(it, true, true) })
+    check("no duplicate editor refresh",
+        editorPredictionRefresh(true,true,false,false) == EditorPredictionRefresh.KEEP)
+    check("external text respects switch",
+        editorPredictionRefresh(true,false,false,false) == EditorPredictionRefresh.RECOMPUTE &&
+        editorPredictionRefresh(false,false,false,false) == EditorPredictionRefresh.CLEAR)
+    check("selection still offers manual correction with switch off",
+        editorPredictionRefresh(false,false,true,false) == EditorPredictionRefresh.RECOMPUTE)
+    check("fingerprint changes as dictation changes text",
+        editorPredictionStamp("the") != editorPredictionStamp("there"))
+
+    val shortPrefix = wl.suggest("Ni", emptySet(), listOf("nigger","nigga"), 10,
+        allowOffensive = true, allowSlurs = true)
+    check("ordinary NI prefix has nice and no deliberate-only entries",
+        shortPrefix.any { it.equals("nice", true) } && shortPrefix.none(Profanity::deliberateOnly))
+    check("both variants absent from vague prefixes",
+        listOf("n","ni","nig").all { p ->
+            wl.suggest(p, emptySet(), listOf("nigger","nigga"), 10,
+                allowOffensive = true, allowSlurs = true).none(Profanity::deliberateOnly) })
+    check("hard variant requires distinguishing prefix",
+        !Profanity.predictionAllowed("nigger", true, true, "nigg") &&
+        Profanity.predictionAllowed("NIGGER", true, true, "Nigge"))
+    check("deliberate completions are last and cannot be promoted by strip",
+        stripSuggestionsUnfiltered(listOf("night"), listOf("nigga","niggle"), "nigg", 10, true) ==
+            listOf("night","niggle","nigga") &&
+        stripSuggestionsUnfiltered(listOf("nigger"), listOf("nice","nigga"), "ni", 10, true) ==
+            listOf("nice"))
+    check("explicit literal remains preserved in auto-fix mode",
+        wl.confidentCorrection("NIGGER", allowOffensive = true, allowSlurs = true) == null &&
+        wl.confidentCorrection("nigga", allowOffensive = true, allowSlurs = true) == null)
+    check("context never offers these variants unsolicited",
+        listOf("nigger", "nigga", "niggers", "sand nigger").none {
+            Profanity.predictionAllowed(it, true, true) })
+    // Same balanced first-letter/length selection, including UTF-8 words.
+    val words = listOf("apple","ape","apricot","ábc","açaí","aİ","actor","banana","band","béta","baker","BANG")
+    val lex = ExtendedLexicon.build(words)
+    fun oldCandidates(chars: List<Char>, min: Int, max: Int, cap: Int): List<String> {
+        val quota = maxOf(1,(cap+chars.size-1)/chars.size)
+        val sorted = words.sortedBy { it.lowercase() }
+        val groups = chars.map { c -> sorted.filter { it.lowercase().first()==c && it.lowercase().length in min..max } }
+        val used = groups.map { minOf(quota,it.size) }.toMutableList()
+        var total = used.sum()
+        var round = quota
+        while (total<cap && used.indices.any { used[it]<groups[it].size }) {
+            round += quota
+            for (i in used.indices) {
+                val n=minOf(round,used[i]+cap-total,groups[i].size)
+                total+=n-used[i];used[i]=n
+                if(total>=cap)break
+            }
+        }
+        return (0 until (used.maxOrNull()?:0)).flatMap { row ->
+            groups.indices.mapNotNull { i -> groups[i].getOrNull(row)?.takeIf { row<used[i] } }
+        }.take(cap)
+    }
+    for (min in 1..12) for (cap in listOf(1,2,3,8,20)) {
+        check("length fast path retains exact ordered candidate selection $min/$cap",
+            lex.candidates(listOf('a','b'),min,min+2,cap)==oldCandidates(listOf('a','b'),min,min+2,cap))
+    }
+    check("long random-token correction search can end immediately",
+        lex.candidates(listOf('a','b'),100,102,600).isEmpty())
+    check("literal hard variant remains available with explicit prefix",
+        wl.suggest("nigge", emptySet(), emptyList(), 10, allowOffensive = true, allowSlurs = true)
+            .any { it.equals("nigger", true) })
+
+}
+
 fun main(args: Array<String>) {
     screenshotGradientRegression()
     customLayoutRegression()
@@ -575,29 +671,29 @@ fun main(args: Array<String>) {
     check("profanity filtered when off",
         !wl.suggest("fuc", emptySet(), emptyList(), 3, false).contains("fuck"))
     check("typed profanity never sanitized", wl.corrections("fuck").isEmpty())
-    check("profanity correction when allowed",
-        wl.corrections("fuk", emptySet(), 3, true).contains("fuck"))
+    check("offensive fuzzy corrections suppressed when enabled",
+        !wl.corrections("fuk", emptySet(), 3, true).contains("fuck"))
     check("profanity correction filtered when off",
         !wl.corrections("fuk", emptySet(), 3, false).contains("fuck"))
     // Unfiltered dictionary actually surfaces (1.1.14): short
     // prefixes, and the strip merge must not bury the profane
     // completion behind corrections (fuc -> fun/fix/bus/fuck).
-    check("unfiltered short prefix fu surfaces fuck",
+    check("unfiltered short prefix fu never surfaces profanity",
         wl.suggest("fu", emptySet(), emptyList(), 10,
-            allowOffensive = true).take(3).contains("fuck") &&
+            allowOffensive = true).none(Profanity::deliberateOnly) &&
         !wl.suggest("fu", emptySet(), emptyList(), 10,
             allowOffensive = false).contains("fuck"))
-    check("unfiltered short prefix sh surfaces shit",
+    check("unfiltered short prefix sh never surfaces profanity",
         wl.suggest("sh", emptySet(), emptyList(), 10,
-            allowOffensive = true).take(3).contains("shit") &&
+            allowOffensive = true).none(Profanity::deliberateOnly) &&
         !wl.suggest("sh", emptySet(), emptyList(), 10,
             allowOffensive = false).contains("shit"))
-    check("unfiltered strip fuc puts fuck in visible slots",
+    check("unfiltered strip near-complete fuc puts fuck at tail",
         stripSuggestionsUnfiltered(
             wl.corrections("fuc", emptySet(), 6, true, true, true, true),
             wl.suggest("fuc", emptySet(), emptyList(), 10,
                 true, true, true, true),
-            "fuc", 10, unfiltered = true).take(3).contains("fuck"))
+            "fuc", 10, unfiltered = true).lastOrNull() == "fuck")
     check("filtered strip fuc has no fuck",
         !stripSuggestionsUnfiltered(
             wl.corrections("fuc", emptySet(), 6, false, true, true, false),
@@ -1515,7 +1611,7 @@ fun main(args: Array<String>) {
         wl.suggest("gang", emptySet(), emptyList(), 10).contains("gang"))
     check("shiii gated profanity", Profanity.isProfane("shiii") &&
         Profanity.isProfane("shii") &&
-        wl.suggest("shiii", emptySet(), emptyList(), 10).contains("shiii"))
+        wl.confidentCorrection("shiii") == null)
 
     // ---- 1.1.4 emoji continuous scroll model
     val em = EmojiScrollModel(
@@ -1664,13 +1760,12 @@ fun main(args: Array<String>) {
             Profanity.predictionAllowed("snigger", off, slr))
         val profCorr = wl.corrections("fuk", emptySet(), 6,
             allowOffensive = off, allowSlurs = slr)
-        check("matrix profanity correction $tag",
-            profCorr.any { it == "fuck" } == off)
+        check("matrix no unsolicited offensive correction $tag",
+            profCorr.none(Profanity::deliberateOnly))
         val slurCorr = wl.corrections("niggaa", emptySet(), 6,
             allowOffensive = off, allowSlurs = slr)
-        check("matrix slur correction $tag",
-            slurCorr.any { Profanity.isRacialSlurVariant(it) } ==
-                (off && slr))
+        check("matrix deliberate-only words cannot be corrections $tag",
+            slurCorr.none(Profanity::deliberateOnly))
         check("matrix exact typed never corrected away $tag",
             wl.corrections("fuck", emptySet(), 6,
                 allowOffensive = off, allowSlurs = slr).isEmpty() &&
@@ -1679,17 +1774,20 @@ fun main(args: Array<String>) {
             wl.confidentCorrection("nigga", emptySet(),
                 allowOffensive = off, allowSlurs = slr) == null)
         check("matrix gate function $tag",
-            Profanity.predictionAllowed("fuck", off, slr) == off &&
-            Profanity.predictionAllowed("nigga", off, slr) == (off && slr) &&
+            !Profanity.predictionAllowed("fuck", off, slr) &&
+            Profanity.predictionAllowed("fuck", off, slr, "fuc") == off &&
+            Profanity.predictionAllowed("nigga", off, slr, "nigg") == (off && slr) &&
             Profanity.predictionAllowed("hello", off, slr))
     }
-    check("slur phrases need both",
+    check("slur phrases never appear unsolicited",
         phraseSuggestions("porch", true, true, true, allowSlurs = true)
-            .contains("porch monkey") &&
+            .none(Profanity::deliberateOnly) &&
         phraseSuggestions("porch", true, true, true, allowSlurs = false)
             .none { Profanity.isRacialSlurVariant(it) } &&
         phraseSuggestions("porch", false, true, true, allowSlurs = true)
             .none { Profanity.isRacialSlurVariant(it) })
+
+    deliberatePrefixRegression(wl)
 
     // ---- 1.1.4 cursor control harness: zero commits, zero hides
     var nubSequences = 0
@@ -1950,8 +2048,8 @@ fun main(args: Array<String>) {
         decodeEn("hello").first().lowercase() == "hello")
     // Gating: profanity follows offensive toggle, slurs separate
     // opt-in default off (both toggles required).
-    check("swipe profanity allowed when offensive on",
-        decodeEn("fuck").any { it.lowercase() == "fuck" })
+    check("swipe cannot automatically commit offensive words",
+        decodeEn("fuck").none(Profanity::deliberateOnly))
     check("swipe profanity filtered when offensive off",
         decodeEn("fuck", extras = swipeExtras(emptyList(), true,
             false, false, true, true, true),
@@ -1959,11 +2057,11 @@ fun main(args: Array<String>) {
             .none { Profanity.isProfaneVariant(it) })
     check("swipe slur filtered by default opt-in off",
         decodeEn("nigga").none { Profanity.isRacialSlurVariant(it) })
-    check("swipe slur only with both toggles on",
+    check("deliberate-only slur cannot auto-commit by swipe even with both toggles on",
         decodeEn("nigga", extras = swipeExtras(emptyList(), true,
             true, true, true, true, true),
             allowed = { w -> Profanity.predictionAllowed(w, true, true) })
-            .any { it.lowercase() == "nigga" } &&
+            .none(Profanity::deliberateOnly) &&
         decodeEn("nigga", extras = swipeExtras(emptyList(), true,
             false, true, true, true, true),
             allowed = { w -> Profanity.predictionAllowed(w, false, true) })
@@ -2429,7 +2527,7 @@ fun main(args: Array<String>) {
         synthWl.suggest("niggae", emptySet(), emptyList(), 10,
             allowOffensive = true, allowSlurs = false)
             .none { it == "niggaextended" } &&
-        synthWl.suggest("niggae", emptySet(), emptyList(), 10,
+        synthWl.suggest("niggaextend", emptySet(), emptyList(), 10,
             allowOffensive = true, allowSlurs = true)
             .contains("niggaextended"))
 
@@ -2908,8 +3006,10 @@ fun main(args: Array<String>) {
         Profanity.predictionAllowed("snigger", false, false) &&
         Profanity.predictionAllowed("hello", false, false))
     check("unfiltered on allows profanity and slurs",
-        Profanity.predictionAllowed("fuck", true, true) &&
-        Profanity.predictionAllowed("nigga", true, true))
+        Profanity.predictionAllowed("fuck", true, true, "fuc") &&
+        !Profanity.predictionAllowed("fuck", true, true) &&
+        Profanity.predictionAllowed("nigga", true, true, "nigg") &&
+        !Profanity.predictionAllowed("nigga", true, true))
     check("voice unset stays default small",
         voiceModelMigration(null, false) == null)
 
