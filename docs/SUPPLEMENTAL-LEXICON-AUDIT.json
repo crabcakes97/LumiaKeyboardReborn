@@ -1,0 +1,312 @@
+{
+  "core_lines": 2000000,
+  "core_lower_unique": 2000000,
+  "core_nfkc_casefold_unique": 1999932,
+  "core_sha256": "90f8f60dde78355b94a11b7e50d24c38d27f81f526d306adb46b373ab9b4a625",
+  "supplemental_entries": 3000000,
+  "combined_lexicon_entries": 5000000,
+  "supplemental_unique_normalized": 3000000,
+  "new_overlap_with_core_normalized": 0,
+  "new_internal_normalized_duplicates": 0,
+  "source_breakdown": {
+    "wiktionary_headword": 449445,
+    "wiktionary_attested_form": 28021,
+    "wiktionary_proper_name": 79239,
+    "geonames_populated_canonical": 1678211,
+    "geonames_admin_canonical": 36043,
+    "geonames_area": 73252,
+    "geonames_landform": 327031,
+    "geonames_water": 328758
+  },
+  "secondary_ngram_shards": 26,
+  "wiktionary_forms_high_volume_ngram_corroborated": 126590,
+  "dictionary_tokens_no_raw_ngram_only": true,
+  "source_bytes": 32271127,
+  "supplemental_sha256": "fc59838cf44daafdfff82a2a33f5f2a2ab2a6a40e4fe5baaeec59bbec1a22a8b",
+  "mmapped_blob_bytes": 29271127,
+  "offset_bytes": 12000004,
+  "apk_uncompressed_increment_bytes": 41271131,
+  "provenance_sha256": "1b13f6c18610bb6c0bddea272c94f8622a9a4225f72d1a386565eedcb2f95f51",
+  "source_receipts": {
+    "wiktionary": {
+      "source": "https://kaikki.org/dictionary/English/kaikki.org-dictionary-English.jsonl",
+      "license": "Wiktionary CC BY-SA (4.0) or GFDL; derivative data attributed under CC BY-SA 4.0",
+      "source_bytes": 3431211190,
+      "source_sha256": "ce2b80e5ad1132f14cedd2f531a606e1f0c6aeab422d50515e88db13a16a59a7",
+      "rows_read": 1499161,
+      "new_candidate_count": 556705,
+      "rejected": {
+        "tagged_noise_or_offensive": 18641,
+        "nonword_pos": 15985
+      },
+      "criteria": "English word or attested form; single Latin token; exclude tagged misspellings, transcriptions and offensive/slur forms; no definitions retained",
+      "sha256": "dd6790be1b82adc26a78d483ac3c57130df48cf932de5703a03052799829f2d2"
+    },
+    "geonames": {
+      "source": "https://download.geonames.org/export/dump/allCountries.zip",
+      "license": "CC BY 4.0",
+      "archive_sha256": "e7f337eb44ab903d2dc13a6218d84fbedfb415c2e5f3ddd321c7741180de85d1",
+      "archive_bytes": 422635983,
+      "feature_rows": {
+        "P": 5235463,
+        "A": 544288
+      },
+      "new_candidates": 2649102,
+      "criteria": "P populated place / A administrative area, name/asciiname/alternate, single ASCII Latin token, no equivalent baseline entry; names not general English words",
+      "candidate_sha256": "d17f82dd73aad5a0d2c8dad488ec4a81aa654b83243b4f4fb29dd2abe04e3792"
+    },
+    "landmarks": {
+      "source": "GeoNames allCountries.zip (same verified CC BY 4.0 archive)",
+      "feature_rows": {
+        "T": 1842006,
+        "H": 2612703,
+        "L": 496467
+      },
+      "fresh_canonical_landmark_names": 853813,
+      "candidate_sha256": "8579cf355814255c92cc0be78c8503ab0b337d808acbc2e54c6f6dd31bd457e6"
+    },
+    "ngram_shards": [
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-a.gz",
+        "sha256": "6245438ef0a9774456b0999afda53d6dbf10802f593d66fc893a9f6a5130937c",
+        "bytes": 343487895,
+        "rows": 86618505,
+        "candidate_forms": 459002,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-b.gz",
+        "sha256": "2c7002acb3e4814a71afee08de84576acfda57cd50a61c3e0357e6f7d2427e7b",
+        "bytes": 247964820,
+        "rows": 61551917,
+        "candidate_forms": 351627,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-c.gz",
+        "sha256": "d40ccbcd35223bdf257caa89a5b036154856586d1e2bb913867bffdcdcba82f2",
+        "bytes": 393712861,
+        "rows": 97689325,
+        "candidate_forms": 487184,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-d.gz",
+        "sha256": "8d270d16239301c1bf58812cb7b0aa1cd1cfc0d989c78675ab3959a47d059544",
+        "bytes": 239389478,
+        "rows": 59278473,
+        "candidate_forms": 312379,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-e.gz",
+        "sha256": "99123f3d46550d235e51418473841eb4b18df25aac28cb42d0087fb4f17952b7",
+        "bytes": 204996476,
+        "rows": 51648532,
+        "candidate_forms": 265774,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-f.gz",
+        "sha256": "849bb0c41b8618a9549fed34b7438098687c978ea6fb0e198af8ff0f8e5c0647",
+        "bytes": 185305580,
+        "rows": 47058759,
+        "candidate_forms": 226709,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-g.gz",
+        "sha256": "645ffd22555badaa0b5a34108715f03cf457d675fe342b3b09b04341ca8bcf52",
+        "bytes": 160767731,
+        "rows": 39861295,
+        "candidate_forms": 229323,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-h.gz",
+        "sha256": "a791586b897543c94d9bd39627da162e64eef8625aac9baea768d03c0011d113",
+        "bytes": 183438682,
+        "rows": 45597097,
+        "candidate_forms": 250488,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-i.gz",
+        "sha256": "586920f29fa47dd615ad1b3d50f98a1b219cbbf4c062b7ec84382b7eb46bf311",
+        "bytes": 203553215,
+        "rows": 52555877,
+        "candidate_forms": 249616,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-j.gz",
+        "sha256": "be055978a665a007c34d893113bdd6e252df9b0c3c659c226105f3facffa7d79",
+        "bytes": 64839808,
+        "rows": 17008269,
+        "candidate_forms": 87039,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-k.gz",
+        "sha256": "696623eea52d359d3a934f9c2155b29d9c51dc01fc6e59f714396a7899e1ebd1",
+        "bytes": 109307817,
+        "rows": 27279767,
+        "candidate_forms": 209933,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-l.gz",
+        "sha256": "1bec4dcaa2b158285c2618028e531719198032d5fdb1f291ee6e39540f0f5443",
+        "bytes": 188008415,
+        "rows": 47674900,
+        "candidate_forms": 239305,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-m.gz",
+        "sha256": "cbf03a9bb06b90d9287ddd8d4872e17fdc0d7c3b69eeebb662baff0613c9599c",
+        "bytes": 289750659,
+        "rows": 71628464,
+        "candidate_forms": 406449,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-n.gz",
+        "sha256": "a60755c335144cab07eb0ee1a586b34376661cf00856728563c793e3631d0f74",
+        "bytes": 141931087,
+        "rows": 35668124,
+        "candidate_forms": 206653,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-o.gz",
+        "sha256": "2e3a595a70ab4cbd7eacfd0fc84bd23c5e65d15b9b1cbb02b1334b7192a21a82",
+        "bytes": 139934943,
+        "rows": 35924018,
+        "candidate_forms": 196392,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-p.gz",
+        "sha256": "3a842dc0099151abd9972d7f30b8732e4303089f8d41d6abb64ba1a34c473213",
+        "bytes": 357808228,
+        "rows": 88562873,
+        "candidate_forms": 476587,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-q.gz",
+        "sha256": "a83edfb8190cf5c4d4f9612889bb08128e9fa29849afde97ae34b93699ac4113",
+        "bytes": 26608642,
+        "rows": 6733745,
+        "candidate_forms": 34733,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-r.gz",
+        "sha256": "f4e8b3ba3057ddaf510810e31f2d94404e1f3734e2aab927960a9099249a8116",
+        "bytes": 216873218,
+        "rows": 54390271,
+        "candidate_forms": 277539,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-s.gz",
+        "sha256": "b729ebf3b6a4e0db8545cb931b05e7ed88a2fbc3bc5fae64598970424173ad0c",
+        "bytes": 444315601,
+        "rows": 110075424,
+        "candidate_forms": 609097,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-t.gz",
+        "sha256": "2fe088064434ccc2dfa3ee82e83ef89c16e5ab36463fd1028046bbae592d015d",
+        "bytes": 265071292,
+        "rows": 67720439,
+        "candidate_forms": 356385,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-u.gz",
+        "sha256": "d7332088b35b736e5d8130e621189892ff01aed5f463a15ad4fb8396ac43bddb",
+        "bytes": 88124330,
+        "rows": 22161313,
+        "candidate_forms": 121869,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-v.gz",
+        "sha256": "0a99420d8e21955030a34f622ee478bd6758fde22c9e9242b80320cb5d62fd22",
+        "bytes": 108848534,
+        "rows": 27534068,
+        "candidate_forms": 149137,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-w.gz",
+        "sha256": "48884c710fbc21a5d36fc22fc6e40a2d8f170262db33928746fb534882f80288",
+        "bytes": 118835349,
+        "rows": 29936820,
+        "candidate_forms": 144693,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-x.gz",
+        "sha256": "f987c68641c291f8dcd2fc049bb5d1624484cf928971e36110906ecc8920a1d4",
+        "bytes": 14649720,
+        "rows": 3929235,
+        "candidate_forms": 14185,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-y.gz",
+        "sha256": "e118ad96be2dc078573e71e256577ecd987504fc1ed0443ab41fa8a55228ca30",
+        "bytes": 26595711,
+        "rows": 6869307,
+        "candidate_forms": 42164,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      },
+      {
+        "source": "googlebooks-eng-all-1gram-20120701-z.gz",
+        "sha256": "364fb0873683d893b229ade98012060dd20e0af6ac26ccea40a940cdc619ea7c",
+        "bytes": 27324007,
+        "rows": 6828142,
+        "candidate_forms": 50122,
+        "criteria": "1950\u20132019, occurrences >=12, summed volume counts >=6, bounded Latin single-token shape"
+      }
+    ]
+  },
+  "qualification": "Additional entries include curated dictionary forms and geographical proper names; not millions of ordinary English words. Original core, frequency order and other language packs untouched.",
+  "packed_validation": {
+    "all_rows": 3000000,
+    "all_rows_match_provenance_and_blob": true,
+    "blob_sha256": "2f4e83467f65c36296f6bf671615d69633ccae05bbf6d05b92955d3a8484c000",
+    "offsets_sha256": "1c6c5b65e56d4cad4a89ebe8e7a6bb329b2b0a8741344bbb6aa95c93ce1c974e"
+  },
+  "combined_normalized_distinct_keys": 4999932,
+  "host_jvm_qa": {
+    "regression_passed": 987,
+    "regression_total": 987,
+    "actual_mapped_token_sample_count": 3010,
+    "actual_mapped_prefix_sample_count": 2913,
+    "exact_swipe_pool_equal_count": 25025,
+    "correction_suggestion_comparison_cases": 12,
+    "apk_built": true,
+    "android_runtime_tested": false
+  },
+  "projected_size_from_prior_modern_apk": {
+    "prior_apk_bytes": 304216203,
+    "incremental_uncompressed_bytes": 41271131,
+    "simple_sum_bytes": 345487334,
+    "actual_final_apk_not_built": false,
+    "maximum_final_signed_bytes": 450000000
+  },
+  "release_validation": {
+    "modern_bytes": 345520584,
+    "legacy_bytes": 3376754,
+    "modern_sha256": "91485fbb667cd03975ec86cd1ccb1f05a56987a7935035c825b182c0a39ca670",
+    "legacy_sha256": "36f11733d3d084650ca0d6fc91c46b91af4bf4a8503669673143758776d33ac6",
+    "maintainer_feedback": "8.1 spacing improved; screenshot paste remains broken; W10M spacing to review",
+    "original_vendor_runtime_executed": false
+  }
+}

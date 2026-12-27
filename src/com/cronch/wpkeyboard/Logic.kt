@@ -240,8 +240,12 @@ enum class KbUiMode(val id: String, val displayName: String,
     WP81("wp81", "Windows Phone 8.1", "Shape writing, emoji strip."),
     WP81U2("wp81u2", "Windows Phone 8.1 Update 2",
         "Same keyboard as 8.1."),
+    W10M1511("w10m1511", "Windows 10 Mobile 1511",
+        "Lumia 950 reference. Nub, mic, one-hand."),
+    // Preserve the original preference ID and behavior; the recovered
+    // 1709 image provides a separate reference, not proof of a new skin.
     LUMIA("lumia", "Lumia · Windows 10 Mobile 1709",
-        "Nub, mic, one-hand. Archaeology baseline: 1511-era."),
+        "1709 emulator reference. Shared Windows 10 Mobile rendering."),
     // Desktop lineage.
     WIN8("win8", "Windows 8 Touch", "Tablet style. Lowercase keys."),
     WIN8_SPLIT("win8split", "Windows 8 Split", "Thumb split."),
@@ -260,7 +264,8 @@ fun isWp7Era(mode: KbUiMode): Boolean =
 fun isWp8Era(mode: KbUiMode): Boolean =
     mode == KbUiMode.WP80 || mode == KbUiMode.WP81 ||
         mode == KbUiMode.WP81U2
-fun nubVisibleInMode(mode: KbUiMode): Boolean = mode == KbUiMode.LUMIA
+fun isW10Mobile(mode: KbUiMode): Boolean = mode == KbUiMode.LUMIA || mode == KbUiMode.W10M1511
+fun nubVisibleInMode(mode: KbUiMode): Boolean = isW10Mobile(mode)
 fun lowercaseLabels(mode: KbUiMode): Boolean =
     mode == KbUiMode.WIN8 || mode == KbUiMode.WIN8_SPLIT ||
         isWp7Era(mode)
@@ -272,7 +277,7 @@ fun modeKeyGapDp(mode: KbUiMode): Float = when (mode) {
     KbUiMode.PC -> 2f
     KbUiMode.WP80, KbUiMode.WP81, KbUiMode.WP81U2 -> 2f
     KbUiMode.WP70, KbUiMode.WP75, KbUiMode.WP78 -> 3f
-    KbUiMode.LUMIA -> 1f
+    KbUiMode.W10M1511, KbUiMode.LUMIA -> 1f
 }
 fun modeRowScale(mode: KbUiMode): Float = when (mode) {
     KbUiMode.WIN8 -> 1.12f
@@ -1025,9 +1030,82 @@ class ExtendedLexicon private constructor(
     }
 }
 
+/**
+ * Modern-only, read-only supplemental lexicon. Its two assets are stored
+ * uncompressed in the APK and mapped from AssetFileDescriptor, not copied
+ * into the Java heap. The original frequency/extended tiers remain intact.
+ * ASCII spellings sorted case-insensitively by the build-time packer.
+ */
+class SupplementalLexicon private constructor(
+    private val blob: java.nio.ByteBuffer,
+    private val offsets: java.nio.ByteBuffer
+) {
+    val size: Int get() = offsets.capacity() / 4 - 1
+
+    private fun wordAt(index: Int): String {
+        val start = offsets.getInt(index * 4)
+        val end = offsets.getInt((index + 1) * 4)
+        val bytes = ByteArray(end - start)
+        val reader = blob.asReadOnlyBuffer()
+        reader.position(start)
+        reader.get(bytes)
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    private fun lowerBound(key: String): Int {
+        var lo = 0
+        var hi = size
+        while (lo < hi) {
+            val mid = lo + (hi - lo) / 2
+            if (wordAt(mid).lowercase() < key) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
+    fun contains(key: String): Boolean {
+        val lower = key.lowercase()
+        val index = lowerBound(lower)
+        return index < size && wordAt(index).lowercase() == lower
+    }
+
+    fun prefixMatches(key: String, limit: Int, scanCap: Int = 96): List<String> {
+        if (limit <= 0 || key.length < 5) return emptyList()
+        val lower = key.lowercase()
+        val result = ArrayList<String>(minOf(limit, scanCap))
+        var index = lowerBound(lower)
+        var scanned = 0
+        while (index < size && scanned++ < scanCap && result.size < limit) {
+            val word = wordAt(index++)
+            val candidate = word.lowercase()
+            if (!candidate.startsWith(lower)) break
+            if (candidate.length > lower.length) result.add(word)
+        }
+        return result
+    }
+
+    companion object {
+        fun fromBuffers(blob: java.nio.ByteBuffer, offsets: java.nio.ByteBuffer): SupplementalLexicon {
+            val data = blob.slice().asReadOnlyBuffer()
+            val table = offsets.slice().asReadOnlyBuffer().order(java.nio.ByteOrder.BIG_ENDIAN)
+            require(table.capacity() >= 4 && table.capacity() % 4 == 0)
+            require(table.capacity() / 4 - 1 <= 3_000_000)
+            require(table.getInt(0) == 0)
+            var previous = 0
+            for (index in 1 until table.capacity() / 4) {
+                val end = table.getInt(index * 4)
+                require(end <= data.capacity() && end > previous && end - previous <= 28)
+                previous = end
+            }
+            require(previous == data.capacity())
+            return SupplementalLexicon(data, table)
+        }
+    }
+}
+
 class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
                swipeHeadCap: Int = FREQ_TIER,
-               prebuiltExtended: ExtendedLexicon? = null) {
+               prebuiltExtended: ExtendedLexicon? = null,
+               private val supplemental: SupplementalLexicon? = null) {
     /**
      * Frequency tier: the first [FREQ_TIER] entries are common words
      * and rank highest, kept as plain strings. Everything past the
@@ -1041,7 +1119,9 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
     private val freqWords: List<String>
     private val swipeHead: List<String>
     private val extended: ExtendedLexicon
-    val size: Int get() = freqWords.size + extended.size
+    val coreSize: Int get() = freqWords.size + extended.size
+    val supplementalSize: Int get() = supplemental?.size ?: 0
+    val size: Int get() = coreSize + supplementalSize
     /** Extended-tier RAM estimate, for reports/tests. */
     val extendedMemoryBytes: Int get() = extended.memoryBytes
     val extendedSize: Int get() = extended.size
@@ -1076,7 +1156,7 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
 
     fun contains(word: String): Boolean {
         val l = word.lowercase()
-        return l in freqSet || extended.contains(l)
+        return l in freqSet || extended.contains(l) || supplemental?.contains(l) == true
     }
 
     /**
@@ -1314,6 +1394,18 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
             for (c in corrections(prefixRaw, learned, limit, allowOffensive,
                 allowSlang, allowTech, allowSlurs)) {
                 if (c.lowercase() != prefix) add(c)
+            }
+        }
+        // New attested rare forms and place names are explicit, manual-tap
+        // fallback completions only: never candidates for swipe or correction.
+        // At most two slots, and never before the existing dictionary results.
+        if (prefix.length >= 5 && out.size < limit) {
+            var added = 0
+            for (word in supplemental?.prefixMatches(prefix, 12).orEmpty()) {
+                if (out.size >= limit || added >= 2) break
+                val before = out.size
+                add(word)
+                if (out.size > before) added++
             }
         }
         return out
@@ -2093,6 +2185,28 @@ class ClipboardHistory(
 }
 
 // ---------- Learned words (local only, pure logic) ----------
+fun learnedPreferenceKey(base: String, lang: KbLanguage): String =
+    if (lang == KbLanguage.EN) base else base + "_" + lang.code
+
+/** A reset applies while an IME is already alive; never save stale in-memory words back. */
+class LearnedResetTracker(initial: Long = 0L) {
+    private var revision = initial
+    fun consume(current: Long): Boolean {
+        if (current == revision) return false
+        revision = current
+        return true
+    }
+}
+
+/** The tap after a gesture-committed separator and ordinary double-space
+ * use the same rule. Never treat a clock reset, first tap, or secure/URL
+ * editor as an instruction to replace a user's typed space. */
+fun doubleSpacePeriodWanted(enabled: Boolean, before: String, lastTapMs: Long,
+                            nowMs: Long, allowTextPunctuation: Boolean = true): Boolean =
+    enabled && allowTextPunctuation && lastTapMs > 0L &&
+        nowMs - lastTapMs in 0 until 450L && before.endsWith(" ") &&
+        before.length >= 2 && before[before.length - 2].isLetter()
+
 
 /**
  * Words Kyle actually types. A word is learned after repeat use
@@ -3588,10 +3702,9 @@ object Adjust {
     const val CURSOR_SPEED_DEF = 100
     /** Base cursor steps at 100% speed (1.1.5 latency tuning). */
     const val CURSOR_STEP_X_DP = 9f
-    // 1.1.6: 16 -> 10dp. Kyle dragged 255-321px past the top
-    // edge moving lines; modest 30-60dp up-drag must move
-    // multiple lines without leaving the window.
-    const val CURSOR_STEP_Y_DP = 10f
+    // Vertical gestures advance rendered lines, which are larger than
+    // individual characters. Keep enough travel to select one deliberately.
+    const val CURSOR_STEP_Y_DP = 18f
 
     fun clampHeight(v: Int) = v.coerceIn(HEIGHT_MIN, HEIGHT_MAX)
     fun clampGap(v: Int) = v.coerceIn(GAP_MIN, GAP_MAX)
@@ -3645,16 +3758,12 @@ object Adjust {
  * partial text while speaking. Hashes are the HuggingFace LFS
  * SHA-256 of ggerganov/whisper.cpp files, verified at build
  * time and on extraction. Whisper model weights MIT (OpenAI),
- * whisper.cpp MIT. Medium/turbo: optional download roadmap,
- * not bundled.
+ * whisper.cpp MIT. No runtime model downloads.
  */
 data class VoiceModel(
     val id: String, val label: String, val fileName: String,
     val sizeBytes: Long, val sha256: String, val bundled: Boolean
-) {
-    val url: String
-        get() = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$fileName"
-}
+)
 
 object VoiceModels {
     val small = VoiceModel(
@@ -3702,7 +3811,7 @@ enum class VoiceEngine { WHISPER, ANDROID, WHISPER_NO_MODEL }
  * Engine choice: Auto = Whisper once a model is present (bundled
  * base counts), Android until then so the mic never dead-ends.
  * Explicit Whisper with no model reports WHISPER_NO_MODEL so the
- * panel can say to download one instead of failing silently.
+ * panel can report unavailable bundled models without failing silently.
  */
 fun selectVoiceEngine(pref: VoiceEnginePref, modelPresent: Boolean): VoiceEngine =
     when (pref) {
@@ -4089,16 +4198,22 @@ enum class KbLanguage(
  */
 fun isScreenshotPath(pathOrName: String?): Boolean {
     val s = pathOrName?.lowercase() ?: return false
-    return listOf("screenshot", "screen_shot", "screen shot", "截屏", "截图", "截圖", "屏幕快照").any { it in s }
+    return listOf("screenshot", "screen_shot", "screen shot", "screen-shot",
+        "screencapture", "screen_capture", "screen capture", "screen-capture", "screencap",
+        "截屏", "截图", "截圖", "屏幕快照", "スクリーンショット", "스크린샷",
+        "captura de pantalla", "bildschirmfoto", "скриншот").any { it in s }
 }
 
 data class ScreenshotCandidate(val id: Long, val addedSec: Long,
     val mime: String, val name: String?, val path: String?,
-    val takenMs: Long = 0L, val volume: String? = null) {
+    val takenMs: Long = 0L, val volume: String? = null,
+    val bucket: String? = null) {
     private fun addedMs(): Long = if (addedSec > 100_000_000_000L) addedSec else addedSec * 1000L
     fun recentTime(nowMs: Long, ttlMs: Long = 60_000L): Long? =
         listOf(addedMs(), takenMs).filter { it > 0L && nowMs - it in -5_000L..ttlMs }
             .maxOrNull()
+    fun isScreenshot(): Boolean = id > 0L && mime.startsWith("image/", true) &&
+        (isScreenshotPath(name) || isScreenshotPath(path) || isScreenshotPath(bucket))
 }
 
 /** Select the latest actual screenshot; tolerate OEM delayed indexing
@@ -4106,7 +4221,7 @@ data class ScreenshotCandidate(val id: Long, val addedSec: Long,
 fun newestScreenshotCandidate(rows: List<ScreenshotCandidate>, nowMs: Long,
                               lastShownId: Long,
                               lastShownVolume: String? = null): ScreenshotCandidate? =
-    rows.asSequence().filter { it.id > 0L && (isScreenshotPath(it.name) || isScreenshotPath(it.path)) }
+    rows.asSequence().filter { it.isScreenshot() }
         .mapNotNull { row -> row.recentTime(nowMs)?.let { row to it } }
         .maxWithOrNull(compareBy<Pair<ScreenshotCandidate, Long>> { it.second }.thenBy { it.first.id })
         ?.first?.takeIf { it.id != lastShownId || (lastShownVolume != null && it.volume != null && it.volume != lastShownVolume) }
@@ -4172,7 +4287,8 @@ class ClipChipState(private val ttlMs: Long = 20_000L) {
         val was = hasContent; dismiss(); return was
     }
     fun preview(maxChars: Int = 28): String =
-        if (isImage) "Paste image" else clipPreview(text.orEmpty(), maxChars)
+        if (isImage) (if (fromScreenshot) "Paste screenshot" else "Paste image")
+        else clipPreview(text.orEmpty(), maxChars)
 }
 
 /**
@@ -4351,11 +4467,11 @@ fun voiceModelMessage(state: VoiceModelState): String = when (state) {
     VoiceModelState.READY -> ""
     VoiceModelState.NEEDS_PREPARE -> "Preparing voice model…"
     VoiceModelState.TINY_NOT_DOWNLOADED ->
-        "Tiny model is not downloaded. Download it in Typing settings, or pick the bundled base model."
+        "Voice model unavailable. Pick a bundled model or reinstall Modern."
     VoiceModelState.BUNDLED_MISSING ->
         "Bundled voice model is missing. Reinstall Modern Edition."
     VoiceModelState.NATIVE_UNAVAILABLE ->
-        "Whisper engine could not load on this phone. Pick Android voice in Typing settings."
+        "Whisper engine could not load on this phone. Pick installed on-device Android speech in Typing settings."
 }
 
 /** Auto falls back to Android except while bundled model prepares. */
@@ -4779,16 +4895,16 @@ fun voiceAvailability(
 
 /** Settings line for the selected model. No false bundled claim. */
 fun voiceAvailabilityText(a: VoiceAvailability): String = when (a) {
-    VoiceAvailability.BUNDLED_READY -> "Base model: bundled, ready."
+    VoiceAvailability.BUNDLED_READY -> "Selected voice model: bundled, ready."
     VoiceAvailability.BUNDLED_PREPARES_ON_USE ->
-        "Base model: bundled. Prepares on first voice use."
+        "Selected voice model: bundled. Prepares on first voice use."
     VoiceAvailability.BUNDLED_UNAVAILABLE ->
-        "Base model unavailable in this build. Pick Tiny to download, or Android voice."
-    VoiceAvailability.TINY_READY -> "Tiny model: downloaded, ready."
+        "Bundled voice model unavailable in this build. Reinstall Modern or choose installed on-device Android speech."
+    VoiceAvailability.TINY_READY -> "Voice model: locally installed, ready."
     VoiceAvailability.TINY_NOT_DOWNLOADED ->
-        "Tiny model is not downloaded yet."
+        "Voice model unavailable. Reinstall Modern."
     VoiceAvailability.NATIVE_UNAVAILABLE ->
-        "Whisper engine could not load on this phone. Android voice still works."
+        "Whisper engine could not load on this phone. On-device Android speech may be available."
 }
 
 /** Radio label for the base model; "(bundled)" only when verified. */
@@ -6008,6 +6124,27 @@ fun edgeRepeatIntervalMs(speedPct: Int, depth01: Float): Long {
 }
 
 /** Depth 0..1 of finger into an edge zone (1 = at/past edge). */
+/** Limit consecutive drag advances, without delaying a deliberate reversal.
+ * This is shared by direct nub motion and edge-repeat, not discrete edit taps. */
+class VerticalDragGate(private val minIntervalMs: Long = 150L) {
+    private var lastAt = -1L
+    private var lastDir = 0
+    fun reset() { lastAt = -1L; lastDir = 0 }
+    fun allow(dir: Int, nowMs: Long): Boolean {
+        if (dir == 0) return false
+        val d = if (dir < 0) -1 else 1
+        if (lastDir == d && lastAt >= 0L && nowMs - lastAt in 0 until minIntervalMs)
+            return false
+        lastDir = d; lastAt = nowMs
+        return true
+    }
+}
+
+/** Wrapped visual lines are known by the editor, not ExtractedText. */
+fun useEditorVerticalNavigation(multiline: Boolean, password: Boolean,
+                                dx: Int, dy: Int, extend: Boolean): Boolean =
+    multiline && !password && !extend && dx == 0 && dy != 0
+
 fun cursorBatchSteps(dx: Int, dy: Int): Pair<Int, Int> =
     if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) dx.coerceIn(-3, 3) to 0
     else 0 to dy.coerceIn(-1, 1)

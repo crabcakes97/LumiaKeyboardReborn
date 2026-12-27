@@ -10,10 +10,96 @@ fun check(name: String, cond: Boolean) {
 }
 
 private fun screenshotGradientRegression() {
+    check("firmware evidence profiles match only studied era modes",
+        Archaeology.firmwareReference(KbUiMode.WP78)?.device == "Lumia 900" &&
+        Archaeology.firmwareReference(KbUiMode.WP80)?.suggestionAssetBucket == "480×800" &&
+        Archaeology.firmwareReference(KbUiMode.WP81)?.suggestionAssetBucket == "1080×1920" &&
+        Archaeology.firmwareReference(KbUiMode.WP81U2)?.suggestionAssetBucket == "720×1280" &&
+        Archaeology.firmwareReference(KbUiMode.W10M1511)?.suggestionAssetBucket == "1440×2560" &&
+        Archaeology.firmwareReference(KbUiMode.W10M1511)?.os == "10.0.10586 (1511)" &&
+        Archaeology.firmwareReference(KbUiMode.LUMIA)?.os == "10.0.15254.1 (1709)" &&
+        Archaeology.firmwareReference(KbUiMode.WP70) == null)
+    check("W10M resource evidence distinguishes phone ARM from genuine 1709 x86 emulator",
+        Archaeology.firmwareReference(KbUiMode.W10M1511)?.let {
+            it.architecture == "ARM" && it.textInputFrameworkVersion == "10.0.10586.318" &&
+                it.crossVersionResourceDifference
+        } == true && Archaeology.firmwareReference(KbUiMode.LUMIA)?.let {
+            it.architecture == "x86" && it.textInputFrameworkVersion == "10.0.15254.1" &&
+                it.crossVersionResourceDifference && it.suggestionAssetBucket == "1440×2560" &&
+                it.componentEvidence?.contains("PRI semantic references") == true
+        } == true)
+    check("matching 8.1 style/bar/model resource evidence anchors shared U2 family rendering",
+        Archaeology.firmwareReference(KbUiMode.WP81)?.shared81ResourceEvidence == true &&
+        Archaeology.firmwareReference(KbUiMode.WP81U2)?.shared81ResourceEvidence == true &&
+        Archaeology.firmwareReference(KbUiMode.WP80)?.shared81ResourceEvidence == false)
+    check("WP7.8 and WP8.0 settings evidence references retain tap-first historical modes",
+        Archaeology.firmwareReference(KbUiMode.WP78)?.inspectedSettingsLabels == 107 &&
+        Archaeology.firmwareReference(KbUiMode.WP80)?.inspectedSettingsLabels == 141 &&
+        Archaeology.firmwareReference(KbUiMode.WP78)?.componentEvidence?.contains("SuggestionsBar") == true &&
+        !Archaeology.shapeWriting(KbUiMode.WP78) && !Archaeology.shapeWriting(KbUiMode.WP80) &&
+        Archaeology.active(KbUiMode.WP78, KbStyle.WP) &&
+        Archaeology.active(KbUiMode.WP80, KbStyle.WP))
+    check("responsive classic strip compresses in one-handed layout",
+        Archaeology.classicStripMetrics(KbUiMode.WP81, 260f).minCellDp <
+            Archaeology.classicStripMetrics(KbUiMode.WP81, 360f).minCellDp &&
+        Archaeology.classicStripMetrics(KbUiMode.LUMIA, 600f).textDp <= 18f)
+    check("deeper offline context in modern, historical WP7 stays unchanged",
+        Archaeology.contextualPrediction(KbUiMode.LUMIA, KbStyle.MODERN) &&
+        !Archaeology.contextualPrediction(KbUiMode.WP78, KbStyle.WP))
+    check("four-word original phrase context",
+        Archaeology.contextWords(KbUiMode.WP81, KbLanguage.EN, "i would like to ", "") ==
+            listOf("know", "see", "try"))
+    val deep = LocalContextRanker()
+    val known: (String) -> Boolean = { it in setOf("i","will","go","to","work","we","school") }
+    deep.observe("i will go to work ", "work", known)
+    repeat(3) { deep.observe("we will go to school ", "school", known) }
+    check("four-word context disambiguates frequent shorter suffix",
+        deep.suggest("i will go to ", "").firstOrNull() == "work" &&
+        deep.suggest("we will go to ", "").firstOrNull() == "school")
+    check("context never crosses line boundary",
+        deep.suggest("i will go to\n", "").isEmpty())
+    check("offline model status never offers runtime download",
+        VoiceModelState.values().all { !voiceModelMessage(it).contains("download", true) } &&
+        VoiceAvailability.values().all { !voiceAvailabilityText(it).contains("download", true) })
+    check("all Modern Whisper models bundled", VoiceModels.all.all { it.bundled })
     check("cursor event batch cannot skip multiple lines",
         cursorBatchSteps(0, -8) == (0 to -1) &&
         cursorBatchSteps(0, 8) == (0 to 1) &&
         cursorBatchSteps(12, 1) == (3 to 0))
+    check("multiline cursor must use rendered editor navigation, not paragraph math",
+        useEditorVerticalNavigation(true, false, 0, 1, false) &&
+        useEditorVerticalNavigation(true, false, 0, -1, false) &&
+        !useEditorVerticalNavigation(false, false, 0, 1, false) &&
+        !useEditorVerticalNavigation(true, true, 0, 1, false) &&
+        !useEditorVerticalNavigation(true, false, 1, 0, false) &&
+        !useEditorVerticalNavigation(true, false, 0, 1, true))
+    // Bug fix: 45dp travel now earns roughly two lines, not 4+.
+    check("vertical step 18dp controlled modest drag",
+        Adjust.CURSOR_STEP_Y_DP == 18f &&
+        (45f / Adjust.cursorStepDp(Adjust.CURSOR_STEP_Y_DP, 100)) in 2f..3f)
+    val verticalGate = VerticalDragGate()
+    check("vertical drag suppresses rapid second line, permits adjacent deliberate step",
+        verticalGate.allow(1, 100L) && !verticalGate.allow(1, 130L) &&
+        !verticalGate.allow(1, 240L) && verticalGate.allow(1, 250L))
+    check("vertical drag reversal and new gesture are immediate",
+        verticalGate.allow(-1, 255L) && !verticalGate.allow(-1, 256L) &&
+        verticalGate.run { reset(); allow(-1, 257L) })
+    check("screenshot OEM/localized names recognized, camera and screen recordings excluded",
+        isScreenshotPath("DCIM/ScreenCapture/") && isScreenshotPath("スクリーンショット.png") &&
+        isScreenshotPath("截屏.jpg") && !isScreenshotPath("DCIM/Camera/") &&
+        !isScreenshotPath("ScreenRecord_01.mp4"))
+    check("screenshot recognizes OEM album name with hidden relative path",
+        newestScreenshotCandidate(listOf(
+            ScreenshotCandidate(32, 1030, "image/jpeg", "IMG_42.jpg", null,
+                volume = "external_primary", bucket = "Screenshots")), 1031000, -1)?.id == 32L)
+    check("screenshot excludes arbitrary camera images and nonimage MIME",
+        newestScreenshotCandidate(listOf(
+            ScreenshotCandidate(33, 1030, "image/jpeg", "IMG_42.jpg", null, bucket = "Camera"),
+            ScreenshotCandidate(34, 1030, "application/pdf", "Screenshot.pdf", "Pictures/Screenshots/")),
+            1031000, -1) == null)
+    check("screenshot chip is explicitly named, not an ordinary copy",
+        ClipChipState().apply { onCopyImage("private", "image/png", 100L, true) }.preview()
+            == "Paste screenshot")
     check("vertical nub movement is unaccelerated",
         CursorPad(27f, 48f).feed(0f, 48f, 60f) == (0 to 1))
     check("vertical edge repeat has deliberate delay",
@@ -78,6 +164,38 @@ private fun screenshotGradientRegression() {
             it.first != it.second && contrastRatio(0xFF000000.toInt(), it.first) >= 4.5 &&
                 contrastRatio(0xFF000000.toInt(), it.second) >= 4.5
         })
+}
+
+private fun testSupplementalLexicon() {
+    // Separate supplemental prefix tier. Synthetic pure-logic fixture, not
+    // the shipped licensed word list. Core prediction ranking is unchanged.
+    val rareWords = listOf("Quetzalcoatl", "Quetzalpetat", "Quetzal", "Zzyzx")
+        .sortedBy { it.lowercase() }
+    val rareBlob = rareWords.joinToString("").toByteArray(Charsets.UTF_8)
+    val rareOffsets = java.nio.ByteBuffer.allocate((rareWords.size + 1) * 4)
+    rareOffsets.putInt(0)
+    var rarePos = 0
+    for (entry in rareWords) { rarePos += entry.toByteArray(Charsets.UTF_8).size; rareOffsets.putInt(rarePos) }
+    rareOffsets.flip()
+    val rare = SupplementalLexicon.fromBuffers(java.nio.ByteBuffer.wrap(rareBlob), rareOffsets)
+    val baselineMini = WordList(listOf("hello", "help", "the", "where"))
+    val supplementalMini = WordList(listOf("hello", "help", "the", "where"), supplemental = rare)
+    check("supplemental case-insensitive exact membership",
+        supplementalMini.contains("QUETZALCOATL") && !supplementalMini.contains("Quetzalbanana"))
+    check("supplemental distinct size", supplementalMini.coreSize == 4 &&
+        supplementalMini.supplementalSize == rareWords.size && supplementalMini.size == 8)
+    check("supplemental short prefix suppressed", rare.prefixMatches("quet", 10).isEmpty())
+    check("supplemental bounded manual completions",
+        supplementalMini.suggest("quetz", 12).filter { it.startsWith("Quetz", ignoreCase = true) }.size in 1..2)
+    check("supplemental does not change common suggestions",
+        baselineMini.suggest("hel") == supplementalMini.suggest("hel"))
+    check("supplemental does not change swipe or correction",
+        baselineMini.swipePool == supplementalMini.swipePool &&
+        baselineMini.corrections("quetzalcoatl") == supplementalMini.corrections("quetzalcoatl"))
+    check("supplemental rejects malformed offsets", runCatching {
+        SupplementalLexicon.fromBuffers(java.nio.ByteBuffer.wrap(byteArrayOf(0)),
+            java.nio.ByteBuffer.allocate(8).putInt(0).putInt(2).also { it.flip() })
+    }.isFailure)
 }
 
 fun main(args: Array<String>) {
@@ -844,7 +962,8 @@ fun main(args: Array<String>) {
     check("pivot header fits 36sp title", pivotHeaderHeightDp() >= 72)
 
     // ---- 1.1.3: big dictionary
-    check("dictionary exactly 2,000,000", wl.size == 2_000_000)
+    check("core dictionary exactly 2,000,000", wl.coreSize == 2_000_000)
+    testSupplementalLexicon()
     check("obscure words present", wl.contains("sesquipedalian") &&
         wl.contains("defenestration") && wl.contains("petrichor"))
     check("common suggestions clean", wl.suggest("the").first() == "the" &&
@@ -1137,7 +1256,7 @@ fun main(args: Array<String>) {
         voiceAvailability(true, true, false, false, false) ==
             VoiceAvailability.BUNDLED_UNAVAILABLE &&
         voiceAvailabilityText(VoiceAvailability.BUNDLED_UNAVAILABLE)
-            .startsWith("Base model unavailable in this build.") &&
+            .startsWith("Bundled voice model unavailable in this build.") &&
         baseModelLabel(true).contains("(bundled)") &&
         !baseModelLabel(false).contains("bundled"))
     check("availability tiny and native",
@@ -1938,10 +2057,6 @@ fun main(args: Array<String>) {
         edgeDepth01(300f, 0f, 1080f, 900f, 120f, EdgeDir.UP) == 1f &&
         edgeDepth01(300f, 120f, 1080f, 900f, 120f, EdgeDir.UP) == 0f &&
         edgeDepth01(300f, -46f, 1080f, 900f, 120f, EdgeDir.UP) == 1f)
-    // Vertical sensitivity: 10dp step, 45dp up-drag = 4+ lines.
-    check("vertical step 10dp multi-line modest drag",
-        Adjust.CURSOR_STEP_Y_DP == 10f &&
-        (45f / Adjust.cursorStepDp(Adjust.CURSOR_STEP_Y_DP, 100)) >= 4f)
     // Log replay 20:53:16: claimed, exit top y=-28, finish/hidden
     // ~160ms later, commits=0. Nub-exit signal -> restore.
     val exitTop = shownGuard()
@@ -2125,31 +2240,7 @@ fun main(args: Array<String>) {
             allowOffensive = true, allowSlurs = true)
             .contains("niggaextended"))
 
-    // ---- 1.1.7 modes lineage
-    check("mode lineage labels",
-        KbUiMode.values().map { it.displayName } == listOf(
-            "Windows Phone 7.0", "Windows Phone 7.5 Mango",
-            "Windows Phone 7.8", "Windows Phone 8.0",
-            "Windows Phone 8.1", "Windows Phone 8.1 Update 2",
-            "Lumia · Windows 10 Mobile 1709", "Windows 8 Touch",
-            "Windows 8 Split", "Full PC"))
-    check("nub only lumia w10m",
-        KbUiMode.values().filter { nubVisibleInMode(it) } ==
-            listOf(KbUiMode.LUMIA))
-    check("mic only w10m and desktop",
-        !micInStrip(KbUiMode.WP75) && !micInStrip(KbUiMode.WP81) &&
-        micInStrip(KbUiMode.LUMIA) && micInStrip(KbUiMode.WIN8))
-    check("lowercase labels win8 wp7, uppercase lumia wp8",
-        lowercaseLabels(KbUiMode.WIN8) &&
-        lowercaseLabels(KbUiMode.WIN8_SPLIT) &&
-        lowercaseLabels(KbUiMode.WP70) &&
-        !lowercaseLabels(KbUiMode.LUMIA) &&
-        !lowercaseLabels(KbUiMode.WP81))
-    check("key label case per mode",
-        keyLabelCase("q", "q", ShiftMode.OFF, KbLanguage.EN,
-            KbUiMode.WIN8) == "q" &&
-        keyLabelCase("q", "q", ShiftMode.ONCE, KbLanguage.EN,
-            KbUiMode.WIN8) == "Q")
+    modeLineageChecks()
     // Split layout geometry (1.1.12): Kyle screenshot had g/v
     // stretched across a huge gap, rows misaligned. Every row
     // incl. number row and bottom: uniform unit, anchored
@@ -2971,10 +3062,42 @@ fun main(args: Array<String>) {
     println("ALL $passed TESTS PASSED")
 }
 
+private fun modeLineageChecks() {
+    // ---- 1.1.7 modes lineage
+    check("mode lineage labels",
+        KbUiMode.values().map { it.displayName } == listOf(
+            "Windows Phone 7.0", "Windows Phone 7.5 Mango",
+            "Windows Phone 7.8", "Windows Phone 8.0",
+            "Windows Phone 8.1", "Windows Phone 8.1 Update 2",
+            "Windows 10 Mobile 1511", "Lumia · Windows 10 Mobile 1709", "Windows 8 Touch",
+            "Windows 8 Split", "Full PC"))
+    check("nub only lumia w10m",
+        KbUiMode.values().filter { nubVisibleInMode(it) } ==
+            listOf(KbUiMode.W10M1511, KbUiMode.LUMIA))
+    check("mic only w10m and desktop",
+        !micInStrip(KbUiMode.WP75) && !micInStrip(KbUiMode.WP81) &&
+        micInStrip(KbUiMode.LUMIA) && micInStrip(KbUiMode.WIN8))
+    check("lowercase labels win8 wp7, uppercase lumia wp8",
+        lowercaseLabels(KbUiMode.WIN8) &&
+        lowercaseLabels(KbUiMode.WIN8_SPLIT) &&
+        lowercaseLabels(KbUiMode.WP70) &&
+        !lowercaseLabels(KbUiMode.LUMIA) &&
+        !lowercaseLabels(KbUiMode.WP81))
+    check("key label case per mode",
+        keyLabelCase("q", "q", ShiftMode.OFF, KbLanguage.EN,
+            KbUiMode.WIN8) == "q" &&
+        keyLabelCase("q", "q", ShiftMode.ONCE, KbLanguage.EN,
+            KbUiMode.WIN8) == "Q")
+    check("legacy lumia preference ID still maps to 1709, 1511 gets separate ID",
+        KbUiMode.fromId("lumia") == KbUiMode.LUMIA &&
+        KbUiMode.fromId("w10m1511") == KbUiMode.W10M1511 &&
+        KbUiMode.fromId(null) == KbUiMode.LUMIA)
+}
+
 private fun runArchaeologyTests() {
     // Lumia Archaeology: automatic in flat phone profiles only.
     val historicalModes = listOf(KbUiMode.WP78, KbUiMode.WP80,
-        KbUiMode.WP81, KbUiMode.WP81U2, KbUiMode.LUMIA)
+        KbUiMode.WP81, KbUiMode.WP81U2, KbUiMode.W10M1511, KbUiMode.LUMIA)
     check("archaeology modern styles keep original behavior", historicalModes.none {
         Archaeology.active(it, KbStyle.MODERN) || Archaeology.active(it, KbStyle.MATERIAL) })
     check("archaeology is automatic in phone flat only", historicalModes.all {
@@ -2996,6 +3119,79 @@ private fun runArchaeologyTests() {
     check("archaeology only show early comma when multilingual", "," !in archCodes(KbUiMode.WP81, false, true))
     check("archaeology modern comma before space", archCodes(KbUiMode.LUMIA, false, false) == listOf(Layouts.SYM, Layouts.EMOJI, ",", Layouts.SPACE, ".", Layouts.ENTER))
     check("archaeology W10 multilingual language slot", archCodes(KbUiMode.LUMIA, true, false)[1] == Layouts.ENG)
+    check("W10M version records are separate but no unsupported visual differences invented",
+        Archaeology.firmwareReference(KbUiMode.W10M1511) != Archaeology.firmwareReference(KbUiMode.LUMIA) &&
+        KbLanguage.values().all { lang ->
+            Archaeology.alpha(lang, KbUiMode.W10M1511, true, false, true) ==
+                Archaeology.alpha(lang, KbUiMode.LUMIA, true, false, true) &&
+            Archaeology.symbols(lang, KbUiMode.W10M1511, true, false, true, false) ==
+                Archaeology.symbols(lang, KbUiMode.LUMIA, true, false, true, false)
+        } && modeKeyGapDp(KbUiMode.W10M1511) == modeKeyGapDp(KbUiMode.LUMIA))
+    check("WP8.1 reference portrait normalization: 720px width, 72px pitch, 10px face gap, 110px row, 98px strip",
+        kotlin.math.abs(Archaeology.gapFraction(KbUiMode.WP81) * 72f - 10f) < 0.01f &&
+        kotlin.math.abs(Archaeology.referenceRowDp(KbUiMode.WP81, 360f, false, 56f) - 55f) < 0.01f &&
+        kotlin.math.abs(Archaeology.referenceStripDp(KbUiMode.WP81,360f,false,40f) - 49f) < 0.01f)
+    check("WP8.1 landscape relative gap, safe row cap, and user adjustments",
+        kotlin.math.abs(Archaeology.gapFraction(KbUiMode.WP81, true)*53f-4.5f)<0.01f &&
+        Archaeology.referenceRowDp(KbUiMode.WP81,800f,true,56f) <= 56f &&
+        Archaeology.referenceRowDp(KbUiMode.WP81,360f,false,64f) >
+            Archaeology.referenceRowDp(KbUiMode.WP81,360f,false,48f) &&
+        Archaeology.referenceStripDp(KbUiMode.WP81,360f,false,52f) == 52f)
+    check("WP8.0 and W10M do not inherit WP8.1 measured geometry",
+        Archaeology.referenceRowDp(KbUiMode.WP80,360f,false,56f) == 56f &&
+        Archaeology.referenceRowDp(KbUiMode.LUMIA,360f,false,56f) == 56f &&
+        Archaeology.referenceStripDp(KbUiMode.WP80,360f,false,40f) == 40f)
+    // Same physical dp width at different resolutions should yield a stable model.
+    val refWidths = listOf(480f / 1.3333333f, 768f / 2.1333333f, 1080f / 3f, 1440f / 4f)
+    check("adaptive WP8 geometry stable at equal usable dp width across pixel densities",
+        refWidths.all { kotlin.math.abs(Archaeology.referenceRowDp(KbUiMode.WP80, it, false, 56f) - 56f) < 0.01f })
+    check("adaptive classic width scales within bounded range for compact and broad screens",
+        listOf(KbUiMode.WP78, KbUiMode.WP80, KbUiMode.W10M1511, KbUiMode.LUMIA).all { mode ->
+            Archaeology.referenceRowDp(mode, 260f,false,56f) in 47f..56f &&
+            Archaeology.referenceRowDp(mode, 480f,false,56f) in 56f..63f &&
+            Archaeology.referenceRowDp(mode, 800f,true,56f) <= 52f &&
+            Archaeology.referenceRowDp(mode, Float.NaN,false,56f) == 56f &&
+            Archaeology.referenceStripDp(mode, 260f,false,40f) in 32f..40f &&
+            Archaeology.referenceStripDp(mode, 480f,false,48f) == 48f
+        })
+    check("one-handed actual width scales consistently",
+        Archaeology.referenceRowDp(KbUiMode.WP80, oneHandGeometry(360f,1).first,false,56f) <
+        Archaeology.referenceRowDp(KbUiMode.WP80,360f,false,56f) &&
+        oneHandGeometry(360f,1).first == oneHandGeometry(360f,2).first)
+    check("WP8 high-resolution evidence remains a cross-check rather than a measured key geometry claim",
+        Archaeology.firmwareReference(KbUiMode.WP80)?.componentEvidence?.contains("Lumia 1020") == true)
+    val sym81 = Archaeology.symbols(KbLanguage.EN, KbUiMode.WP81, true, false, true, false)
+    val sym81second = Archaeology.symbols(KbLanguage.EN, KbUiMode.WP81, true, false, true, true)
+    check("WP8.1 measured symbols order, secondary arrow, fractions",
+        sym81[1].map { it.code } == listOf("@","#","£","%","&","*","(",")","-","\\") &&
+        sym81[0].first().longPress == "½⅓¼" &&
+        sym81[2].first().code == Layouts.SYM2 && sym81[2].first().label == "→" &&
+        listOf("$","/").all { code -> sym81second.flatten().any { it.code == code } })
+    check("WP8.1 U2 shares 8.1 family geometry without unsupported difference",
+        Archaeology.gapFraction(KbUiMode.WP81U2) == Archaeology.gapFraction(KbUiMode.WP81) &&
+        Archaeology.symbols(KbLanguage.EN, KbUiMode.WP81U2, true, false,true,false) == sym81)
+    check("deeper independent WP8+ context matches complete word",
+        Archaeology.contextWords(KbUiMode.WP80,KbLanguage.EN,"what do you ","") == listOf("think","mean","want") &&
+        Archaeology.contextWords(KbUiMode.WP81,KbLanguage.EN,"what do you th","th") == listOf("think") &&
+        Archaeology.initialTapHints(listOf("think","mean","want")) == setOf('t','m','w'))
+    check("WP8 personal dictionary preference keys include every language and preserve English migration",
+        KbLanguage.values().map { learnedPreferenceKey("learned_words", it) }.distinct().size ==
+            KbLanguage.values().size &&
+        learnedPreferenceKey("learned_words", KbLanguage.EN) == "learned_words" &&
+        learnedPreferenceKey("learned_words", KbLanguage.FR) == "learned_words_fr")
+    val resetTracker = LearnedResetTracker(1L)
+    val resetWords = LearnedWords().apply { addNow("cronchlab") }
+    check("personal dictionary generation invalidates alive IME after reset",
+        !resetTracker.consume(1L) && resetTracker.consume(2L) &&
+            resetWords.run { clear(); learnedCount == 0 } && !resetTracker.consume(2L))
+    check("WP8 rapid second space punctuation stays optional and protects secure or specialized fields",
+        doubleSpacePeriodWanted(true, "word ", 1000L, 1200L) &&
+        !doubleSpacePeriodWanted(false, "word ", 1000L, 1200L) &&
+        !doubleSpacePeriodWanted(true, "word ", 1000L, 1450L) &&
+        !doubleSpacePeriodWanted(true, "word ", 0L, 1200L) &&
+        !doubleSpacePeriodWanted(true, "word ", 1000L, 999L) &&
+        !doubleSpacePeriodWanted(true, "word. ", 1000L, 1200L) &&
+        !doubleSpacePeriodWanted(true, "word ", 1000L, 1200L, false))
     check("archaeology every language layout remains valid", historicalModes.all { mode ->
         KbLanguage.values().all { lang -> listOf(false, true).all { multi ->
             listOf(false, true).all { email ->

@@ -2,7 +2,7 @@
 # Lumia Keyboard Reborn build. No Gradle. Two editions, shared source:
 #   ./build.sh modern   Android 8+  Whisper small/base/tiny bundled,
 #                       inline autofill, image paste, Material You,
-#                       2,000,000-word dictionary, 100k language packs
+#                       2,000,000 core English + optional supplemental lexicon, 100k language packs
 #   ./build.sh legacy   Android 4.0+ lightweight, no model/native,
 #                       25k dictionary, ASCII faces, languages
 #   ./build.sh all      both (default)
@@ -30,11 +30,11 @@ build_edition() {
     local ed="$1" pkg label minsdk outfile
     if [ "$ed" = modern ]; then
         pkg="com.cronch.wpkeyboard"; label="Lumia Keyboard Reborn"
-        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.20.apk"
+        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.21.apk"
     else
         pkg="com.cronch.wpkeyboard.legacy"
         label="Lumia Keyboard Reborn Legacy"
-        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.20.apk"
+        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.21.apk"
     fi
     echo "== $ed edition ($pkg, minSdk $minsdk) =="
     local B="build/$ed"
@@ -91,6 +91,11 @@ PYEOF
         head -n 25025 assets/words.txt > "$ASSETS/words.txt"
         python3 tools/build-extended-blob.py assets/words.txt \
             "$ASSETS/extended_blob.bin" "$ASSETS/extended_offsets.bin"
+        test -f lexicon/english-supplemental.txt || { echo 'Modern supplemental lexicon missing'; exit 1; }
+        python3 tools/build-supplemental-blob.py assets/words.txt \
+            lexicon/english-supplemental.txt "$ASSETS/supplemental_blob.lxs" \
+            "$ASSETS/supplemental_offsets.lxs"
+        cp docs/SUPPLEMENTAL-LEXICON-ATTRIBUTION.txt "$ASSETS/supplemental-lexicon-attribution.txt"
     fi
     if [ "$ed" = legacy ]; then
         ASSETS="$B/assets"; mkdir -p "$ASSETS"
@@ -121,7 +126,7 @@ PYEOF
     "$BT/aapt2" compile --dir "$B/res" -o "$B/res.zip"
     local EXTRA=()
     if [ "$ed" = modern ]; then
-        EXTRA=(--extra-packages androidx.autofill)
+        EXTRA=(--extra-packages androidx.autofill -0 lxs)
     fi
     "$BT/aapt2" link \
         -o "$B/unsigned.apk" \
@@ -148,8 +153,14 @@ PYEOF
     if [ "$ed" = modern ]; then
         DEX_INPUTS+=("libs/autofill-1.1.0-classes.jar")
     fi
-    "$BT/d8" --lib "$ANDROID_JAR" --min-api "$minsdk" \
-        --output "$B" "${DEX_INPUTS[@]}"
+    # Kotlin 2.1 requires an updated D8. Provide the official R8 jar.
+    if [ -n "${D8_JAR:-}" ]; then
+        java -cp "$D8_JAR" com.android.tools.r8.D8 --lib "$ANDROID_JAR" --min-api "$minsdk" \
+            --output "$B" "${DEX_INPUTS[@]}"
+    else
+        "$BT/d8" --lib "$ANDROID_JAR" --min-api "$minsdk" \
+            --output "$B" "${DEX_INPUTS[@]}"
+    fi
     python3 - "$B/classes.dex" <<'PYEOF'
 import struct, sys
 d = open(sys.argv[1], 'rb').read(112)
@@ -190,6 +201,18 @@ PYEOF
     "$BT/aapt2" dump badging "$outfile" > "$B/badging.txt"
     grep -E "^package|sdkVersion|targetSdkVersion|application-label:" \
         "$B/badging.txt" || head -8 "$B/badging.txt"
+    if [ "$ed" = modern ]; then
+        python3 - "$outfile" <<'PYEOF'
+import pathlib, sys, zipfile
+p = pathlib.Path(sys.argv[1])
+assert p.stat().st_size <= 450_000_000, "Modern APK exceeds Kyle's 450 MB ceiling"
+with zipfile.ZipFile(p) as z:
+    for name in ("assets/supplemental_blob.lxs", "assets/supplemental_offsets.lxs"):
+        assert name in z.namelist(), "Supplemental asset missing from Modern APK"
+        assert z.getinfo(name).compress_type == zipfile.ZIP_STORED, "Supplemental asset must be memory-mappable"
+    assert z.getinfo("assets/supplemental_offsets.lxs").file_size == 12_000_004, "Expected exactly 3,000,000 extra entries"
+PYEOF
+    fi
     ls -l "$outfile"
     sha256sum "$outfile"
 }
@@ -198,7 +221,7 @@ case "${1:-all}" in
     modern) build_edition modern ;;
     legacy) build_edition legacy ;;
     all) build_edition modern; build_edition legacy
-         cp -f LumiaKeyboardReborn-Modern-1.1.20.apk \
-             LumiaKeyboardReborn-1.1.20.apk ;;
+         cp -f LumiaKeyboardReborn-Modern-1.1.21.apk \
+             LumiaKeyboardReborn-1.1.21.apk ;;
     *) echo "usage: $0 [modern|legacy|all]"; exit 1 ;;
 esac

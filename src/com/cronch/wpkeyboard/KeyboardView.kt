@@ -192,6 +192,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
     var clipChipPreview: String? = null
         set(v) { field = v; invalidate() }
     var clipChipThumb: android.graphics.Bitmap? = null
+    // A fresh screenshot is an explicit paste target; do not hide it
+    // behind an older undo chip. Ordinary clipboard and undo priority stays.
+    var clipChipScreenshot = false
+        set(v) { field = v; invalidate() }
     /** Inline autofill chips overlay the strip; yield strip drawing. */
     var autofillActive: Boolean = false
         set(v) { field = v; invalidate() }
@@ -452,7 +456,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
             0xFF2A4E7A.toInt(), 0xFF000D1A.toInt())
         // Stock pics: black bg/gaps, dark slate letter keys,
         // lighter slate function keys, white lowercase labels.
-        KbTheme.DARK -> if (archaeologyActive && uiMode != KbUiMode.LUMIA) {
+        KbTheme.DARK -> if (archaeologyActive && !isW10Mobile(uiMode)) {
             val face = if (isWp7Era(uiMode)) 0xFF303030.toInt() else 0xFF444444.toInt()
             Palette(Color.BLACK, face, face, Color.WHITE, 0xFFCCCCCC.toInt(),
                 0xFF202020.toInt(), 0xFF202020.toInt())
@@ -461,7 +465,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
             0xFF3A4149.toInt(), Color.BLACK)
         // Kyle's photo: white key faces, light gray gaps/background,
         // dark labels, function keys on the gray, strip matches.
-        KbTheme.LIGHT -> if (archaeologyActive && uiMode != KbUiMode.LUMIA)
+        KbTheme.LIGHT -> if (archaeologyActive && !isW10Mobile(uiMode))
             Palette(0xFFDDDDDD.toInt(), Color.WHITE, Color.WHITE,
                 0xFF181818.toInt(), 0xFF555555.toInt(), 0xFFBFBFBF.toInt(), 0xFFDDDDDD.toInt())
         else Palette(0xFFD9D9D9.toInt(), Color.WHITE,
@@ -876,8 +880,19 @@ class KeyboardView(ctx: Context) : View(ctx) {
         KeyDef("", Layouts.ENTER, 1.5f)
     )
 
-    private fun baseRowDp(): Float =
-        Adjust.scaledRowDp(keyHeightDp.toFloat(), adjHeightPct)
+    // 8.1 uses measured normalized visual proportions; other classic eras
+    // adapt their independently authored base heights within bounded width
+    // ratios. The measured available view/one-hand width drives both drawing
+    // and touch geometry. Respect user height/strip controls and landscape.
+    private var measuredProfileWidthDp = 0f
+    private fun landscapeProfile(): Boolean =
+        resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    private fun baseRowDp(): Float {
+        val base = if (archaeologyActive && !isPanel)
+            Archaeology.referenceRowDp(uiMode, measuredProfileWidthDp, landscapeProfile(), keyHeightDp.toFloat())
+        else keyHeightDp.toFloat()
+        return Adjust.scaledRowDp(base, adjHeightPct)
+    }
 
     // Number row on: rows compress slightly instead of ballooning.
     // Letter rows 0.90x, slim number row 0.60x (total 4.20 vs 4.00).
@@ -907,7 +922,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
 
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
         val w = MeasureSpec.getSize(widthSpec)
-        stripHeight = dp(adjStripDp.toFloat())
+        measuredProfileWidthDp = oneHandGeometry(w.toFloat(), oneHand).first / density
+        stripHeight = dp(if (archaeologyActive && !isPanel)
+            Archaeology.referenceStripDp(uiMode, measuredProfileWidthDp, landscapeProfile(), adjStripDp.toFloat())
+            else adjStripDp.toFloat())
         val keysH = if (isPanel) {
             letterRowH() * 4f + if (effectiveNumberRow) numRowH() else 0f
         } else rows.indices.sumOf { rowHeight(it).toDouble() }.toFloat()
@@ -950,7 +968,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         val sig = "$width|$height|$page|$uiMode|$style|$oneHand|" +
             "$effectiveNumberRow|$language|$emailField|$keyHeightDp|" +
             "$archaeologyActive|$archaeologyComma|$multipleLanguages|" +
-            "$adjHeightPct|$adjGapDp|$adjBottomDp|$adjStripDp|" +
+            "$adjHeightPct|$adjGapDp|$adjBottomDp|$adjStripDp|${landscapeProfile()}|" +
             "$adjSpaceWide|$nubSide|$stripHeight|" +
             "${keyOverrides.hashCode()}|${rowHeightPcts.hashCode()}"
         if (sig == layoutCacheKey && keyRects.isNotEmpty()) return
@@ -982,7 +1000,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         // even while dragging — the cursor moves, the nub does not.
         val (cx, cy) = nubAnchor(nubSide, contentX, contentW,
             stripHeight + dp(3f), nubRowH(), nubNumExtra())
-        if (uiMode == KbUiMode.LUMIA && !isPanel && page != Page.NUMBER && rows.size >= 3) {
+        if (isW10Mobile(uiMode) && !isPanel && page != Page.NUMBER && rows.size >= 3) {
             // Shared reference anchor in all styles, including optional
             // number rows and adjusted heights: use the actual junction.
             val rowIndex = rows.size - 2
@@ -1010,7 +1028,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                        y: Float, rowH: Float, grid: Boolean = false) {
         val gapDp = max(adjGapDp.toFloat(), modeKeyGapDp(uiMode) - 1f)
         val classicGap = if (archaeologyActive && grid && !isPanel)
-            contentW / GRID_UNITS * Archaeology.gapFraction(uiMode) else 0f
+            contentW / GRID_UNITS * Archaeology.gapFraction(uiMode, landscapeProfile()) else 0f
         val gapX = max(dp(gapDp), classicGap); val gapY = max(dp(gapDp + 1f), classicGap)
         fun wOf(def: KeyDef): Float = if (!adjSpaceWide) def.weight else when (def.code) {
             Layouts.SPACE -> def.weight + 1.6f
@@ -1076,7 +1094,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private fun displayLabel(def: KeyDef): String = when (def.code) {
         Layouts.SPACE -> if (page == Page.NUMBER) "space"
             else if (spaceCursorMode) "Cursor"
-            else if (archaeologyActive && uiMode != KbUiMode.LUMIA) "space"
+            else if (archaeologyActive && !isW10Mobile(uiMode)) "space"
             else (spaceLangLabel ?: "")
         Layouts.SHIFT, Layouts.BACK, Layouts.EMOJI, Layouts.ENTER -> ""
         else -> keyLabelCase(def.label, def.code, shiftMode,
@@ -1229,10 +1247,16 @@ class KeyboardView(ctx: Context) : View(ctx) {
         }
     }
 
-    /** Strip entries: word suggestions, then emoji slot entries. */
+    // Firmware asset bucket names establish that the original used display-specific
+    // resources. This is our own responsive approximation, not those resources.
+    private fun classicStripMetrics(): Archaeology.ClassicStripMetrics? =
+        if (archaeologyActive && Archaeology.firmwareReference(uiMode) != null)
+            Archaeology.classicStripMetrics(uiMode, contentW / density) else null
+
+    /** Keep matching emoji near the front of the visible strip. */
     private fun stripEntries(): List<String> {
         val emoji = emojiSuggestions.filterNot { it in suggestions }.distinct()
-        return if (suggestionArea().width() < dp(116f)) emoji + suggestions
+        return if (suggestionArea().width() < dp(2f * (classicStripMetrics()?.minCellDp ?: 58f))) emoji + suggestions
             else suggestions.take(1) + emoji + suggestions.drop(1)
     }
 
@@ -1240,20 +1264,23 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var stripWidthsKey: List<String> = emptyList()
     private var stripWidthsDensity: Float = 0f
     private var stripWidthsArea: Float = 0f
+    private var stripWidthsMetrics: Archaeology.ClassicStripMetrics? = null
     private fun stripEntryWidths(entries: List<String>): List<Float> {
         // Cached (1.1.11): measureText per entry ran every draw
         // and every strip touch. Same entries + density, reuse.
         val areaWidth = suggestionArea().width()
-        if (entries == stripWidthsKey && density == stripWidthsDensity && areaWidth == stripWidthsArea)
+        val metrics = classicStripMetrics()
+        if (entries == stripWidthsKey && density == stripWidthsDensity && areaWidth == stripWidthsArea && metrics == stripWidthsMetrics)
             return stripWidthsCache
-        textPaint.textSize = dp(16f)
+        textPaint.textSize = dp(metrics?.textDp ?: 16f)
         textPaint.typeface = Typeface.SANS_SERIF
         val widths = entries.mapIndexed { index, word ->
-            val natural = max(dp(58f), textPaint.measureText(word) + dp(30f))
+            val minCell = dp(metrics?.minCellDp ?: 58f)
+            val natural = max(minCell, textPaint.measureText(word) + dp(metrics?.paddingDp ?: 30f))
             if (index == 0 && entries.getOrNull(1)?.let { it in emojiSuggestions } == true)
-                natural.coerceAtMost(max(dp(58f), areaWidth - dp(58f))) else natural
+                natural.coerceAtMost(max(minCell, areaWidth - minCell)) else natural
         }
-        stripWidthsArea = areaWidth
+        stripWidthsArea = areaWidth; stripWidthsMetrics = metrics
         stripWidthsKey = entries; stripWidthsDensity = density
         stripWidthsCache = widths
         return widths
@@ -1350,7 +1377,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
 
         if (autofillActive) return // provider chips overlay the strip
         val chipPreview = clipChipPreview
-        if (chipPreview != null && revertWord == null) {
+        if (chipPreview != null && (clipChipScreenshot || revertWord == null)) {
             drawClipChip(canvas, pal, area, chipPreview)
             return
         }
@@ -1380,11 +1407,13 @@ class KeyboardView(ctx: Context) : View(ctx) {
         // scrolls with edge fade.
         var ex = area.left + centeredStripStart(
             area.width(), totalW, stripScroll)
+        val metrics = classicStripMetrics()
         entries.forEachIndexed { i, word ->
             val w = widths[i]
             if (ex + w >= area.left && ex <= area.right) {
                 val isEmoji = word in emojiSuggestions && word !in suggestions
-                textPaint.textSize = if (isEmoji) dp(20f) else dp(16f)
+                textPaint.textSize = if (isEmoji) dp(((metrics?.textDp ?: 16f) / 16f) * 20f)
+                    else dp(metrics?.textDp ?: 16f)
                 textPaint.color = when {
                     i == 0 && word.startsWith("CRONCH") -> effectiveAccent()
                     i == 0 && !isWpReplica() -> effectiveAccent()
@@ -1754,7 +1783,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     // drawn (1.1.7: they collided at center).
                     if (def.code == Layouts.SPACE &&
                         spaceMarkVisible(spaceLangLabel, spaceCursorMode,
-                            isWpReplica() && (!archaeologyActive || uiMode == KbUiMode.LUMIA))) {
+                            isWpReplica() && (!archaeologyActive || isW10Mobile(uiMode)))) {
                         // Small = mark at spacebar center, like the pics.
                         paint.color = pal.sub
                         canvas.drawRect(kr.rect.centerX() - dp(6f),
@@ -1784,7 +1813,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private fun drawNub(canvas: Canvas) {
         val r = dp(Adjust.nubRadiusDp(nubDragging, adjNubSizePct))
         val nubAlpha = Adjust.nubAlpha(adjNubOpacityPct)
-        val historicalNub = uiMode == KbUiMode.LUMIA
+        val historicalNub = isW10Mobile(uiMode)
         if (historicalNub) {
             val g = Archaeology.nubGeometry(contentW / GRID_UNITS, adjNubSizePct)
             val pal = palette()
@@ -3229,7 +3258,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         handler.removeCallbacks(stripFlingRunnable)
                         stripLastMoveX = x
                         stripLastMoveMs = System.currentTimeMillis()
-                        if (clipChipPreview != null && revertWord == null) {
+                        if (clipChipPreview != null && (clipChipScreenshot || revertWord == null)) {
                             val chip = clipChipRect(area)
                             pressedPanelBtn =
                                 if (x >= chip.right - dp(36f)) "CLIPCHIP_X"
@@ -3288,7 +3317,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 }
                 if (nubShown &&
                     (page == Page.ALPHA || page == Page.SYM || page == Page.SYM2) &&
-                    nubHit(x, y, nubCx, nubCy, if (uiMode == KbUiMode.LUMIA)
+                    nubHit(x, y, nubCx, nubCy, if (isW10Mobile(uiMode))
                         Archaeology.nubGeometry(contentW / GRID_UNITS, adjNubSizePct).grab
                         else dp(Adjust.nubGrabRadiusDp(adjNubSizePct)))) {
                     // Nub owns this touch from DOWN (1.1.4 P0):

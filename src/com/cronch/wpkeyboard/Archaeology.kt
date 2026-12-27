@@ -3,27 +3,115 @@ package com.cronch.wpkeyboard
 /** Default clean-room flat phone profiles; original modern/desktop behavior stays intact. */
 object Archaeology {
     fun active(mode: KbUiMode, style: KbStyle): Boolean =
-        style == KbStyle.WP && (isWp7Era(mode) || isWp8Era(mode) || mode == KbUiMode.LUMIA)
+        style == KbStyle.WP && (isWp7Era(mode) || isWp8Era(mode) || isW10Mobile(mode))
+
+    /**
+     * Actual selected stock firmware references. The asset name and display bucket
+     * are observed metadata, not extracted visual constants or proof of behavior.
+     * Older WP7.0/7.5 remain independent generation approximations. 1709
+     * is an inspected emulator reference, not a claim of exact stock hardware behavior.
+     */
+    data class FirmwareReference(val device: String, val os: String,
+                                 val suggestionAssetBucket: String?,
+                                 val architecture: String? = null,
+                                 val textInputFrameworkVersion: String? = null,
+                                 val crossVersionResourceDifference: Boolean = false,
+                                 val shared81ResourceEvidence: Boolean = false,
+                                 val inspectedSettingsLabels: Int? = null,
+                                 val componentEvidence: String? = null)
+    fun firmwareReference(mode: KbUiMode): FirmwareReference? = when (mode) {
+        KbUiMode.WP78 -> FirmwareReference("Lumia 900", "7.10.8858", null,
+            inspectedSettingsLabels = 107,
+            componentEvidence = "SuggestionsBar resource identifiers match the later family; exact visual dimensions are not established.")
+        KbUiMode.WP80 -> FirmwareReference("Lumia 520", "8.00.10211", "480×800",
+            inspectedSettingsLabels = 141,
+            componentEvidence = "Independent higher-resolution cross-check: Lumia 1020 WP8 GDR2 8.00.10328, 768×1280. Matching settings assets and US English dictionary; distinct suggestion-bar resource bucket. Do not infer key dimensions from resource byte sizes.")
+        KbUiMode.WP81 -> FirmwareReference("Lumia 930", "8.10.12397", "1080×1920",
+            shared81ResourceEvidence = true)
+        KbUiMode.WP81U2 -> FirmwareReference("Lumia 640", "8.10.15148", "720×1280",
+            shared81ResourceEvidence = true)
+        KbUiMode.W10M1511 -> FirmwareReference("Lumia 950", "10.0.10586 (1511)", "1440×2560",
+            architecture = "ARM", textInputFrameworkVersion = "10.0.10586.318",
+            crossVersionResourceDifference = true,
+            componentEvidence = "PRI semantic references include gesture, correction, cursor, emoji and suggestions; exact visual defaults are not established.")
+        KbUiMode.LUMIA -> FirmwareReference("Official Windows 10 Mobile emulator", "10.0.15254.1 (1709)", "1440×2560",
+            architecture = "x86", textInputFrameworkVersion = "10.0.15254.1",
+            crossVersionResourceDifference = true,
+            componentEvidence = "PRI semantic references include gesture, correction, cursor, emoji and suggestions; exact visual defaults are not established.")
+        else -> null
+    }
+
+    // Original responsive typography for historical suggestion strips. Scale
+    // against actual keyboard pitch, not proprietary constants or hardware DPI.
+    data class ClassicStripMetrics(val textDp: Float, val minCellDp: Float, val paddingDp: Float)
+    fun classicStripMetrics(mode: KbUiMode, widthDp: Float): ClassicStripMetrics {
+        val ref = firmwareReference(mode)
+        val scale = (widthDp / 360f).coerceIn(0.85f, 1.12f)
+        // WP7.8 uses the compact original text-only strip presentation; later
+        // modes retain the emoji and modern toolbar without fixed pixel widths.
+        val base = if (ref?.device == "Lumia 900") 15.5f else 16f
+        return ClassicStripMetrics(base * scale, 58f * scale, 30f * scale)
+    }
+
+    fun contextualPrediction(mode: KbUiMode, style: KbStyle): Boolean =
+        style != KbStyle.WP || (active(mode, style) && !isWp7Era(mode))
 
     fun shapeWriting(mode: KbUiMode): Boolean =
-        mode == KbUiMode.WP81 || mode == KbUiMode.WP81U2 || mode == KbUiMode.LUMIA
+        mode == KbUiMode.WP81 || mode == KbUiMode.WP81U2 || isW10Mobile(mode)
 
     fun contextualEmoji(mode: KbUiMode): Boolean = shapeWriting(mode)
 
     fun spaceMode(mode: KbUiMode, multi: Boolean, chosen: SpacebarMode): SpacebarMode =
-        if (mode == KbUiMode.LUMIA && multi) SpacebarMode.LANGUAGE else chosen
+        if (isW10Mobile(mode) && multi) SpacebarMode.LANGUAGE else chosen
 
-    fun gapFraction(mode: KbUiMode): Float = when {
+    fun isWp81Family(mode: KbUiMode): Boolean =
+        mode == KbUiMode.WP81 || mode == KbUiMode.WP81U2
+
+    // Microsoft WP8.1 published portrait (Add-word/Fractions) visual
+    // reference: 72px pitch, 62px face, 10px gap at 720px keyboard.
+    // Manufacturer landscape reference: 53px pitch, 49px face.
+    // U2 shares the 8.1 family approximation, not separately measured constants.
+    fun gapFraction(mode: KbUiMode, landscape: Boolean = false): Float = when {
         isWp7Era(mode) -> 0.085f
+        isWp81Family(mode) -> if (landscape) 4.5f / 53f else 10f / 72f
         isWp8Era(mode) -> 0.075f
         else -> 0.055f
+    }
+
+    /** Independent Android adaptation, not an undocumented Lumia layout constant.
+     * Width is actual usable keyboard width in dp (already accounts for one-hand mode).
+     * Preserve the familiar normal-width layout and limit vertical stretching. */
+    fun adaptiveClassicScale(widthDp: Float): Float =
+        if (!widthDp.isFinite() || widthDp <= 0f) 1f else (widthDp / 360f).coerceIn(0.85f, 1.12f)
+
+    fun referenceRowDp(mode: KbUiMode, widthDp: Float, landscape: Boolean, userBaseDp: Float): Float {
+        if (!widthDp.isFinite() || widthDp <= 0f) return userBaseDp
+        if (!isWp81Family(mode)) {
+            if (!(isWp7Era(mode) || isWp8Era(mode) || isW10Mobile(mode))) return userBaseDp
+            return if (landscape) userBaseDp.coerceAtMost(52f)
+                else userBaseDp * adaptiveClassicScale(widthDp)
+        }
+        val reference = if (landscape) (widthDp * 52f / 530f).coerceIn(32f, 52f)
+            else (widthDp * 110f / 720f).coerceIn(44f, 68f)
+        // Scale the reference by the existing Small/Normal/Large option.
+        // Accessibility lower bound and landcape cap are Android adaptations.
+        return (reference * userBaseDp / 56f).coerceIn(if (landscape) 32f else 40f,
+            if (landscape) 56f else 78f)
+    }
+
+    fun referenceStripDp(mode: KbUiMode, widthDp: Float, landscape: Boolean, userDp: Float): Float {
+        if (!widthDp.isFinite() || widthDp <= 0f || landscape || userDp != Adjust.STRIP_DEF.toFloat()) return userDp
+        val reference = if (isWp81Family(mode)) widthDp * 98f / 720f
+            else if (isWp7Era(mode) || isWp8Era(mode) || isW10Mobile(mode)) userDp * adaptiveClassicScale(widthDp)
+            else return userDp
+        return reference.coerceIn(Adjust.STRIP_MIN.toFloat(), Adjust.STRIP_MAX.toFloat())
     }
 
     /** Nominal proportions from guide diagrams and period screenshots, not stock constants. */
     fun bottom(lang: KbLanguage, mode: KbUiMode, multi: Boolean, email: Boolean,
                optionalComma: Boolean, symbols: Boolean = false): List<KeyDef> {
         val old = isWp7Era(mode)
-        val modern = mode == KbUiMode.LUMIA
+        val modern = isW10Mobile(mode)
         val row = ArrayList<KeyDef>()
         row += if (symbols) KeyDef("abc", Layouts.ABC, 1.5f) else KeyDef("&123", Layouts.SYM, 1.5f)
         val emoji = KeyDef("", Layouts.EMOJI, 1f)
@@ -59,9 +147,29 @@ object Archaeology {
                 comma: Boolean, second: Boolean): List<List<KeyDef>> {
         val original = if (second) Layouts.symbols2 else Layouts.symbols
         val rows = original.dropLast(1).mapIndexed { i, r ->
-            if (i == 2 && mode != KbUiMode.LUMIA && !second)
-                r.map { if (it.code == Layouts.SYM2) it.copy(label = "⇧") else it }
-            else r
+            when {
+                // Primary 8.1 reference shows pounds and backslash.
+                // Retain dollar and slash via the independent second page.
+                isWp81Family(mode) && !second && i == 0 ->
+                    r.map { if (it.code == "1") it.copy(longPress = "½⅓¼") else it }
+                isWp81Family(mode) && !second && i == 1 -> r.map {
+                    when (it.code) {
+                        "$" -> it.copy(label = "£", code = "£", longPress = "$€¥₹")
+                        "/" -> it.copy(label = "\\", code = "\\", longPress = "/|")
+                        else -> it
+                    }
+                }
+                isWp81Family(mode) && second -> r.map {
+                    when (it.code) {
+                        "£" -> it.copy(label = "$", code = "$", longPress = "£€¥₹")
+                        "\\" -> it.copy(label = "/", code = "/", longPress = "\\|")
+                        else -> it
+                    }
+                }
+                i == 2 && !isW10Mobile(mode) && !second && !isWp81Family(mode) ->
+                    r.map { if (it.code == Layouts.SYM2) it.copy(label = "⇧") else it }
+                else -> r
+            }
         }
         return rows + listOf(bottom(lang, mode, multi, email, comma, symbols = true))
     }
@@ -84,7 +192,26 @@ object Archaeology {
         "nice to" to listOf("meet", "see", "hear"),
         "it was" to listOf("great", "nice", "fun"),
         "talk to" to listOf("you", "me", "them"),
-        "looking" to listOf("forward", "for", "at")
+        "looking" to listOf("forward", "for", "at"),
+        "on the way" to listOf("home", "back", "there"),
+        "i am on my" to listOf("way", "phone", "break"),
+        "can you please" to listOf("send", "check", "help"),
+        "could you please" to listOf("let", "send", "check"),
+        "i would like to" to listOf("know", "see", "try"),
+        "i hope you have" to listOf("a", "fun", "time"),
+        "it is going to" to listOf("be", "work", "rain"),
+        "i will be there" to listOf("soon", "tomorrow", "later"),
+        "thank you for" to listOf("helping", "coming", "sharing"),
+        "how are" to listOf("you", "things", "they"),
+        "what do" to listOf("you", "we", "they"),
+        "would you" to listOf("like", "mind", "please"),
+        "can we" to listOf("meet", "talk", "go"),
+        "i need to" to listOf("go", "check", "work"),
+        "where are you" to listOf("now", "going", "from"),
+        "what do you" to listOf("think", "mean", "want"),
+        "i am going to" to listOf("go", "try", "work"),
+        "let me know" to listOf("if", "when", "how"),
+        "would you like" to listOf("to", "some", "a")
     )
 
     fun contextWords(mode: KbUiMode, lang: KbLanguage, before: String, prefix: String): List<String> {
@@ -92,9 +219,9 @@ object Archaeology {
         val prior = if (prefix.isEmpty()) before else if (before.endsWith(prefix, true))
             before.dropLast(prefix.length) else return emptyList()
         if (prior.lastOrNull()?.isWhitespace() != true) return emptyList()
-        val words = prior.trimEnd().lowercase().split(Regex("\\s+")).takeLast(2)
-        if (words.isEmpty() || words.any { w -> w.isEmpty() || !w.all { it.isLetter() } }) return emptyList()
-        return (contexts[words.joinToString(" ")].orEmpty() + contexts[words.last()].orEmpty())
+        val words = contextTail(prior, 4)
+        if (words.isEmpty()) return emptyList()
+        return (words.size downTo 1).flatMap { count -> contexts[words.takeLast(count).joinToString(" ")].orEmpty() }
             .distinct().filter { it.startsWith(prefix, true) && !it.equals(prefix, true) }.take(3)
     }
 
@@ -121,11 +248,25 @@ object Archaeology {
             .map { it[p.length] }.filter { it.isLetter() }.take(5).toSet()
     }
 
+    /** A small next-word cue for ambiguous first-letter touches only. */
+    fun initialTapHints(candidates: List<String>): Set<Char> = candidates.asSequence()
+        .mapNotNull { it.lowercase().firstOrNull() }.filter { it.isLetter() }.take(3).toSet()
+
     /** Conservative gap-only tie break; a direct hit on a visible key is never remapped. */
     fun gapScore(distanceSquared: Float, hinted: Boolean, unit: Float): Float =
-        (distanceSquared - if (hinted) (unit * 0.04f) * (unit * 0.04f) else 0f)
+        (distanceSquared - if (hinted) (unit * 0.06f) * (unit * 0.06f) else 0f)
 }
 
+
+/** Bound to the current sentence; no punctuation/newline crossing. */
+private val contextWhitespace = Regex("\\s+")
+private fun contextTail(prior: String, maxWords: Int): List<String> {
+    if (prior.lastOrNull()?.isWhitespace() != true ||
+        prior.lastOrNull() == '\n' || prior.lastOrNull() == '\r') return emptyList()
+    val sentence = prior.trimEnd().takeLastWhile { it !in ".!?;\n\r" }
+    return sentence.lowercase().split(contextWhitespace).takeLast(maxWords)
+        .takeLastWhile { it.isNotEmpty() && it.length <= 24 && it.all(Char::isLetter) }
+}
 
 /** Field-scoped contextual word ranking. Only dictionary-known letters are observed by the caller;
  * clear at editor/language change, when learning is disabled, and on input finish. */
@@ -136,9 +277,8 @@ class LocalContextRanker(private val maxContexts: Int = 128, private val maxCand
 
     private fun keys(prior: String): List<String> {
         if (prior.lastOrNull()?.isWhitespace() != true) return emptyList()
-        val words = prior.trimEnd().lowercase().split(Regex("\\s+")).takeLast(2)
-            .takeLastWhile { it.isNotEmpty() && it.length <= 24 && it.all(Char::isLetter) }
-        return if (words.size == 2) listOf(words.joinToString(" "), words.last()) else words
+        val words = contextTail(prior, 4)
+        return (words.size downTo 1).map { words.takeLast(it).joinToString(" ") }
     }
 
     private fun prior(before: String, prefix: String): String? =
@@ -148,7 +288,7 @@ class LocalContextRanker(private val maxContexts: Int = 128, private val maxCand
         val w = word.lowercase()
         if (w.isEmpty() || w.length > 24 || !w.all(Char::isLetter) || !allowed(w)) return
         val prev = prior(before.trimEnd(), word) ?: return
-        for (k in keys(prev)) {
+        for (k in keys(prev).asReversed()) {
             if (!k.split(' ').all(allowed)) continue
             val old = counts.remove(k) ?: linkedMapOf()
             if (w !in old && old.size >= maxCandidates) {

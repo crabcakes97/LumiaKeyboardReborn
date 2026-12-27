@@ -24,6 +24,7 @@ object Prefs {
     const val ONE_HAND = "one_hand" // 0 off, 1 left, 2 right
     const val LEARN = "learn_words"
     const val LEARNED = "learned_words"
+    const val LEARNED_RESET_EPOCH = "learned_reset_epoch"
     const val CLIP_HISTORY = "clip_history"
     const val RECENT_EMOJI = "recent_emoji"
     const val LONG_PRESS = "long_press" // 0 short, 1 normal, 2 long
@@ -339,8 +340,21 @@ object Prefs {
             .apply()
     }
     /** Learned words are kept per language; English keeps the old key. */
-    fun learnedKey(lang: KbLanguage): String =
-        if (lang == KbLanguage.EN) LEARNED else LEARNED + "_" + lang.code
+    fun learnedKey(lang: KbLanguage): String = learnedPreferenceKey(LEARNED, lang)
+
+    fun learnedResetEpoch(p: SharedPreferences): Long = p.getLong(LEARNED_RESET_EPOCH, 0L)
+
+    fun allLearnedCount(p: SharedPreferences): Int = KbLanguage.values().sumOf {
+        LearnedWords.decode(p.getString(learnedKey(it), null)).learnedCount
+    }
+
+    /** Clear all language dictionaries and notify the active IME in the same
+     * preferences transaction. Bundled dictionaries are never changed. */
+    fun clearLearnedWords(p: SharedPreferences) {
+        val editor = p.edit()
+        for (lang in KbLanguage.values()) editor.remove(learnedKey(lang))
+        editor.putLong(LEARNED_RESET_EPOCH, learnedResetEpoch(p) + 1L).apply()
+    }
 
     fun uiMode(p: SharedPreferences): KbUiMode =
         KbUiMode.fromId(p.getString(UI_MODE, KbUiMode.LUMIA.id))

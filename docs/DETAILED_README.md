@@ -18,7 +18,7 @@ version 1.1.14, versionCode 17, targetSdk 34:
 | Android | 4.0+ (minSdk 14) | 8+ (minSdk 26) |
 | Installs | alongside Modern, own settings | over 1.1.2, settings kept |
 | Typing, layouts, languages | yes | yes |
-| Dictionary | 25k English + 50k language packs | 2,000,000 English + 100k language packs |
+| Dictionary | 25k English + 50k language packs | 2,000,000 original English + 3,000,000 supplemental entries + 100k language packs |
 | Slang / tech / profanity lists | yes, gated | yes, gated |
 | Poultry Prediction Engine | yes | yes |
 | Cursor nub (hold or drag, arrows) | yes | yes |
@@ -350,7 +350,7 @@ you type them where the app supports it. Tap a suggestion to
 swap the word. Space keeps what you typed. Nothing is forced.
 
 Dictionary: exactly 2,000,000 English entries in Modern.
-Sources: FrequencyWords (MIT), AOSP LatinIME (Apache 2.0),
+Sources: FrequencyWords (MIT generator code, CC BY-SA 4.0 word-list content), AOSP LatinIME (Apache 2.0),
 SCOWL (permissive; copyright Kevin Atkinson, used with
 permission notice here), GeoNames place names (CC BY 4.0),
 plus morphology kept only when attested in real text counts.
@@ -382,7 +382,7 @@ Real thumbs will differ. Alternatives ride the strip.
 
 Modes, honest labels: Windows Phone 7.0, 7.5 Mango, 7.8
 (same keyboard as 7.5), 8.0, 8.1, 8.1 Update 2 (same keyboard
-as 8.1), Lumia Windows 10 Mobile 1709, Windows 8 Touch,
+as 8.1), Windows 10 Mobile 1511 and Lumia Windows 10 Mobile 1709 (separate research references, shared W10M rendering), Windows 8 Touch,
 Windows 8 Split, Full PC. The nub, mic, and one-hand are
 Windows 10 Mobile features, so only Lumia mode has the nub.
 Other modes move the cursor with spacebar drag and the edit
@@ -492,7 +492,7 @@ payment/SMS gated, archive.org has no RM-1104 FFU), so the study was
 public screenshots/docs only. Sounds are Android system keypress
 sounds, type is the Android system sans, icons are drawn in code,
 emoji render with the system emoji font. Dictionaries come from
-FrequencyWords (Hermit Dave, MIT License,
+FrequencyWords (Hermit Dave, MIT generator code, CC BY-SA 4.0 word-list content,
 https://github.com/hermitdave/FrequencyWords): Modern English is
 200,000 frequency-ordered words (the first 25,025 are the common
 tier and rank highest; the extended tier only surfaces on longer
@@ -888,7 +888,7 @@ words anytime in settings.
 Original code. whisper.cpp (MIT) and OpenAI Whisper models
 (MIT), converted to ggml by the whisper.cpp project. AndroidX
 Autofill 1.1.0 (Apache 2.0), Modern only. Dictionaries:
-FrequencyWords (MIT), AOSP LatinIME (Apache 2.0), SCOWL
+FrequencyWords (MIT generator code, CC BY-SA 4.0 word-list content), AOSP LatinIME (Apache 2.0), SCOWL
 (permissive; Kevin Atkinson), GeoNames (CC BY 4.0). Slang and
 tech lists are curated headwords written here. No Microsoft,
 Google, Urban Dictionary, or Webster code, text, fonts, or
@@ -937,3 +937,18 @@ show), drag for
 characters/lines, release ends cursor mode only. If the keyboard
 ever closes during cursor control, copy the keyboard log from
 About and send it; it names the event that ended input.
+
+## 1.1.21 supplemental lexicon (private source QA)
+
+The original two-million-entry Modern English core and frequency order,
+all other language packs and the Legacy edition are unchanged. The
+supplemental tier is an independently sourced, normalized-deduplicated
+list of attested English dictionary headwords, rare forms and geographical
+proper names. It is not three million everyday English words. It is
+memory-mapped on demand and only supplies bounded manual prefix
+completions when earlier suggestions do not fill the strip. It is
+excluded from the original swipe and correction candidate pools.
+Exact counts, classification, licenses, source hashes and packed sizes
+are in SUPPLEMENTAL-LEXICON-AUDIT.json and the accompanying attribution.
+The final signed Modern APK is subject to a strict 450,000,000-byte cap.
+No APK has been built at this source-only checkpoint.

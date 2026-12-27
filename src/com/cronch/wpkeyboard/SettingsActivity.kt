@@ -236,6 +236,7 @@ class SettingsActivity : Activity() {
 
     private var screenshotAccessStatus: TextView? = null
     private var screenshotAccessButton: TextView? = null
+    private var screenshotAppSettingsButton: TextView? = null
     private fun refreshScreenshotPermission() {
         val full = Build.VERSION.SDK_INT < 23 || checkSelfPermission(
             if (Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_IMAGES
@@ -250,6 +251,7 @@ class SettingsActivity : Activity() {
             else -> "Photo access is off. Enable it for automatic screenshot paste."
         }
         screenshotAccessButton?.visibility = if (full) View.GONE else View.VISIBLE
+        screenshotAppSettingsButton?.visibility = if (full) View.GONE else View.VISIBLE
     }
 
     override fun onResume() {
@@ -375,6 +377,8 @@ class SettingsActivity : Activity() {
             hint = "Tap here and type"
             styleTestField(this)
             textSize = 17f
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
             typeface = regular
             minLines = 4
             maxLines = 4
@@ -540,7 +544,23 @@ class SettingsActivity : Activity() {
             if (nubVisibleInMode(curMode)) ""
             else " No nub in this mode. Hold space and slide, " +
                 "or use the edit panel, to move the cursor."))
-        root.addView(bodyText("Flat Windows Phone modes use their historical key layouts and typing behavior by default. All CRONCH toolbars remain."))
+        Archaeology.firmwareReference(curMode)?.let { ref ->
+            root.addView(bodyText("Research reference: " + ref.device + " · " +
+                ref.os + (ref.architecture?.let { " · " + it } ?: "") +
+                (ref.textInputFrameworkVersion?.let { " · TextInputFramework " + it } ?: "") +
+                (ref.suggestionAssetBucket?.let { " · " + it + " suggestion-bar assets" } ?: "") +
+                ". Layout remains independently drawn, not a pixel-identical stock keyboard."))
+            if (ref.crossVersionResourceDifference) {
+                root.addView(bodyText("Compared W10M resource payloads differ between the ARM 1511 phone and x86 1709 emulator. Exact visible differences are not established; independent keyboard rendering remains shared."))
+            }
+            if (ref.shared81ResourceEvidence)
+                root.addView(bodyText("Compared 8.1 and Update 2 style, suggestion-bar and candidate-model payloads match; items/data tables differ. Shared 8.1-family rendering remains an independent approximation."))
+            ref.inspectedSettingsLabels?.let { count ->
+                root.addView(bodyText("$count keyboard settings labels inspected: suggestions, correction, capitalization, double-space punctuation, personal dictionary/reset, layout, spacing and privacy. These controls are independently implemented in Typing and Adjust; no exact stock geometry is inferred."))
+            }
+            ref.componentEvidence?.let { root.addView(bodyText(it)) }
+        }
+        root.addView(bodyText("Flat Windows Phone modes use independently recreated era-specific layouts. The two Windows 10 Mobile versions share rendering unless verified differences warrant changes. All CRONCH toolbars remain."))
         root.addView(settingRow("Classic comma key",
             "Show comma in WP8 modes when multiple languages are installed. Always available in symbols.",
             Prefs.ARCHAEOLOGY_COMMA, false) { refreshPreview() })
@@ -728,7 +748,7 @@ class SettingsActivity : Activity() {
             Prefs.LIVE_TRANSLATE, false))
         root.addView(section("Accessibility"))
         root.addView(settingRow("Read words aloud",
-            "Speaks each word you pick. Off unless you turn it on.",
+            "Speaks each word you pick using an installed offline voice on Android 5+. Off by default.",
             Prefs.TTS_READBACK, false))
         root.addView(bodyText(
             "High Contrast is in Theme above. Key text size " +
@@ -1194,7 +1214,7 @@ class SettingsActivity : Activity() {
             "Fresh copy shows in the strip for a few seconds",
             Prefs.CLIP_SUGGESTIONS, true))
         root.addView(settingRow("Screenshot paste",
-            "A fresh screenshot shows in the strip. Tap to paste it.",
+            "A fresh screenshot shows in the strip with full photo access and clipboard history enabled. Tap to paste it. If access is limited, use Gallery in the clipboard panel.",
             Prefs.SCREENSHOT_CHIP, true))
         val shotPerm = if (Build.VERSION.SDK_INT >= 33)
             android.Manifest.permission.READ_MEDIA_IMAGES
@@ -1208,6 +1228,14 @@ class SettingsActivity : Activity() {
         }
         root.addView(screenshotAccessStatus)
         root.addView(screenshotAccessButton)
+        screenshotAppSettingsButton = flatButton("Open Android app permissions") {
+            try {
+                startActivity(android.content.Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + packageName)))
+            } catch (_: Exception) { /* permission request remains available */ }
+        }
+        root.addView(screenshotAppSettingsButton)
         refreshScreenshotPermission()
         if (Edition.MODERN) {
             root.addView(settingRow("Autofill suggestions",
@@ -1229,12 +1257,17 @@ class SettingsActivity : Activity() {
         root.addView(section("Learned words"))
         root.addView(settingRow("Learn words", "Saved on this phone only",
             Prefs.LEARN, true))
-        val learnedCount = LearnedWords.decode(
-            prefs.getString(Prefs.LEARNED, null)).learnedCount
-        root.addView(bodyText("$learnedCount learned. Hold a suggestion to add it."))
-        root.addView(flatButton("Clear learned words") {
-            prefs.edit().remove(Prefs.LEARNED).apply()
-            recreateWithPage(3)
+        val learnedCount = Prefs.allLearnedCount(prefs)
+        root.addView(bodyText("$learnedCount learned across all languages. Hold a suggestion to add it."))
+        root.addView(flatButton("Clear all learned words") {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Clear personal dictionary?")
+                .setMessage("Remove learned words and local context from every language. Built-in dictionaries are kept.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Clear") { _, _ ->
+                    Prefs.clearLearnedWords(prefs)
+                    recreateWithPage(3)
+                }.show()
         })
 
         root.addView(section("Clipboard"))
@@ -1304,7 +1337,7 @@ class SettingsActivity : Activity() {
             val engines = listOf(
                 VoiceEnginePref.AUTO to "Auto",
                 VoiceEnginePref.WHISPER to "Whisper",
-                VoiceEnginePref.ANDROID to "Android")
+                VoiceEnginePref.ANDROID to "Android on-device")
             root.addView(radioList(engines.map { it.second },
                 engines.indexOfFirst { it.first == Prefs.voiceEngine(prefs) }
                     .coerceAtLeast(0)) { i ->
@@ -1322,42 +1355,10 @@ class SettingsActivity : Activity() {
                 prefs.edit().putString(Prefs.VOICE_MODEL, models[i].id).apply()
                 recreateWithPage(3)
             })
-            if (!model.bundled) {
-                val present = VoiceModelsStore.presentFile(this, model) != null
-                if (present) {
-                    root.addView(flatButton("Delete downloaded model") {
-                        VoiceModelsStore.delete(this, model)
-                        recreateWithPage(3)
-                    })
-                } else {
-                    val status = bodyText("")
-                    root.addView(flatButton(
-                        "Download ${formatBytes(model.sizeBytes)}") {
-                        status.text = "Downloading… 0%"
-                        Thread {
-                            val ok = VoiceModelsStore.download(this, model) { pct ->
-                                runOnUiThread {
-                                    status.text = if (pct < 0)
-                                        "Download failed. Check connection."
-                                    else "Downloading… $pct%"
-                                }
-                            }
-                            runOnUiThread {
-                                if (ok) recreateWithPage(3)
-                                else status.text =
-                                    "Download failed. Nothing was kept."
-                            }
-                        }.start()
-                    })
-                    root.addView(status)
-                    root.addView(bodyText(
-                        "Only downloads when you tap. Checked by SHA-256."))
-                }
-            }
         } else {
             root.addView(section("Voice"))
             root.addView(bodyText(
-                "Legacy uses Android voice typing. Whisper is in Modern."))
+                "Legacy uses installed on-device Android speech on Android 12 or newer, when available. No cloud fallback. Whisper is in Modern."))
         }
         return root
     }
@@ -1390,11 +1391,11 @@ class SettingsActivity : Activity() {
             "Original code. No Microsoft code or assets."))
         root.addView(section("Privacy"))
         root.addView(bodyText(
-            "Clipboard and learned words stay on this phone. " +
+            "Clipboard and learned words stay on this phone. Personal learning is disabled in protected fields and when an app requests no personalized learning. " +
             "Voice audio is processed on this phone and not saved. " +
             "Autofill suggestions come from your provider; credentials " +
-            "never pass through this keyboard. The only network use " +
-            "is a model download you tap yourself."))
+            "never pass through this keyboard. Neither edition requests internet access. " +
+            "System speech is on-device only; app cloud backup is disabled."))
         root.addView(section("Keyboard log"))
         root.addView(bodyText(
             "Events only, tagged by part: cursor, swipe, voice, " +
@@ -1468,9 +1469,8 @@ class SettingsActivity : Activity() {
             "GeoNames place names (CC BY 4.0)."))
         root.addView(section("Roadmap"))
         root.addView(bodyText(
-            "GIF support later. Offline translate models later, " +
-            "download per language pair. Medium voice model as " +
-            "an optional download later."))
+            "GIF support later. Offline translation and additional voice models " +
+            "may be bundled in future editions; no in-app network downloads."))
         root.addView(TextView(this).apply {
             text = "Made with love by crabcakes97"
             textSize = 16f; typeface = light

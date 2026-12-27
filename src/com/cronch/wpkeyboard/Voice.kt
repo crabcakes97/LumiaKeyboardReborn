@@ -2,15 +2,12 @@ package com.cronch.wpkeyboard
 
 import android.content.Context
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 
 /**
  * Whisper voice: FOSS whisper.cpp (MIT) on-device. Multilingual base
- * model is bundled in the APK so voice works offline out of the
- * box; tiny is an optional smaller download from the official
- * HuggingFace whisper.cpp repo, only when Kyle taps Download.
+ * models are bundled in the APK so voice works offline out of the
+ * box; no runtime model downloads.
  * Audio is processed on this phone and never saved or sent.
  */
 object WhisperNative {
@@ -115,8 +112,8 @@ object VoiceModelsStore {
             return EnsureResult(it, null)
         }
         if (!model.bundled) {
-            Diag.log(ctx, "voice model missing ${model.id} not downloaded")
-            return EnsureResult(null, "not_downloaded")
+            Diag.log(ctx, "voice model missing ${model.id} not bundled")
+            return EnsureResult(null, "not_bundled")
         }
         if (!bundledVerified(ctx, model)) {
             Diag.log(ctx, "voice model bundled asset missing ${model.fileName}")
@@ -171,9 +168,9 @@ object VoiceModelsStore {
         "low_storage" ->
             "Not enough free space to prepare the voice model. Free about 70 MB and retry."
         "bundled_missing" -> voiceModelMessage(VoiceModelState.BUNDLED_MISSING)
-        "not_downloaded" ->
+        "not_bundled" ->
             voiceModelMessage(VoiceModelState.TINY_NOT_DOWNLOADED)
-        else -> "Voice model could not be prepared. Retry, or pick Android voice in Typing settings."
+        else -> "Voice model could not be prepared. Retry or choose installed on-device Android speech."
     }
 
     fun sha256(file: File): String {
@@ -187,51 +184,6 @@ object VoiceModelsStore {
             }
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    /**
-     * Download a model with progress (0..100, -1 on error). Verifies
-     * size + SHA-256 before keeping it. Background thread only.
-     * This is the app's only network use, and only on Kyle's tap.
-     */
-    fun download(
-        ctx: Context, model: VoiceModel, onProgress: (Int) -> Unit
-    ): Boolean {
-        val tmp = File(dir(ctx), model.fileName + ".tmp")
-        return try {
-            val conn = URL(model.url).openConnection() as HttpURLConnection
-            conn.connectTimeout = 20_000
-            conn.readTimeout = 60_000
-            conn.instanceFollowRedirects = true
-            if (conn.responseCode !in 200..299) return false
-            conn.inputStream.use { input ->
-                tmp.outputStream().use { output ->
-                    val buf = ByteArray(64 * 1024)
-                    var done = 0L
-                    var lastPct = -1
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        output.write(buf, 0, n)
-                        done += n
-                        val pct = (done * 100 / model.sizeBytes).toInt()
-                            .coerceIn(0, 100)
-                        if (pct != lastPct) { lastPct = pct; onProgress(pct) }
-                    }
-                }
-            }
-            if (tmp.length() != model.sizeBytes || sha256(tmp) != model.sha256) {
-                tmp.delete(); onProgress(-1); return false
-            }
-            val out = fileFor(ctx, model)
-            if (out.exists()) out.delete()
-            val ok = tmp.renameTo(out)
-            if (!ok) tmp.delete()
-            onProgress(if (ok) 100 else -1)
-            ok
-        } catch (_: Exception) {
-            tmp.delete(); onProgress(-1); false
-        }
     }
 
     fun delete(ctx: Context, model: VoiceModel) {

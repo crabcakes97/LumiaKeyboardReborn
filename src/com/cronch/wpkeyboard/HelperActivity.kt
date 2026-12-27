@@ -8,6 +8,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
+import android.speech.RecognitionListener
+import android.speech.SpeechRecognizer
+import android.app.AlertDialog
 import android.widget.Toast
 
 /** Bridge from the IME service to helper-activity results. */
@@ -21,7 +24,7 @@ object HelperBridge {
 
 /**
  * Transparent helper for things an IME cannot do directly:
- * voice dictation (RecognizerIntent + RECORD_AUDIO permission) and
+ * on-device voice dictation (SpeechRecognizer + RECORD_AUDIO permission) and
  * gallery image picking (photo picker with fallback). No UI of its own.
  */
 class HelperActivity : Activity() {
@@ -31,7 +34,6 @@ class HelperActivity : Activity() {
         const val MODE_VOICE = "voice"
         const val MODE_GALLERY = "gallery"
         const val MODE_MIC = "mic"
-        private const val REQ_VOICE = 41
         private const val REQ_GALLERY = 42
         private const val REQ_MIC_PERMISSION = 43
     }
@@ -97,20 +99,65 @@ class HelperActivity : Activity() {
         }
     }
 
+    private var offlineRecognizer: SpeechRecognizer? = null
+    private var offlineVoiceDialog: AlertDialog? = null
+    private var voiceFinished = false
+
+    private fun endOfflineVoice(text: String?, error: String?) {
+        if (voiceFinished) return
+        voiceFinished = true
+        if (!text.isNullOrBlank()) HelperBridge.onVoiceText?.invoke(text)
+        else if (error != null) {
+            HelperBridge.onVoiceError?.invoke(error); toast(error)
+        }
+        offlineVoiceDialog?.dismiss(); offlineVoiceDialog = null
+        offlineRecognizer?.destroy(); offlineRecognizer = null
+        finish()
+    }
+
     private fun launchRecognizer() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "speak now")
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        // A PREFER_OFFLINE intent alone is only a hint on Android; never
+        // use an unrestricted recognizer that could send audio off-device.
+        if (Build.VERSION.SDK_INT < 31 ||
+            !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+            endOfflineVoice(null, "On-device Android speech unavailable. Use Modern Whisper.")
+            return
         }
         try {
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQ_VOICE)
-        } catch (e: Exception) {
-            HelperBridge.onVoiceError?.invoke("no speech recognizer on this phone")
-            toast("no speech recognizer on this phone")
-            finish()
+            val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            offlineRecognizer = recognizer
+            val dialog = AlertDialog.Builder(this)
+                .setTitle("Offline voice typing")
+                .setMessage("Speak now. No cloud transcription.")
+                .setNegativeButton("Cancel") { _, _ -> endOfflineVoice(null, null) }
+                .setOnCancelListener { endOfflineVoice(null, null) }
+                .create()
+            offlineVoiceDialog = dialog
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onError(error: Int) {
+                    endOfflineVoice(null, "Offline speech unavailable or not installed. Use Modern Whisper.")
+                }
+                override fun onResults(results: Bundle?) {
+                    endOfflineVoice(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull(), null)
+                }
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            dialog.show()
+            val request = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            }
+            recognizer.startListening(request)
+        } catch (_: Exception) {
+            endOfflineVoice(null, "On-device Android speech unavailable. Use Modern Whisper.")
         }
     }
 
@@ -145,17 +192,6 @@ class HelperActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
-            REQ_VOICE -> {
-                val text = if (resultCode == RESULT_OK) {
-                    data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                        ?.firstOrNull()
-                } else null
-                if (!text.isNullOrBlank()) HelperBridge.onVoiceText?.invoke(text)
-                else if (resultCode != RESULT_CANCELED) {
-                    HelperBridge.onVoiceError?.invoke("did not catch that")
-                    toast("did not catch that")
-                }
-            }
             REQ_GALLERY -> {
                 val uri = if (resultCode == RESULT_OK) data?.data else null
                 if (uri != null) {
@@ -175,6 +211,8 @@ class HelperActivity : Activity() {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     override fun onDestroy() {
+        offlineVoiceDialog?.dismiss(); offlineVoiceDialog = null
+        offlineRecognizer?.destroy(); offlineRecognizer = null
         ScreenshotMark.unregister(this, screenshotMark)
         screenshotMark = null
         super.onDestroy()

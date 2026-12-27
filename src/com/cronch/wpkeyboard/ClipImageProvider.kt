@@ -3,6 +3,8 @@ package com.cronch.wpkeyboard
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
+import android.database.MatrixCursor
+import android.provider.OpenableColumns
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import java.io.File
@@ -52,7 +54,23 @@ class ClipImageProvider : ContentProvider() {
     override fun query(
         uri: Uri, projection: Array<out String>?, selection: String?,
         selectionArgs: Array<out String>?, sortOrder: String?
-    ): Cursor? = null
+    ): Cursor? {
+        // Receivers commonly query openable metadata before accepting an
+        // image. Report only metadata about the explicitly granted file;
+        // never expose the private storage path or enumerate history.
+        val file = fileFor(uri)
+        if (!file.isFile) return null
+        val cols = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+        val row = cols.map { column ->
+            when (column) {
+                OpenableColumns.DISPLAY_NAME -> file.name
+                OpenableColumns.SIZE -> file.length()
+                "mime_type" -> getType(uri)
+                else -> null
+            }
+        }
+        return MatrixCursor(cols).apply { addRow(row) }
+    }
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0

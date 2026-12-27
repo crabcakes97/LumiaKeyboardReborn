@@ -74,6 +74,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private var inlineScroll: HorizontalScrollView? = null
     private val chipExpiry = Runnable { updateClipChipUi() }
     private var learned = LearnedWords()
+    private var learnedReset = LearnedResetTracker()
     private var clipHistory = ClipboardHistory()
     private var imageHistory = ImageHistory()
     private val thumbCache = LruCache<String, Bitmap>(12)
@@ -84,7 +85,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private var fieldAllowsSuggestions = true
     private var fieldAllowsAutocap = true
-    private var passwordField = false
+    @Volatile private var passwordField = false
     private var enterAction = EditorInfo.IME_ACTION_NONE
     private var multiline = false
     private var editorMimeTypes: Array<String>? = null
@@ -138,7 +139,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
     }
     private val restoreCheck = Runnable { runRestoreCheck() }
-    private var currentEditorKey: String? = null
+    @Volatile private var currentEditorKey: String? = null
     private var editorKeyAtHide: String? = null
 
     /**
@@ -232,12 +233,19 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private val livePrefsRefresh = Runnable {
         applyPrefs(); view?.invalidate(); updateSuggestions(); updateClipChipUi()
+        if (visibilityGuard.visible) startScreenshotPolling()
     }
     private val livePrefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == Prefs.LEARNED_RESET_EPOCH) {
+            mainHandler.post {
+                refreshLearnedReset(Prefs.get(this))
+                if (visibilityGuard.inputActive) updateSuggestions()
+            }
+        }
         if (key in setOf(Prefs.THEME, Prefs.STYLE, Prefs.UI_MODE, Prefs.ACCENT,
             Prefs.ACCENT_CUSTOM, Prefs.GRADIENT_ACCENT, Prefs.GRADIENT_PAIR,
             Prefs.CRONCH_MODE, Prefs.ONE_HAND, Prefs.SWIPE_TYPING,
-            Prefs.CLIP_SUGGESTIONS, Prefs.SCREENSHOT_CHIP)) {
+            Prefs.CLIP_SUGGESTIONS, Prefs.SCREENSHOT_CHIP, Prefs.CLIP_HISTORY_ON)) {
             mainHandler.removeCallbacks(livePrefsRefresh)
             mainHandler.post(livePrefsRefresh)
         }
@@ -258,6 +266,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         Prefs.ensureVoiceModelMigration(p)
         Prefs.autocorrectMode(p) // one-time migration to suggest only
         activeLang = Prefs.activeLanguage(p)
+        learnedReset = LearnedResetTracker(Prefs.learnedResetEpoch(p))
         learned = LearnedWords.decode(
             p.getString(Prefs.learnedKey(activeLang), null))
         clipHistory = ClipboardHistory.decode(p.getString(Prefs.CLIP_HISTORY, null))
@@ -338,12 +347,30 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 // blob extended tier (2M English, 50k packs).
                 // Language packs rank everyday words lower
                 // (fr bonjour ~49k): wider swipe head there.
+                // Map the separate supplemental assets on the dictionary
+                // loader thread. A malformed or missing optional asset leaves
+                // the original dictionary usable, with a diagnostic.
+                val supplemental = if (Edition.MODERN &&
+                    lang == KbLanguage.EN) try {
+                    fun mapAsset(name: String): java.nio.ByteBuffer {
+                        val fd = assets.openFd(name)
+                        val start = fd.startOffset
+                        val length = fd.length
+                        return fd.createInputStream().use { stream ->
+                            stream.channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY,
+                                start, length)
+                        }
+                    }
+                    SupplementalLexicon.fromBuffers(
+                        mapAsset("supplemental_blob.lxs"),
+                        mapAsset("supplemental_offsets.lxs"))
+                } catch (_: Exception) { null } else null
                 val list = WordList(words, WordList.FREQ_TIER,
                     if (lang == KbLanguage.EN) WordList.FREQ_TIER
-                    else 60_000, prebuilt)
+                    else 60_000, prebuilt, supplemental)
                 Diag.log(this, "DICT", "loaded lang=" + lang.name +
                     " words=" + list.size + " prebuilt=" +
-                    (prebuilt != null) + " ms=" +
+                    (prebuilt != null) + " supplemental=" + list.supplementalSize + " ms=" +
                     (System.currentTimeMillis() - t0))
                 synchronized(wordLists) { wordLists[lang] = list }
                 if (lang == KbLanguage.EN) wordList = list
@@ -360,14 +387,29 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         synchronized(wordLists) { wordLists[activeLang] }
             ?: if (activeLang == KbLanguage.EN) wordList else null
 
+    private fun refreshLearnedReset(p: android.content.SharedPreferences): Boolean {
+        if (!learnedReset.consume(Prefs.learnedResetEpoch(p))) return false
+        learned = LearnedWords.decode(p.getString(Prefs.learnedKey(activeLang), null))
+        sessionContext.clear()
+        lastAutoFix = null
+        lastSwipeWord = null; lastSwipeAlternatives = emptyList()
+        view?.revertWord = null
+        view?.nextTapHints = emptySet()
+        return true
+    }
+
     private fun saveLearned() {
-        Prefs.get(this).edit()
-            .putString(Prefs.learnedKey(activeLang), learned.encode()).apply()
+        val p = Prefs.get(this)
+        // A clear performed in Settings must not be undone by switching
+        // language or saving an old in-memory dictionary afterward.
+        if (refreshLearnedReset(p)) return
+        p.edit().putString(Prefs.learnedKey(activeLang), learned.encode()).apply()
     }
 
     /** Switch active language: layout, dictionary, learned, voice. */
     private fun setLanguage(lang: KbLanguage) {
         if (lang == activeLang) return
+        lastSpaceMs = 0L
         sessionContext.clear()
         saveLearned()
         activeLang = lang
@@ -436,6 +478,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        screenshotEpoch.incrementAndGet()
+        if (!restarting || !cursorDragActive) verticalDragGate.reset()
         val inputType = info?.inputType ?: InputType.TYPE_CLASS_TEXT
         val cls = inputType and InputType.TYPE_MASK_CLASS
         val variation = inputType and InputType.TYPE_MASK_VARIATION
@@ -473,6 +517,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val sameEditorAsHide = editorKey == editorKeyAtHide
         val sameEditor = restarting || sameEditorAsHide ||
             editorKey == currentEditorKey
+        if (!sameEditor) lastSpaceMs = 0L
+        if (editorKey != currentEditorKey || !restarting) lastKnownSelStart = info?.initialSelStart ?: -1
         currentEditorKey = editorKey
         // Same field restart / transient hide: keep the page the
         // user picked (letters from a numeric pad included). New
@@ -520,7 +566,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         applyPrefs()
         registerClipListener()
         captureCurrentClip(showChipIfNew = true)
-        checkRecentScreenshot()
+        if (visibilityGuard.visible) startScreenshotPolling()
         refreshClipboardUi()
         updateClipChipUi()
         updateAutoCap()
@@ -539,6 +585,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         pendingPage = Page.valueOf(preservedPanelName(view?.page?.name))
         if (finishingInput) {
             visibilityGuard.onInputFinished()
+            screenshotEpoch.incrementAndGet()
             cancelRestoreChecks()
             cancelScreenshotChecks()
             unregisterClipListener()
@@ -564,6 +611,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         editorKeyAtHide = currentEditorKey
         val now = System.currentTimeMillis()
         val decision = visibilityGuard.onHidden(now)
+        mainHandler.removeCallbacks(screenshotPoll)
         Diag.log(this, "onWindowHidden decision=$decision" +
             " signal=${visibilityGuard.lastSignal}" +
             " inputActive=${visibilityGuard.inputActive}" +
@@ -587,6 +635,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         sessionContext.clear(); contextLearningAllowed = false
         Diag.log(this, "onFinishInput")
         visibilityGuard.onInputFinished()
+        screenshotEpoch.incrementAndGet()
         cancelRestoreChecks()
         cancelScreenshotChecks()
         unregisterClipListener()
@@ -596,6 +645,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     override fun onWindowShown() {
         Diag.log(this, "onWindowShown page=${view?.page}")
         visibilityGuard.onShown()
+        startScreenshotPolling()
         cancelRestoreChecks()
         attachWindowFocusListener()
         super.onWindowShown()
@@ -620,7 +670,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         sessionContext.clear(); contextLearningAllowed = false
         Diag.log(this, "onUnbindInput")
         visibilityGuard.onInputFinished()
+        screenshotEpoch.incrementAndGet()
         cancelRestoreChecks()
+        cancelScreenshotChecks()
         unregisterClipListener()
         super.onUnbindInput()
     }
@@ -695,6 +747,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     override fun onDestroy() {
         Prefs.get(this).unregisterOnSharedPreferenceChangeListener(livePrefsListener)
         mainHandler.removeCallbacks(livePrefsRefresh)
+        try { tts?.shutdown() } catch (_: Exception) { }
+        tts = null; ttsReady = false
         try { soundPool?.release() } catch (_: Exception) { }
         soundPool = null; soundsReady = false
         Diag.log(this, "IME", "service destroy pid=" +
@@ -761,16 +815,42 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
      */
     private val screenshotCheckInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
     private val screenshotCheckPending = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val screenshotEpoch = java.util.concurrent.atomic.AtomicLong(0L)
+    // MediaStore notifications aren't guaranteed for OEM screenshot providers.
+    // Poll only while the user is actively looking at this keyboard, on a
+    // background thread; cancel immediately on hide/finish and never poll
+    // password fields or without the user-granted photo/history settings.
+    private val screenshotPoll = object : Runnable {
+        override fun run() {
+            if (!visibilityGuard.visible || !visibilityGuard.inputActive || !screenshotEnabled()) return
+            checkRecentScreenshot()
+            mainHandler.postDelayed(this, 3000L)
+        }
+    }
+    private fun startScreenshotPolling() {
+        mainHandler.removeCallbacks(screenshotPoll)
+        if (!visibilityGuard.visible || !visibilityGuard.inputActive || passwordField) return
+        val p = Prefs.get(this)
+        if (!Prefs.screenshotChip(p)) return
+        when {
+            !Prefs.clipHistoryOn(p) -> logScreenshotStatus("clipboard history disabled")
+            !screenshotPermissionGranted() -> logScreenshotStatus("full photo permission unavailable")
+            else -> mainHandler.post(screenshotPoll)
+        }
+    }
     private val screenshotRetries = ArrayList<Runnable>()
     private fun cancelScreenshotChecks() {
+        mainHandler.removeCallbacks(screenshotPoll)
         screenshotRetries.forEach { mainHandler.removeCallbacks(it) }
         screenshotRetries.clear()
     }
     private fun scheduleScreenshotChecks() {
-        cancelScreenshotChecks()
+        // Reset short retry burst without stopping visible-editor polling.
+        screenshotRetries.forEach { mainHandler.removeCallbacks(it) }
+        screenshotRetries.clear()
         if (!screenshotEnabled()) return
         val editor = currentEditorKey
-        for (delay in listOf(0L, 350L, 1200L, 2500L)) {
+        for (delay in listOf(0L, 350L, 1200L, 2500L, 5000L)) {
             val task = Runnable {
                 if (editor == currentEditorKey && visibilityGuard.inputActive &&
                     (visibilityGuard.visible || visibilityGuard.hiddenForMs(System.currentTimeMillis()) in 0..8_000L))
@@ -788,78 +868,103 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun checkRecentScreenshot() {
-        if (!screenshotEnabled() || view == null) return
+        if (!screenshotEnabled() || view == null || view?.autofillActive == true ||
+            !visibilityGuard.inputActive || !visibilityGuard.visible) return
         if (!screenshotCheckInFlight.compareAndSet(false, true)) {
             screenshotCheckPending.set(true); return
         }
+        val epoch = screenshotEpoch.get()
         Thread {
             try {
-                val uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                val cols = arrayOf(MediaStore.Images.Media._ID,
-                    MediaStore.Images.Media.DATE_ADDED,
-                    MediaStore.Images.Media.MIME_TYPE,
-                    MediaStore.Images.Media.DISPLAY_NAME,
-                    MediaStore.Images.Media.DATE_TAKEN) +
-                    if (Build.VERSION.SDK_INT >= 29)
-                        arrayOf(MediaStore.Images.Media.RELATIVE_PATH, MediaStore.Images.Media.VOLUME_NAME)
-                    else arrayOf(MediaStore.Images.Media.DATA)
-                val now = System.currentTimeMillis()
-                val recent = ArrayList<ScreenshotCandidate>()
-                val cutoff = now - 60_000L
-                val basicCols = arrayOf(MediaStore.Images.Media._ID,
-                    MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.MIME_TYPE,
-                    MediaStore.Images.Media.DISPLAY_NAME,
-                    if (Build.VERSION.SDK_INT >= 29) MediaStore.Images.Media.RELATIVE_PATH
-                    else MediaStore.Images.Media.DATA)
-                // Muse's original compatibility path, without vendor-sensitive query filters.
-                try {
-                    contentResolver.query(uri, basicCols, null, null,
-                        MediaStore.Images.Media.DATE_ADDED + " DESC")?.use { c ->
-                        while (recent.size < 64 && c.moveToNext()) {
-                            recent.add(ScreenshotCandidate(c.getLong(0), c.getLong(1),
-                                c.getString(2) ?: "image/png", c.getString(3), c.getString(4)))
+                val external = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                val locations = mutableListOf<Pair<Uri, String?>>()
+                if (Build.VERSION.SDK_INT >= 29) {
+                    try {
+                        for (volume in MediaStore.getExternalVolumeNames(this)) {
+                            locations.add(MediaStore.Images.Media.getContentUri(volume) to volume)
                         }
-                    }
-                } catch (_: Exception) { }
-                if (newestScreenshotCandidate(recent, now, lastScreenshotChipId, lastScreenshotVolume) == null) {
-                    recent.clear()
-                contentResolver.query(uri, cols,
-                    "(" + MediaStore.Images.Media.DATE_ADDED + " >= ? OR " +
-                    MediaStore.Images.Media.DATE_TAKEN + " >= ?)",
-                    arrayOf((cutoff / 1000L).toString(), cutoff.toString()),
-                    MediaStore.Images.Media.DATE_ADDED + " DESC, " + MediaStore.Images.Media._ID + " DESC")
-                    ?.use { c -> while (recent.size < 64 && c.moveToNext()) {
-                        recent.add(ScreenshotCandidate(c.getLong(0), c.getLong(1),
-                            c.getString(2) ?: "image/png", c.getString(3), c.getString(5),
-                            c.getLong(4), if (Build.VERSION.SDK_INT >= 29) c.getString(6) else null))
-                    } }
+                    } catch (_: Exception) { /* use ordinary external URI below */ }
                 }
-                val candidate = newestScreenshotCandidate(recent, now, lastScreenshotChipId, lastScreenshotVolume)
-                    ?: return@Thread
-                if (!screenshotEnabled()) return@Thread
-                val volumeUri = if (Build.VERSION.SDK_INT >= 29 && !candidate.volume.isNullOrBlank())
-                    MediaStore.Images.Media.getContentUri(candidate.volume) else uri
-                val imgUri = android.content.ContentUris.withAppendedId(volumeUri, candidate.id)
+                // A concrete volume avoids ambiguous IDs on APIs with
+                // multiple stores. Keep the aggregate URI as an OEM fallback.
+                if (locations.isEmpty()) locations.add(external to null)
+                val recent = ArrayList<ScreenshotCandidate>()
+                val rowUris = HashMap<ScreenshotCandidate, Uri>()
+                val now = System.currentTimeMillis()
+                var successfulQueries = 0
+                fun collect(uri: Uri, volume: String?, rich: Boolean,
+                            sortByCapture: Boolean = false): Boolean {
+                    val pathCol = if (Build.VERSION.SDK_INT >= 29)
+                        MediaStore.Images.Media.RELATIVE_PATH else MediaStore.Images.Media.DATA
+                    val basic = arrayOf(MediaStore.Images.Media._ID,
+                        MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.MIME_TYPE,
+                        MediaStore.Images.Media.DISPLAY_NAME, pathCol)
+                    val columns = if (rich) basic + arrayOf(
+                        MediaStore.Images.Media.DATE_TAKEN,
+                        MediaStore.Images.Media.BUCKET_DISPLAY_NAME) else basic
+                    return try {
+                        val cursor = contentResolver.query(uri, columns, null, null,
+                            (if (sortByCapture) MediaStore.Images.Media.DATE_TAKEN
+                                else MediaStore.Images.Media.DATE_ADDED) + " DESC") ?: return false
+                        cursor.use { c ->
+                            var count = 0
+                            while (count++ < 64 && c.moveToNext()) {
+                                val row = ScreenshotCandidate(c.getLong(0), c.getLong(1),
+                                    c.getString(2) ?: "image/png", c.getString(3), c.getString(4),
+                                    if (rich) c.getLong(5) else 0L, volume,
+                                    if (rich) c.getString(6) else null)
+                                if (row.isScreenshot() && row.recentTime(now) != null) {
+                                    recent.add(row)
+                                    rowUris[row] = android.content.ContentUris.withAppendedId(uri, row.id)
+                                }
+                            }
+                        }
+                        successfulQueries++
+                        true
+                    } catch (_: Exception) { false }
+                }
+                for ((uri, volume) in locations) {
+                    if (!collect(uri, volume, true)) collect(uri, volume, false)
+                    else if (recent.isEmpty()) collect(uri, volume, true, sortByCapture = true)
+                }
+                if (recent.isEmpty() && locations.none { it.first == external }) {
+                    if (!collect(external, null, true)) collect(external, null, false)
+                }
+                val candidate = newestScreenshotCandidate(recent, now,
+                    lastScreenshotChipId, lastScreenshotVolume)
+                if (candidate == null) {
+                    if (successfulQueries == 0)
+                        logScreenshotStatus("provider query unavailable")
+                    else logScreenshotStatus("no unseen recent screenshot")
+                    return@Thread
+                }
+                if (screenshotEpoch.get() != epoch || !screenshotEnabled()) return@Thread
+                val imgUri = rowUris[candidate] ?: return@Thread
                 val storedId = storeImageCopy(imgUri, candidate.mime)
-                    ?: (if (volumeUri != uri) storeImageCopy(
-                        android.content.ContentUris.withAppendedId(uri, candidate.id), candidate.mime) else null)
-                    ?: return@Thread
+                if (storedId == null) {
+                    logScreenshotStatus("candidate found but image copy failed")
+                    return@Thread
+                }
                 val entry = imageHistory.find(storedId) ?: return@Thread
                 val file = imageFileFor(entry)
                 if (!file.isFile || file.length() == 0L) return@Thread
                 val privateUri = ClipImageProvider.uriFor(file.name)
-                // Only mark a screenshot after a good private copy exists. A temporary
-                // provider/permission failure leaves it eligible on the next check.
-                lastScreenshotVolume = candidate.volume
-                lastScreenshotChipId = candidate.id
                 mainHandler.post {
-                    if (screenshotEnabled() && view != null) {
+                    // Do not consume a screenshot while the keyboard is
+                    // hidden, the editor changed, or permissions were revoked.
+                    if (screenshotEpoch.get() == epoch && visibilityGuard.inputActive &&
+                        visibilityGuard.visible && screenshotEnabled() && view != null &&
+                        view?.autofillActive != true) {
+                        lastScreenshotVolume = candidate.volume
+                        lastScreenshotChipId = candidate.id
                         showClipChipImage(privateUri, entry.mime, screenshot = true)
                         refreshClipboardUi()
-                        Diag.log(this, "CLIPBOARD", "screenshot chip shown mime=" + entry.mime)
+                        logScreenshotStatus("screenshot chip shown")
                     }
                 }
-            } catch (_: Exception) { /* no permission, no chip; never read outside granted access */ }
+            } catch (e: Exception) {
+                logScreenshotStatus("detector failed " + e.javaClass.simpleName)
+            }
             finally {
                 screenshotCheckInFlight.set(false)
                 if (screenshotCheckPending.getAndSet(false))
@@ -868,15 +973,30 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }.start()
     }
 
+    // Status only: no filenames, paths, image bytes, or provider URIs.
+    @Synchronized private fun logScreenshotStatus(status: String) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (status != lastScreenshotStatus || now - lastScreenshotStatusAt >= 30_000L) {
+            lastScreenshotStatus = status; lastScreenshotStatusAt = now
+            Diag.log(this, "CLIPBOARD", "screenshot: $status")
+        }
+    }
+    private var lastScreenshotStatus = ""
+    private var lastScreenshotStatusAt = 0L
+
     /** Fresh-copy chip in the strip. Contents never logged. */
-    private fun showClipChipText(text: String) {
+    private fun showClipChipText(text: String, freshCopy: Boolean = false) {
+        if (!freshCopy && clipChip.fromScreenshot && !clipChip.expired(System.currentTimeMillis())) return
         clipChip.onCopyText(text, System.currentTimeMillis())
         mainHandler.removeCallbacks(chipExpiry)
         mainHandler.postDelayed(chipExpiry, 20_500L)
         updateClipChipUi()
     }
 
-    private fun showClipChipImage(uri: Uri, mime: String, screenshot: Boolean = false) {
+    private fun showClipChipImage(uri: Uri, mime: String, screenshot: Boolean = false,
+                                  freshCopy: Boolean = false) {
+        if (!screenshot && !freshCopy && clipChip.fromScreenshot &&
+            !clipChip.expired(System.currentTimeMillis())) return
         view?.clipChipThumb = null // a different screenshot must not show the old thumbnail
         clipChip.onCopyImage(uri.toString(), mime, System.currentTimeMillis(), screenshot)
         mainHandler.removeCallbacks(chipExpiry)
@@ -912,9 +1032,11 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 }.start()
             }
             if (!clipChip.isImage) v.clipChipThumb = null
+            v.clipChipScreenshot = clipChip.fromScreenshot
             v.clipChipPreview = clipChip.preview()
         } else {
             if (clipChip.expired(System.currentTimeMillis())) clipChip.dismiss()
+            v.clipChipScreenshot = false
             v.clipChipPreview = null
             v.clipChipThumb = null
         }
@@ -937,7 +1059,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     override fun onDiag(event: String) {
         if (event.startsWith("cursor engage") ||
             event.startsWith("nub touch claimed")) {
-            if (!cursorDragActive) restartsDuringDrag = 0
+            if (!cursorDragActive) {
+                restartsDuringDrag = 0
+                verticalDragGate.reset()
+            }
             cursorDragActive = true
         }
         if (event.startsWith("nub drag end") ||
@@ -947,6 +1072,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             if (cursorDragActive) Diag.log(this, "CURSOR",
                 "drag end restartsDuringDrag=$restartsDuringDrag")
             cursorDragActive = false
+            verticalDragGate.reset()
             lastCursorHideCheckMs = System.currentTimeMillis()
         }
         // Engaged drag exited bounds: if the system then hides us
@@ -992,7 +1118,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val p = Prefs.get(this)
         if (!Prefs.clipHistoryOn(p) || passwordField) return
         currentClipImageUri()?.let { (uri, mime) ->
-            if (showChipIfNew) showClipChipImage(uri, mime)
+            if (showChipIfNew) showClipChipImage(uri, mime, freshCopy = forceChip)
             Thread {
                 val id = storeImageCopy(uri, mime) ?: return@Thread
                 val entry = imageHistory.find(id) ?: return@Thread
@@ -1013,7 +1139,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             if (isNew) saveClipHistory()
             // Chip on a fresh copy, or on open shortly after copying
             // (new to history). Never in password fields (guarded).
-            if (showChipIfNew && (isNew || forceChip)) showClipChipText(text)
+            if (showChipIfNew && (isNew || forceChip)) showClipChipText(text, freshCopy = forceChip)
         }
     }
 
@@ -1432,6 +1558,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         emojiMatch = null
         guardStaleComposing("suggestions")
         val p = Prefs.get(this)
+        refreshLearnedReset(p)
         val v = view ?: return
         v.nextTapHints = emptySet()
         if (!fieldAllowsSuggestions || !Prefs.suggestions(p)) {
@@ -1456,16 +1583,20 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val before = textBefore()
         val word = typedWord()
         val historical = Archaeology.active(Prefs.uiMode(p), Prefs.style(p))
-        val canLearnContext = historical && !isWp7Era(v.uiMode) && contextLearningAllowed && Prefs.learn(p)
+        val contextEnabled = Archaeology.contextualPrediction(v.uiMode, Prefs.style(p))
+        val canLearnContext = contextEnabled && contextLearningAllowed && Prefs.learn(p)
         if (!canLearnContext) sessionContext.clear()
-        val contextWords = if (historical) ((if (canLearnContext) sessionContext.suggest(before, word) else emptyList()) +
-            Archaeology.contextWords(v.uiMode, activeLang, before, word)).distinct().filter {
+        val contextWords = if (contextEnabled) ((if (canLearnContext) sessionContext.suggest(before, word) else emptyList()) +
+            Archaeology.contextWords(if (Prefs.style(p) == KbStyle.WP) v.uiMode else KbUiMode.LUMIA, activeLang, before, word)).distinct().filter {
                 Profanity.predictionAllowed(it, Prefs.allowOffensive(p), Prefs.racialSlurPredictions(p))
             }.take(3) else emptyList()
         if (word.isEmpty()) {
             // After a completed tap-typed word, show only manual context candidates.
             // Swipe alternatives above retain priority; no new learning or auto-commit.
-            v.suggestions = contextWords; v.emojiSuggestions = emptyList(); return
+            v.suggestions = contextWords; v.emojiSuggestions = emptyList()
+            if (historical && !isWp7Era(v.uiMode))
+                v.nextTapHints = Archaeology.initialTapHints(contextWords)
+            return
         }
         val list = activeWordList()
         val english = activeLang == KbLanguage.EN
@@ -1529,7 +1660,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val known = list?.contains(word) == true ||
             (english && (TechDict.isTech(word) || Slang.isSlang(word) ||
             Profanity.isProfane(word)))
-        if (offerAddWord(word, known, word in learnedSet)) {
+        if (Prefs.learn(p) && contextLearningAllowed &&
+            offerAddWord(word, known, word in learnedSet)) {
             merged.add("+" + word)
         }
         v.suggestions = merged.take(12)
@@ -1548,13 +1680,14 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun observeTypedWord(word: String) {
         val p = Prefs.get(this)
+        refreshLearnedReset(p)
         if (' ' in word) return // phrases are not learned as one word
-        if (!Prefs.learn(p) || !fieldAllowsSuggestions) return
+        if (!Prefs.learn(p) || !fieldAllowsSuggestions || !contextLearningAllowed) return
         if (!Profanity.predictionAllowed(word, Prefs.allowOffensive(p),
                 Prefs.racialSlurPredictions(p))) return
         val list = activeWordList()
         if (list?.contains(word) == true) {
-            if (contextLearningAllowed && Archaeology.active(Prefs.uiMode(p), Prefs.style(p)) && !isWp7Era(Prefs.uiMode(p))) {
+            if (contextLearningAllowed && Archaeology.contextualPrediction(Prefs.uiMode(p), Prefs.style(p))) {
                 sessionContext.observe(textBefore(), word) { candidate ->
                     list.contains(candidate) && Profanity.predictionAllowed(candidate, Prefs.allowOffensive(p), Prefs.racialSlurPredictions(p))
                 }
@@ -1656,7 +1789,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onLearnWord(word: String) {
-        if (!fieldAllowsSuggestions) return
+        val p = Prefs.get(this)
+        refreshLearnedReset(p)
+        if (!fieldAllowsSuggestions || !contextLearningAllowed || !Prefs.learn(p)) return
         if (learned.addNow(word)) {
             saveLearned()
             toast("Learned \"$word\".")
@@ -1717,6 +1852,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val list = activeWordList() ?: return
         val ic = currentInputConnection ?: return
         val p = Prefs.get(this)
+        refreshLearnedReset(p)
         val english = activeLang == KbLanguage.EN
         if (swipeEngine == null || swipeEngineList !== list) {
             swipeEngine = SwipeEngine(list.swipePool)
@@ -1734,9 +1870,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val beforeSwipe = swipeContextBefore(textBefore())
         val mode = Prefs.uiMode(p)
         val contextCandidates = ((if (contextLearningAllowed && Prefs.learn(p) &&
-            Archaeology.active(mode, Prefs.style(p)) && !isWp7Era(mode))
+            Archaeology.contextualPrediction(mode, Prefs.style(p)))
             sessionContext.suggest(beforeSwipe, "") else emptyList()) +
-            Archaeology.contextWords(mode, activeLang, beforeSwipe, ""))
+            Archaeology.contextWords(if (Prefs.style(p) == KbStyle.WP) mode else KbUiMode.LUMIA, activeLang, beforeSwipe, ""))
             .distinct().take(5)
         val candidates = swipeEngine!!.decode(points, centers, unitPx,
             extras = extras,
@@ -1804,22 +1940,58 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         scheduleCursorSuggestions()
     }
 
+    private val verticalDragGate = VerticalDragGate()
+
     override fun onCursorLine(steps: Int) {
-        moveCursorBy(0, steps, "nub/space")
-        scheduleCursorSuggestions()
+        if (verticalDragGate.allow(steps, android.os.SystemClock.uptimeMillis())) {
+            moveCursorBy(0, if (steps < 0) -1 else 1, "nub/space")
+            scheduleCursorSuggestions()
+        }
     }
 
     /**
-     * Cursor movement by selection math only (1.1.8). DPAD key
-     * events scrolled the app and restarted input mid-drag
-     * (Kyle log 23:03-23:04). Extracted text first, then
-     * before/after window; if neither is available we log the
-     * fallback and do nothing rather than scroll the app.
+     * Horizontal cursor movement uses selection math. A focused
+     * multiline editor owns soft-wrapped visual positions, so
+     * vertical movement asks the editor for one adjacent rendered
+     * line at a time, with bounded drag rate and boundary checks.
+     * For non-multiline editors use the existing selection math;
+     * never send an unbounded stream of navigation keys.
      */
     private fun moveCursorBy(dx: Int, dy: Int, source: String,
                              extend: Boolean = false) {
         val ic = currentInputConnection ?: return
+        lastSpaceMs = 0L
         finishComposing("cursor")
+        // ExtractedText supplies character offsets but not the editor's
+        // rendered line boundaries (font, wrapping width, spans, bidi).
+        // Ask a focused multiline editor to perform one native UP/DOWN
+        // operation; never issue a second move as fallback after dispatch.
+        if (useEditorVerticalNavigation(multiline, passwordField, dx, dy, extend) &&
+            visibilityGuard.visible && visibilityGuard.inputActive) {
+            // At known document boundaries, suppress the hardware event
+            // so it cannot escape the editor as focus navigation.
+            if (dy < 0 && lastKnownSelStart == 0 && view?.hasSelection != true) return
+            if (dy > 0 && view?.hasSelection != true) {
+                val after = try { ic.getTextAfterCursor(1, 0) } catch (_: Exception) { null }
+                if (after != null && after.isEmpty()) return
+            }
+            val code = if (dy < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
+            val now = android.os.SystemClock.uptimeMillis()
+            val flags = KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE
+            val sent = try {
+                val down = ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                    code, 0, 0, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags))
+                ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code,
+                    0, 0, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags))
+                down
+            } catch (_: Exception) { false }
+            selectionAnchor = -1
+            Diag.log(this, "CURSOR", "move method=editor-visual-line direction=" +
+                if (dy < 0) "up accepted=$sent" else "down accepted=$sent")
+            // A custom editor may ignore synthetic navigation. Do not
+            // jump to its paragraph boundary, which is the reported bug.
+            return
+        }
         val et = try {
             ic.getExtractedText(
                 android.view.inputmethod.ExtractedTextRequest()
@@ -2052,16 +2224,23 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private fun speakReadback(word: String) {
         if (word.isBlank() || passwordField) return
         if (!Prefs.ttsReadback(Prefs.get(this))) return
+        // API 21 provides a reliable local-vs-network voice distinction.
+        if (Build.VERSION.SDK_INT < 21) return
         if (tts == null) {
             tts = TextToSpeech(this) { status ->
                 ttsReady = status == TextToSpeech.SUCCESS
-                if (ttsReady) tts?.language = java.util.Locale
-                    .forLanguageTag(activeLang.code)
             }
-            return // first word initializes; next ones speak
+            return
         }
-        if (ttsReady) tts?.speak(word, TextToSpeech.QUEUE_FLUSH,
-            null, "readback")
+        if (!ttsReady) return
+        val engine = tts ?: return
+        val language = java.util.Locale.forLanguageTag(activeLang.code)
+        val voice = engine.voices?.filter {
+            !it.isNetworkConnectionRequired && it.features?.contains("notInstalled") != true &&
+                it.locale.language == language.language
+        }?.sortedByDescending { it.locale == language }?.firstOrNull() ?: return
+        if (engine.setVoice(voice) == TextToSpeech.SUCCESS)
+            engine.speak(word, TextToSpeech.QUEUE_FLUSH, null, "readback")
     }
 
     /**
@@ -2779,20 +2958,20 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun onSpace() {
         val ic = currentInputConnection ?: return
-        val now = System.currentTimeMillis()
+        val now = android.os.SystemClock.uptimeMillis()
         val before = textBefore()
         val p = Prefs.get(this)
+        refreshLearnedReset(p)
         val word = typedWord()
+        val periodWanted = doubleSpacePeriodWanted(Prefs.doubleSpace(p), before,
+            lastSpaceMs, now, fieldAllowsSuggestions && !passwordField)
 
         // Space tap right after a swipe word (1.1.13): swipe
         // already added the separator, so this tap adds nothing
         // (was: 2 spaces). A second quick tap still makes the
         // double-space period when that toggle is on.
         if (swipeAutoSpacePending(before, lastSwipeWord)) {
-            if (Prefs.doubleSpace(p) && lastSpaceMs != 0L &&
-                now - lastSpaceMs < 450 &&
-                before.length >= 2 &&
-                before[before.length - 2].isLetter()) {
+            if (periodWanted) {
                 ic.deleteSurroundingText(1, 0)
                 ic.commitText(". ", 1)
                 lastSpaceMs = 0L
@@ -2807,9 +2986,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         lastSwipeWord = null; lastSwipeAlternatives = emptyList()
 
         // Double-space period (toggleable).
-        if (Prefs.doubleSpace(p) && now - lastSpaceMs < 450 &&
-            before.endsWith(" ") && before.length >= 2 &&
-            before[before.length - 2].isLetter()) {
+        if (periodWanted) {
             ic.deleteSurroundingText(1, 0)
             ic.commitText(". ", 1)
             lastSpaceMs = 0L

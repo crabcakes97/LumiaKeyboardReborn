@@ -7,11 +7,13 @@ Lumia Keyboard Reborn is a powerful Android keyboard built from scratch with a W
 
 It brings back the clean, flat, fast typing feel people loved, then adds the tools a modern keyboard needs: swipe typing, smart suggestions, clipboard history, screenshot paste, emoji, symbols, cursor control, themes, and offline voice typing.
 
-No account. No cloud typing. Your words stay on your phone.
+No account. No cloud typing. Neither edition requests INTERNET. Automatic cloud backup is disabled. Your words stay on your phone.
 
-**Research and development:** Project Lumia Archaeology involved substantial comparison of public Lumia documentation, reference screenshots, and catalogue metadata across Windows Phone 7.8 through Windows 10 Mobile, plus published gesture-recognition and motor-control research. The custom Kotlin/Canvas IME and Poultry Prediction engine are written independently; AOSP LatinIME combined wordlists (Apache 2.0) contribute dictionary inputs alongside FrequencyWords, SCOWL and GeoNames. The exact LatinIME wordlist revision is not recorded. No Microsoft code, fonts, sounds or proprietary keyboard assets are incorporated. See the [research notes and 1.1.19 changelog](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.19).
+**Research and development:** Project Lumia Archaeology involved substantial comparison of public Lumia documentation, reference screenshots, confirmed firmware inventories and selected keyboard-component resource evidence across Windows Phone 7.8 through Windows 10 Mobile, plus published gesture-recognition and motor-control research. The custom Kotlin/Canvas IME and Poultry Prediction engine are written independently; AOSP LatinIME combined wordlists (Apache 2.0) contribute dictionary inputs alongside FrequencyWords, SCOWL and GeoNames. The exact LatinIME wordlist revision is not recorded. No Microsoft code, fonts, sounds or proprietary keyboard assets are incorporated. Read the [full firmware study](WP-STUDY.md) and see the [1.1.19 changelog](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.19).
 
-Latest release: [v1.1.20](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.20)
+Latest public release: [v1.1.21](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.21)
+
+**1.1.21 — Major Firmware-Informed Overhaul 🌷🌹🥀🪾:** Read-only keyboard component inspection covers six Lumia stock packages and a separate 1709 emulator reference; evidence and limitations are tracked in the research notes. WP8.1 visual reference proportions and symbol layout inform the original Flat implementation, with Update 2 sharing the family approximation. Windows 10 Mobile 1511 and 1709 have distinct research profiles and retain the same independently drawn W10M layout pending verified visual differences. The existing offline context uses up to four prior words and local field-scoped learning; the supplemental lexicon does not change the swipe or autocorrect ranking. Screenshot pickup and wrapped-line cursor navigation have targeted source fixes requiring physical-device QA. Both editions omit INTERNET, runtime model downloads and unrestricted voice recognizers. The supplemental tier leaves the original frequency, swipe and correction pools unchanged. Both signed APKs passed package integrity checks and 987 host regression tests passed. Known issue: screenshot pasting is not working yet on the maintainer's device; Windows 10 key spacing remains under review. See docs/SUPPLEMENTAL-LEXICON-AUDIT.json and the source attribution notices for the exact entry types and integrity checks.
 
 **1.1.20 — Everyday polish:** Cursor nub arrows follow all four directions; batched touch input uses the original sample timestamps, bounded cursor steps, unaccelerated vertical travel, and slower edge-repeat. The setup test field keeps a stable height. Themes and CRONCH theme availability refresh live, switching styles clears stale touch state, and selected emoji matches appear near the front of the suggestion strip. English names and keywords now cover all 1,864 non-ASCII emoji glyphs in the panel. Screenshot pickup restores the simple MediaStore compatibility query and keeps its suggestion toggle independent from regular clipboard suggestions. The swipe decoder is unchanged; physical-device verification remains separate.
 
@@ -35,20 +37,20 @@ Editions
 **Modern**
 The full build.
 
-**Download size: ~304 MB.** Most of that size is bundled language packs and the three offline Whisper models, so voice typing works without downloading models separately.
+**Download size: ~345.52 MB.** Most of that size is bundled language packs and the three offline Whisper models, so voice typing works without downloading models separately.
 
 - Offline Whisper voice typing
-- 2,000,000-word English dictionary
+- 2,000,000 original English dictionary entries plus a separate supplemental lexicon of 3,000,000 attested rare forms and proper names; supplemental manual-prefix lookup only (Modern)
 - Swipe typing with smart alternatives
 - Clipboard history with images
-- Screenshot paste
+- Screenshot paste (known issue in 1.1.21; not working yet on tested Xiaomi)
 - Inline password autofill support
 - Material You and custom themes
 - Full toolbar
 - 11 languages
 
 **Legacy**
-The lightweight build for older Android devices. **Download size: ~3.3 MB.**
+The lightweight build for older Android devices. **Download size: ~3.38 MB.**
 
 - Small install size
 - Basic cursor control
@@ -61,7 +63,7 @@ Highlights
 ----------
 
 - Windows Phone inspired flat design
-- WP 7, 8, 8.1, Windows 10 Mobile, Windows 8 Touch, Split, and Full PC modes
+- WP 7, 8, 8.1, Windows 10 Mobile 1511 and 1709, Windows 8 Touch, Split, and Full PC modes
 - Cursor nub and spacebar cursor control
 - Manual-choose autocorrect. It suggests, you decide.
 - CRONCH Mode with exclusive themes and Poultry Prediction
@@ -98,11 +100,11 @@ Edition comparison
 |---|---|---|
 | Android | 4.0+ | 8.0+ |
 | Package | `com.cronch.wpkeyboard.legacy` | `com.cronch.wpkeyboard` |
-| Voice | Android recognizer | Offline Whisper |
-| Dictionary | Lightweight | 2,000,000 English words |
+| Voice | On-device Android speech (Android 12+ when available) | Offline Whisper |
+| Dictionary | Lightweight | 2,000,000 original English entries + 3,000,000 supplemental entries |
 | Native code | None | Yes, voice only |
-| Network | No network permission | No cloud typing |
-| Download size | ~3.3 MB | ~304 MB |
+| Network | No network permission | No network permission |
+| Download size | ~3.38 MB | ~345.52 MB |
 
 Build
 -----
@@ -123,3 +125,5 @@ Bug reports
 Found a bug? Open an issue in [GitHub Issues](https://github.com/crabcakes97/LumiaKeyboardReborn/issues/new). Include your device model, Android version, edition (Modern or Legacy), app version, and steps to reproduce the problem. Attach a relevant screenshot or crash log if available, after removing personal information. Never include typed text, clipboard contents, passwords, or voice recordings.
 
 Emoji names and keywords are based on Unicode CLDR release 47 English annotations (Unicode License V3, see docs/UNICODE-CLDR-LICENSE.txt and the bundled APK notice).
+
+Private QA packaging used Kotlin 2.1.20, JDK 21 and Google Maven R8/D8 8.6.27 (set D8_JAR to that official jar). Android SDK 34 resources retained. Original signed model/native assets were reused unchanged; source ZIP never contains signing credentials.
