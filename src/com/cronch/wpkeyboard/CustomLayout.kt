@@ -130,3 +130,33 @@ object LayoutProfiles {
     fun key(mode: KbUiMode, name: String): String = "layout.${mode.id}.$name"
     fun scoped(key: String?): Boolean = key?.startsWith("layout.") == true
 }
+
+
+/** A bounded, reversible editor draft. Swapping two tiles never loses letters. */
+class CustomLayoutDraft(raw: String) {
+    private var rows = (CustomLetters.canonical(raw) ?: CustomLayoutCatalog.qwerty)
+        .split('/').map { it.toMutableList() }
+    var selected: Pair<Int, Int>? = null
+        private set
+    val encoded: String get() = rows.joinToString("/") { it.joinToString("") }
+    fun load(raw: String): Boolean {
+        val canonical = CustomLetters.canonical(raw) ?: return false
+        rows = canonical.split('/').map { it.toMutableList() }
+        selected = null
+        return true
+    }
+    fun tap(row: Int, column: Int): Boolean {
+        if (row !in rows.indices || column !in rows[row].indices) return false
+        val next = row to column
+        val first = selected
+        if (first == null) { selected = next; return true }
+        if (first == next) { selected = null; return true }
+        val copy = rows.map { it.toMutableList() }
+        val a = copy[first.first][first.second]
+        copy[first.first][first.second] = copy[row][column]
+        copy[row][column] = a
+        if (CustomLetters.canonical(copy.joinToString("/") { it.joinToString("") }) == null) return false
+        rows = copy; selected = null
+        return true
+    }
+}

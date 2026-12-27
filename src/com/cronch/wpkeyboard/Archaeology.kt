@@ -338,6 +338,21 @@ object Archaeology {
         "when you get a chance" to listOf("please", "let", "can")
     )
 
+    /** Only a genuine multiword suffix can reserve a low-priority visible slot.
+     * Single-word generic fallbacks cannot displace strong corpus results. */
+    fun specificContextWords(mode: KbUiMode, lang: KbLanguage, before: String, prefix: String): List<String> {
+        if (isWp7Era(mode) || lang != KbLanguage.EN) return emptyList()
+        val prior = if (prefix.isEmpty()) before else if (before.endsWith(prefix, true)) before.dropLast(prefix.length)
+            else return emptyList()
+        val words = corpusContextTail(prior, 6)
+        for (count in words.size downTo 2) {
+            val match = contexts[words.takeLast(count).joinToString(" ")] ?: continue
+            val result = match.filter { it.startsWith(prefix,true) && !it.equals(prefix,true) }
+            if (result.isNotEmpty()) return result.take(3)
+        }
+        return emptyList()
+    }
+
     fun contextWords(mode: KbUiMode, lang: KbLanguage, before: String, prefix: String): List<String> {
         if (isWp7Era(mode) || lang != KbLanguage.EN) return emptyList()
         val prior = if (prefix.isEmpty()) before else if (before.endsWith(prefix, true))

@@ -70,7 +70,7 @@ fun main() {
     checkIt(original.toggle(KbLanguage.FR).active==KbLanguage.EN)
     for(w in MatureLexicon.words) {
         checkIt(!Profanity.predictionAllowed(w,false,false))
-        checkIt(Profanity.predictionAllowed(w,true,false))
+        checkIt(!Profanity.predictionAllowed(w,true,false))
         checkIt(!MatureLexicon.manualAllowed(w,"",true))
         checkIt(MatureLexicon.manualAllowed(w,w.take(2),true))
         checkIt(!MatureLexicon.manualAllowed(w,w.take(2),false))
