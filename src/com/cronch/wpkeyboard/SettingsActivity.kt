@@ -93,6 +93,7 @@ class SettingsActivity : Activity() {
     private lateinit var testField: EditText
     private lateinit var accentName: TextView
     private var preview: KeyboardView? = null
+    private var activeProfileStatus: TextView? = null
     // Keys editor state (Adjust page).
     private var selectedKeyCode: String = "q"
     private var editorLabel: TextView? = null
@@ -293,6 +294,20 @@ class SettingsActivity : Activity() {
         super.onResume()
         if (::enableBtn.isInitialized) refreshSetup()
         refreshScreenshotPermission()
+        refreshActiveProfileStatus()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) refreshActiveProfileStatus()
+    }
+
+    private fun refreshActiveProfileStatus() {
+        activeProfileStatus?.apply {
+            text = if (isDefault()) "This keyboard is active. Profile: ${Prefs.uiMode(prefs).displayName}."
+                else "Another keyboard is active. Tap to select this keyboard; profile changes only affect this app."
+            setTextColor(if (isDefault()) subColor else effectiveAccent)
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>,
@@ -334,6 +349,8 @@ class SettingsActivity : Activity() {
         val old = pageIndex
         pageIndex = index
         pages.forEachIndexed { i, page ->
+            // Rapid pivot changes must not leave a partially translated or faded page.
+            page.animate().cancel(); page.translationX = 0f; page.alpha = 1f
             page.visibility = if (i == index) View.VISIBLE else View.GONE
         }
         // One pass: clear every background, underline only the selected
@@ -357,7 +374,7 @@ class SettingsActivity : Activity() {
             } else null
             tv.invalidate()
         }
-        if (animate && old != index) {
+        if (animate && old != index && Prefs.metroAnim(prefs)) {
             val page = pages[index]
             page.translationX = if (index > old) dp(36).toFloat() else -dp(36).toFloat()
             page.alpha = 0.4f
@@ -402,7 +419,7 @@ class SettingsActivity : Activity() {
         root.addView(selectBtn)
         doneText = TextView(this).apply {
             text = "You are set. Tap the test box."
-            textSize = 16f; typeface = light
+            textSize = 16f; typeface = regular
             setPadding(0, dp(10), 0, 0)
             visibility = View.GONE
         }
@@ -444,7 +461,7 @@ class SettingsActivity : Activity() {
                 p.color = effectiveAccent
                 canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), p)
                 p.color = Color.WHITE
-                p.typeface = light
+                p.typeface = regular
                 p.textAlign = Paint.Align.LEFT
                 p.textSize = dp(17).toFloat()
                 canvas.drawText("Lumia Keyboard Reborn", dp(18).toFloat(),
@@ -539,7 +556,7 @@ class SettingsActivity : Activity() {
     private fun buildKeyboardPage(): LinearLayout {
         val root = pageRoot()
         // Any age can use it: one tap sets the underlying toggles.
-        root.addView(section("For every age"))
+        root.addView(section("Typing preset"))
         val curPreset = Prefs.currentPreset(prefs)
         root.addView(segmented(listOf("Simple", "Standard", "Power"),
             when (curPreset) {
@@ -552,50 +569,38 @@ class SettingsActivity : Activity() {
                 2 -> KbPreset.POWER
                 else -> KbPreset.STANDARD
             })
-            recreateWithPage(1)
+            queueProfileRefresh()
         })
         root.addView(bodyText(when (curPreset) {
-            KbPreset.SIMPLE ->
-                "Simple: big keys and text. Number row on. " +
-                "Slang off. Unfiltered dictionary off. " +
-                "Voice is in the strip."
-            KbPreset.POWER ->
-                "Power: full toolbar. Tech and slang on."
-            KbPreset.CUSTOM ->
-                "Custom: your own mix. Tap a preset to reset it."
-            KbPreset.STANDARD ->
-                "Standard: everyday defaults. Simple is best " +
-                "for new or older users."
+            KbPreset.SIMPLE -> "Large keys, minimal toolbar."
+            KbPreset.POWER -> "Full toolbar, slang and tech dictionary."
+            KbPreset.CUSTOM -> "Custom preset."
+            KbPreset.STANDARD -> "Standard typing."
         }))
         root.addView(section("Keyboard mode"))
+        activeProfileStatus = bodyText("").apply {
+            setOnClickListener { openPicker() }
+        }
+        root.addView(activeProfileStatus)
+        refreshActiveProfileStatus()
         val modes = KbUiMode.values().toList()
         val curMode = Prefs.uiMode(prefs)
         root.addView(radioList(modes.map { it.displayName },
             modes.indexOf(curMode).coerceAtLeast(0)) { i ->
-            prefs.edit().putString(Prefs.UI_MODE, modes[i].id).apply()
-            recreateWithPage(1)
+            val selected = modes[i]
+            if (selected != Prefs.uiMode(prefs)) {
+                prefs.edit().putString(Prefs.UI_MODE, selected.id).apply()
+                refreshActiveProfileStatus()
+                queueProfileRefresh()
+            }
         })
         root.addView(bodyText(curMode.subtitle +
             if (nubVisibleInMode(curMode)) ""
             else " No nub in this mode. Hold space and slide, " +
                 "or use the edit panel, to move the cursor."))
         Archaeology.firmwareReference(curMode)?.let { ref ->
-            root.addView(bodyText("Research reference: " + ref.device + " · " +
-                ref.os + (ref.architecture?.let { " · " + it } ?: "") +
-                (ref.textInputFrameworkVersion?.let { " · TextInputFramework " + it } ?: "") +
-                (ref.suggestionAssetBucket?.let { " · " + it + " suggestion-bar assets" } ?: "") +
-                ". Layout remains independently drawn, not a pixel-identical stock keyboard."))
-            if (ref.crossVersionResourceDifference) {
-                root.addView(bodyText("Compared W10M resource payloads differ between the ARM 1511 phone and x86 1709 emulator. Exact visible differences are not established; independent keyboard rendering remains shared."))
-            }
-            if (ref.shared81ResourceEvidence)
-                root.addView(bodyText("Compared 8.1 and Update 2 style, suggestion-bar and candidate-model payloads match; items/data tables differ. Shared 8.1-family rendering remains an independent approximation."))
-            ref.inspectedSettingsLabels?.let { count ->
-                root.addView(bodyText("$count keyboard settings labels inspected: suggestions, correction, capitalization, double-space punctuation, personal dictionary/reset, layout, spacing and privacy. These controls are independently implemented in Typing and Adjust; no exact stock geometry is inferred."))
-            }
-            ref.componentEvidence?.let { root.addView(bodyText(it)) }
+            root.addView(bodyText("Reference: " + ref.device + " · " + ref.os))
         }
-        root.addView(bodyText("Flat Windows Phone modes use independently recreated era-specific layouts. The two Windows 10 Mobile versions share rendering unless verified differences warrant changes. All CRONCH toolbars remain."))
         root.addView(settingRow("Classic comma key",
             "Show comma in WP8 modes when multiple languages are installed. Always available in symbols.",
             Prefs.ARCHAEOLOGY_COMMA, false) { refreshPreview() })
@@ -607,11 +612,9 @@ class SettingsActivity : Activity() {
                 ToolbarStyle.values()[i].id).apply()
         })
         root.addView(bodyText(
-            "8.1 Circles: round copy, paste and edit buttons. " +
-            "Tap the three dots for more. Auto turns it on " +
-            "in Windows Phone 8 modes."))
-        root.addView(settingRow("Toolbar enabled", "Master switch for all keyboard profiles; does not change saved shortcut choices. Hold the emoji/bottom-row alternate key for all tools.", Prefs.TOOLBAR_MASTER, true) { refreshPreview() })
-        root.addView(bodyText("Choose which shortcuts appear, and move them up or down. First shortcuts fit on the toolbar; the three-dot menu follows the saved order. Hold the emoji/bottom-row alternate key for the full tools menu, even when the toolbar is off."))
+            "Auto follows the selected keyboard mode."))
+        root.addView(settingRow("Toolbar enabled", "Show or hide the toolbar in every mode.", Prefs.TOOLBAR_MASTER, true) { refreshPreview() })
+        root.addView(bodyText("Reorder or hide shortcuts. Hold the bottom-row Emoji key for all tools."))
         root.addView(toolbarShortcutEditor())
         root.addView(settingRow("Metro animations",
             "Page slide and key press movement",
@@ -623,10 +626,7 @@ class SettingsActivity : Activity() {
                 SpacebarMode.values()[i].id).apply()
         })
         root.addView(bodyText(
-            "Cursor: hold space, slide to move the cursor. " +
-            "Move: drag space up or down to move the keyboard. " +
-            "Language: swipe space sideways to switch language. " +
-            "Flat W10M uses language swipe with multiple languages."))
+            "Hold space to move the cursor or keyboard. Swipe sideways to change language."))
         root.addView(section("Theme"))
         themePicker = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(themePicker)
@@ -643,12 +643,9 @@ class SettingsActivity : Activity() {
             refreshPreview()
         })
         root.addView(bodyText(
-            "Flat keeps the Microsoft era look. Material uses " +
-            "your wallpaper colors on Android 12 and newer. " +
-            "Modern 2026 floats with rounded keys and pills."))
+            "Material You requires Android 12+."))
         root.addView(settingRow("Gradient accent",
-            "Visible two-color key faces, pressed keys, cursor nub and suggestion highlights in all styles. " +
-            "Choose a pair to override the theme; turn off for a solid accent.", Prefs.GRADIENT_ACCENT, false) {
+            "Use a two-color accent.", Prefs.GRADIENT_ACCENT, false) {
             applyAccent(); refreshPreview()
         })
         root.addView(labelText("Gradient pair"))
@@ -672,12 +669,11 @@ class SettingsActivity : Activity() {
             text = if (!Prefs.accentIsCustom(prefs)) "Theme accent" else
                 (Accents.all.firstOrNull { it.second == accentColor }?.first ?: "Custom")
                     .replaceFirstChar { it.uppercaseChar() }
-            textSize = 15f; typeface = light; setTextColor(fgColor)
+            textSize = 15f; typeface = regular; setTextColor(fgColor)
             setPadding(0, dp(8), 0, 0)
         }
         root.addView(accentName)
-        root.addView(bodyText("The nub, suggestion accents and highlights follow this color. " +
-            Accents.all.size + " colors. Pick a theme to match its palette; choose a solid accent or gradient afterwards to override it."))
+        root.addView(bodyText("Accent color for the keys and highlights."))
         root.addView(flatButton("Use theme accent") {
             Prefs.useThemeAccent(prefs)
             accentColor = Prefs.accent(prefs)
@@ -688,7 +684,7 @@ class SettingsActivity : Activity() {
             hint = "#E3008C"
             setText("#%06X".format(accentColor and 0xFFFFFF))
             setTextColor(fgColor); setHintTextColor(subColor)
-            textSize = 16f; typeface = light
+            textSize = 16f; typeface = regular
             inputType = android.text.InputType.TYPE_CLASS_TEXT
         }
         root.addView(hexField)
@@ -726,7 +722,7 @@ class SettingsActivity : Activity() {
             applyAccent(); refreshPreview()
         }
         root.addView(boundSlider("Hue", 0, 360,
-            { hsv[0].toInt() }, { v -> hsv[0] = v.toFloat(); applyHsv() }))
+            { hsv[0].toInt() }, { v -> hsv[0] = v.toFloat(); applyHsv() }, unit = "°"))
         root.addView(boundSlider("Saturation", 0, 100,
             { (hsv[1] * 100).toInt() },
             { v -> hsv[1] = v / 100f; applyHsv() }))
@@ -741,7 +737,7 @@ class SettingsActivity : Activity() {
                 Prefs.setW10ReferenceSize(prefs,i)
                 refreshPreview()
             })
-            root.addView(bodyText("Large is the original default; smaller choices also narrow the occupied grid. Flat phone style only."))
+            root.addView(bodyText("Flat Windows 10 Mobile modes only."))
         }
         root.addView(settingRow("Number row", "Extra row on top in modern styles (flat phone profiles use four rows)",
             Prefs.NUMBER_ROW, true))
@@ -753,7 +749,7 @@ class SettingsActivity : Activity() {
             Prefs.setBottomEmojiKey(prefs, emojiKeys[i])
             refreshPreview()
         })
-        root.addView(bodyText("Replaces the original Emoji key only, on the main letter layout for this keyboard. Language and .com slots stay unchanged. Hold the replacement key for Emoji."))
+        root.addView(bodyText("Hold the replacement key for Emoji."))
         root.addView(labelText("Key height"))
         root.addView(segmented(listOf("Compact", "Normal", "Tall"),
             prefs.getInt(Prefs.layoutReadKey(prefs, Prefs.KEY_HEIGHT), 1).coerceIn(0, 2)) { i ->
@@ -799,10 +795,6 @@ class SettingsActivity : Activity() {
         root.addView(settingRow("Unicode symbols",
             "Temperature, math, arrows and more. In the three-dots menu.",
             Prefs.UNICODE_PANEL, true))
-        root.addView(settingRow("Live translate",
-            "Panel in the three-dots menu. Offline models later. " +
-            "No text leaves this phone.",
-            Prefs.LIVE_TRANSLATE, false))
         root.addView(section("Accessibility"))
         root.addView(settingRow("Read words aloud",
             "Speaks each word you pick using an installed offline voice on Android 5+. Off by default.",
@@ -1012,7 +1004,7 @@ class SettingsActivity : Activity() {
     /** Slider bound to a live getter/setter (Keys editor). */
     private fun boundSlider(
         label: String, min: Int, max: Int,
-        get: () -> Int, set: (Int) -> Unit
+        get: () -> Int, set: (Int) -> Unit, unit: String = "%"
     ): LinearLayout {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1039,11 +1031,11 @@ class SettingsActivity : Activity() {
             updatePalette(effectiveAccent, fgColor, subColor)
             contentDescription = label
         }
-        value.text = "${get().coerceIn(min, max)}%"
+        value.text = "${get().coerceIn(min, max)}$unit"
         bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, prog: Int, fromUser: Boolean) {
                 val v = prog + min
-                value.text = "$v%"
+                value.text = "$v$unit"
                 if (fromUser) {
                     set(v)
                     refreshPreview()
@@ -1056,7 +1048,7 @@ class SettingsActivity : Activity() {
         editorUpdaters.add {
             val v = get().coerceIn(min, max)
             bar.progress = v - min
-            value.text = "$v%"
+            value.text = "$v$unit"
         }
         root.addView(bar)
         return root
@@ -1383,6 +1375,7 @@ class SettingsActivity : Activity() {
             "Suggest only: space keeps your word. Tap a suggestion to use it."))
         root.addView(settingRow("Auto-capitalize", null, Prefs.AUTOCAP, true))
         root.addView(settingRow("Double-space period", null, Prefs.DOUBLE_SPACE, true))
+        root.addView(settingRow("Return to letters after punctuation", null, Prefs.RETURN_AFTER_PUNCT, false))
         root.addView(settingRow("Swipe typing",
             "Glide across letters to type a word",
             Prefs.SWIPE_TYPING, true))
@@ -1469,7 +1462,6 @@ class SettingsActivity : Activity() {
             sync = { if (Prefs.clipPhotoGrid(prefs)) 0 else 1 }) { i ->
             prefs.edit().putBoolean(Prefs.CLIP_PHOTO_GRID, i == 0).apply()
         })
-        root.addView(bodyText("Grid shows larger, compact photo thumbnails. List shows individual rows. Both keep text history separate."))
         root.addView(flatButton("Clear clipboard history") {
             // Reset the live IME as well as persisted history. Keep temporary
             // transfer URIs separate from history entries.
@@ -1492,7 +1484,6 @@ class SettingsActivity : Activity() {
                     android.widget.Toast.makeText(this,"Temporary transfers cleared.",android.widget.Toast.LENGTH_SHORT).show()
                 }.show()
         })
-        root.addView(bodyText("Temporary picker photos and JPEG conversions are bounded and are not silently evicted while another app may have a URI grant."))
         root.addView(bodyText("Image paste works in apps that accept images."))
 
         root.addView(section("Language"))
@@ -1530,7 +1521,7 @@ class SettingsActivity : Activity() {
                 isFocusable = true
             }
             val name = TextView(this).apply {
-                textSize = 17f; typeface = light; setTextColor(fgColor)
+                textSize = 17f; typeface = regular; setTextColor(fgColor)
                 layoutParams = LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
@@ -1553,11 +1544,9 @@ class SettingsActivity : Activity() {
             val baseVerified =
                 VoiceModelsStore.bundledVerified(this, VoiceModels.small)
             root.addView(bodyText(
-                "Whisper runs on this phone. Audio is not saved or sent. Transcription time depends on recording length, model and device. Auto prefers available on-device Android speech. " +
-                if (baseVerified)
-                    "Small, base and tiny models are built in. " +
-                    "Tiny shows live text. Small writes the final text."
-                else "Bundled models unavailable in this build."))
+                "Offline voice. Audio is not saved or sent. Transcription may take a moment. " +
+                if (baseVerified) "Tiny provides live text; choose a model below for final transcription."
+                else "Bundled models unavailable."))
             val engines = listOf(
                 VoiceEnginePref.AUTO to "Auto",
                 VoiceEnginePref.WHISPER to "Whisper",
@@ -1568,6 +1557,17 @@ class SettingsActivity : Activity() {
                 prefs.edit().putString(Prefs.VOICE_ENGINE, engines[i].first.id)
                     .apply()
             })
+            // GPU-SETTINGS-BEGIN
+            if (WhisperGpu.eligible(this)) {
+                root.addView(bodyText("Vulkan GPU: experimental final transcription, with CPU fallback. Live text stays on CPU."))
+                root.addView(bodyText("Last final decode: ${WhisperGpu.lastRoute} · ${WhisperGpu.lastElapsedMs} ms" +
+                    if (WhisperGpu.failedThisProcess()) " · GPU disabled for this process after a failed attempt." else ""))
+                root.addView(radioList(listOf("CPU (recommended)", "Try Vulkan GPU"),
+                    if (prefs.getBoolean(Prefs.VOICE_GPU, false)) 1 else 0) { i ->
+                    prefs.edit().putBoolean(Prefs.VOICE_GPU, i == 1).apply()
+                })
+            }
+            // GPU-SETTINGS-END
             val model = Prefs.voiceModel(prefs)
             root.addView(bodyText(
                 voiceAvailabilityText(
@@ -1605,8 +1605,8 @@ class SettingsActivity : Activity() {
             "ASCII faces, clipboard text, cursor nub."))
         root.addView(bodyText("Poultry Prediction Engine™"))
         root.addView(TextView(this).apply {
-            text = "CRONCH Labs — Engineering meets ✨fashion✨."
-            textSize = 16f; typeface = light; setTextColor(effectiveAccent)
+            text = "CRONCH Labs"
+            textSize = 16f; typeface = regular; setTextColor(effectiveAccent)
             setPadding(0, dp(6), 0, dp(6))
         })
         root.addView(section("What it is"))
@@ -1693,11 +1693,13 @@ class SettingsActivity : Activity() {
             "GeoNames place names (CC BY 4.0)."))
         root.addView(section("Roadmap"))
         root.addView(bodyText(
-            "GIF support later. Offline translation and additional voice models " +
-            "may be bundled in future editions; no in-app network downloads."))
+            "Continue evidence-based Windows Phone interaction and layout refinements. " +
+            "Improve offline suggestions and swipe accuracy, and validate on original devices. " +
+            "Measure experimental GPU voice transcription and retain CPU fallback. " +
+            "Further accessibility and clipboard polish; no in-app network downloads."))
         root.addView(TextView(this).apply {
-            text = "Made with love by crabcakes97"
-            textSize = 16f; typeface = light
+            text = "Maintainer: crabcakes97"
+            textSize = 16f; typeface = regular
             setTextColor(effectiveAccent)
             setPadding(0, dp(6), 0, dp(6))
             setOnClickListener {
@@ -1768,13 +1770,42 @@ class SettingsActivity : Activity() {
             })
             cell.addView(TextView(this).apply {
                 text = label
-                textSize = 11f; typeface = light
+                textSize = 11f; typeface = regular
                 setTextColor(subColor)
                 gravity = Gravity.CENTER
             })
             bar.addView(cell)
         }
         return bar
+    }
+
+    private val refreshProfilePages = Runnable {
+        if (!::contentFrame.isInitialized || pages.size != 5 || isFinishing) return@Runnable
+        // Lists own callbacks/views from the replaced settings pages. Clear
+        // their old entries so repeated profile switches don't retain stale UI.
+        toggles.clear(); segmentedUpdaters.clear(); radioUpdaters.clear()
+        themeRadioUpdaters.clear(); accentSquares.clear(); sliders.clear()
+        sliderValues.clear(); editorUpdaters.clear()
+        themePicker = null; preview = null; editorLabel = null
+        for (index in 1..4) {
+            val scroll = pages[index]
+            val oldY = scroll.scrollY
+            val content = when(index) {
+                1 -> buildKeyboardPage()
+                2 -> buildAdjustPage()
+                3 -> buildTypingPage()
+                else -> buildAboutPage()
+            }
+            scroll.removeAllViews()
+            scroll.addView(content, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
+            scroll.post { scroll.scrollTo(0,oldY) }
+        }
+        applyAccent(); refreshActiveProfileStatus(); refreshScreenshotPermission()
+    }
+    private fun queueProfileRefresh() {
+        contentFrame.removeCallbacks(refreshProfilePages)
+        contentFrame.post(refreshProfilePages)
     }
 
     private fun recreateWithPage(page: Int) {
@@ -1870,7 +1901,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun statusText(): TextView = TextView(this).apply {
-        textSize = 15f; typeface = light; setTextColor(fgColor)
+        textSize = 15f; typeface = regular; setTextColor(fgColor)
         setPadding(0, 0, 0, dp(10))
     }
 
@@ -1926,7 +1957,7 @@ class SettingsActivity : Activity() {
     private fun flatButton(text: String, onClick: () -> Unit): TextView =
         TextView(this).apply {
             this.text = text
-            textSize = 17f; typeface = light; gravity = Gravity.CENTER
+            textSize = 17f; typeface = regular; gravity = Gravity.CENTER
             setPadding(dp(12), dp(14), dp(12), dp(14))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1975,7 +2006,7 @@ class SettingsActivity : Activity() {
         options.forEachIndexed { i, name ->
             val cell = TextView(this).apply {
                 text = name
-                textSize = 15f; typeface = light; gravity = Gravity.CENTER
+                textSize = 15f; typeface = regular; gravity = Gravity.CENTER
                 setPadding(dp(6), dp(10), dp(6), dp(10))
                 layoutParams = LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
@@ -2060,7 +2091,7 @@ class SettingsActivity : Activity() {
             row.addView(ring)
             row.addView(TextView(this).apply {
                 text = name
-                textSize = 17f; typeface = light; setTextColor(fgColor)
+                textSize = 17f; typeface = regular; setTextColor(fgColor)
                 setPadding(dp(14), 0, 0, 0)
             })
             rows.add(row); col.addView(row)
@@ -2184,6 +2215,7 @@ class SettingsActivity : Activity() {
         showPage(pageIndex, animate = false)
     }
     override fun onDestroy() {
+        if (::contentFrame.isInitialized) contentFrame.removeCallbacks(refreshProfilePages)
         ScreenshotMark.unregister(this, screenshotMark)
         screenshotMark = null
         super.onDestroy()

@@ -281,7 +281,12 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
     }
 
+    @Suppress("DEPRECATION")
     override fun onCreate() {
+        // Android 21+ automatically accelerates capable IME windows. For older
+        // Legacy devices request the platform capability before window creation.
+        // This has no dependency on the optional Whisper inference backend.
+        if (Build.VERSION.SDK_INT < 21) enableHardwareAcceleration()
         super.onCreate()
         Diag.installCrashHandler(this)
         Diag.log(this, "IME", "service create pid=" +
@@ -526,9 +531,6 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             v.bottomEmojiKey = Prefs.bottomEmojiKey(p)
             v.metroAnim = Prefs.metroAnim(p)
             v.unicodeEnabled = Prefs.unicodePanel(p)
-            v.translateEnabled = Prefs.liveTranslate(p)
-            v.translateTargetLabel =
-                Prefs.translateTarget(p).displayName
             v.unicodeRecents = p.getString(Prefs.UNICODE_RECENTS, "")
                 ?.split("\u0001")?.filter { it.isNotEmpty() }
                 ?: emptyList()
@@ -546,6 +548,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        selectedWordCandidates = null
         screenshotEpoch.incrementAndGet()
         if (info == null || currentInputConnection == null) {
             visibilityGuard.onInputFinished()
@@ -604,7 +607,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 (view?.page ?: pendingPage).name)
             else pageForNewInput(cls,
                 (view?.page ?: pendingPage).name))
-        if (passwordField && pendingPage in setOf(Page.CLIPBOARD, Page.VOICE, Page.TRANSLATE))
+        if (passwordField && pendingPage in setOf(Page.CLIPBOARD, Page.VOICE))
             pendingPage = Page.ALPHA
         view?.page = pendingPage
         // System returned to the field after a transient hide but
@@ -714,6 +717,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         sessionContext.clear(); contextLearningAllowed = false
         voiceResultGeneration++
         stopRecording(discard = true)
+        selectedWordCandidates = null
         Diag.log(this, "onFinishInput")
         clearInlineSuggestions()
         visibilityGuard.onInputFinished()
@@ -733,6 +737,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         cancelRestoreChecks()
         attachWindowFocusListener()
         super.onWindowShown()
+        // A retained view may have missed changes while the window was hidden.
+        // Reconcile the saved profile before drawing the restored keyboard.
+        applyPrefs()
         // Restored after a transient hide: refresh strip state.
         view?.page = Page.valueOf(preservedPanelName(
             (view?.page ?: pendingPage).name))
@@ -1836,6 +1843,41 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
      * space keeps the typed word exactly, tap a suggestion to take it.
      */
     private var emojiMatch: EmojiKeywords.Match? = null
+    private var selectedWordCandidates: SelectedWordCandidates? = null
+
+    /** Original behavior contract: a single explicitly selected misspelling
+     * offers manual corrections, not generic next-word suggestions. */
+    private fun refreshSelectedWordSuggestions(p: android.content.SharedPreferences, v: KeyboardView) {
+        selectedWordCandidates = null
+        v.suggestions = emptyList(); v.emojiSuggestions = emptyList()
+        if (passwordField || credentialField || !fieldAllowsSuggestions ||
+            !Prefs.suggestionsForLanguage(p,activeLang) ||
+            !Archaeology.active(Prefs.uiMode(p),Prefs.style(p))) return
+        val ic = currentInputConnection ?: return
+        val start = minOf(lastKnownSelStart,lastKnownSelEnd)
+        val end = maxOf(lastKnownSelStart,lastKnownSelEnd)
+        val literal = ic.getSelectedText(0)?.toString() ?: return
+        if (start < 0 || end - start != literal.length || !selectedWordToken(literal)) return
+        val list = activeWordList() ?: return
+        val learnedSet = if (Prefs.learn(p)) learned.learned().toSet() else emptySet()
+        val english = activeLang == KbLanguage.EN
+        val allowOffensive = Prefs.allowOffensive(p)
+        val corrections = if (Prefs.autocorrectMode(p)==AutocorrectMode.OFF) emptyList() else
+            list.corrections(literal,learnedSet,8,allowOffensive,
+                english && Prefs.slangDict(p),english && Prefs.techDict(p),
+                Prefs.racialSlurPredictions(p),Prefs.correctionAdjacency(p,activeLang))
+                .filter { selectedWordToken(it) && it != literal && !MatureLexicon.containsToken(it) }
+        val choices = corrections.toMutableList()
+        if (corrections.isNotEmpty()) choices.add(0,literal)
+        if (Prefs.learn(p) && contextLearningAllowed &&
+            offerAddWord(literal,list.contains(literal),literal.lowercase() in learnedSet))
+            choices.add("+"+literal)
+        if (choices.isEmpty()) return
+        val distinct = choices.distinct().take(10)
+        selectedWordCandidates = SelectedWordCandidates(currentEditorKey,start,end,literal,distinct)
+        v.suggestions = distinct
+    }
+
     private fun updateSuggestions() {
         emojiMatch = null
         guardStaleComposing("suggestions")
@@ -1843,6 +1885,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         refreshLearnedReset(p)
         val v = view ?: return
         v.nextTapHints = emptySet()
+        if (v.hasSelection) { refreshSelectedWordSuggestions(p,v); return }
+        selectedWordCandidates = null
         if (!fieldAllowsSuggestions || !Prefs.suggestionsForLanguage(p, activeLang)) {
             v.suggestions = emptyList()
             v.emojiSuggestions = emptyList()
@@ -2001,6 +2045,13 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         onTextInner(text)
     }
 
+    private fun maybeReturnAfterPunctuation(text: String) {
+        val v = view ?: return
+        if (currentInputConnection != null && returnAfterPunctuation(
+                Prefs.returnAfterPunct(Prefs.get(this)),v.page.name,editorScope,
+                passwordField || credentialField,text)) v.page = Page.ALPHA
+    }
+
     private fun onTextInner(text: String) {
         feedback(text)
         if (clipChip.onTyping()) updateClipChipUi()
@@ -2009,6 +2060,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val out = if (text.length == 1 && text[0].isLetter() && shift.isShifted &&
             text == text.lowercase()) text.uppercase() else text
         typeChar(out)
+        maybeReturnAfterPunctuation(out)
         if (out.length == 1 && out[0].isLetter()) {
             shift.consumeLetter(); autoShift = false
             view?.shiftMode = shift.mode
@@ -2044,6 +2096,27 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun onSuggestionInner(word: String) {
         if (passwordField || credentialField) return
+        val chosen = selectedWordCandidates
+        if (chosen != null || view?.hasSelection == true) {
+            val ic = currentInputConnection ?: return
+            if (chosen == null || !chosen.permits(currentEditorKey,lastKnownSelStart,
+                    lastKnownSelEnd,ic.getSelectedText(0)?.toString(),word)) return
+            if (word.startsWith("+")) {
+                onLearnWord(chosen.literal); return
+            }
+            // No surrounding deletion or trailing space on selection replacement.
+            guardStaleComposing("selected suggestion")
+            if (currentInputConnection !== ic || !chosen.permits(currentEditorKey,
+                    lastKnownSelStart,lastKnownSelEnd,ic.getSelectedText(0)?.toString(),word)) return
+            if (word == chosen.literal) return
+            if (ic.commitText(word,1)) {
+                selectedWordCandidates=null; view?.hasSelection=false
+                lastSwipeWord=null; lastSwipeAlternatives=emptyList()
+                lastAutoFix=null; view?.revertWord=null
+                feedback(word); speakReadback(word); afterEdit()
+            }
+            return
+        }
         feedback(word)
         if (!word.startsWith("+")) speakReadback(word)
         if (word.startsWith("+") && word.length > 1) {
@@ -2531,20 +2604,6 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             KeyboardView.TB_LANGUAGE -> onKey(Layouts.ENG)
             KeyboardView.TB_GALLERY -> onGallery()
             KeyboardView.TB_UNICODE -> view?.page = Page.UNICODE
-            KeyboardView.TB_TRANSLATE -> {
-                if (view?.page == Page.TRANSLATE) {
-                    // Tap target line cycles shipped languages.
-                    val langs = KbLanguage.values().toList()
-                    val cur = Prefs.translateTarget(Prefs.get(this))
-                    val next = langs[(langs.indexOf(cur) + 1) %
-                        langs.size]
-                    Prefs.get(this).edit()
-                        .putString(Prefs.TRANSLATE_TARGET, next.code)
-                        .apply()
-                    view?.translateTargetLabel = next.displayName
-                    view?.invalidate()
-                } else view?.page = Page.TRANSLATE
-            }
             KeyboardView.TB_SETTINGS -> {
                 try {
                     markIntentionalHide()
@@ -2627,8 +2686,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             lastAutoFix = null; view?.revertWord = null
         }
         if (selected) {
-            view?.suggestions = emptyList()
-            view?.emojiSuggestions = emptyList()
+            updateSuggestions()
         } else {
             updateAutoCap()
             updateSuggestions()
@@ -3068,7 +3126,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                         modelError = VoiceModelsStore
                             .ensureErrorMessage(ensured.error); null
                     } else try {
-                        WhisperNative.transcribe(file.absolutePath, samples,
+                        WhisperGpu.transcribe(this, file.absolutePath, samples,
                             if (targetLang == KbLanguage.EN)
                                 whisperPrompt()
                             else "",
@@ -3598,6 +3656,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                     else code.uppercase()
                 else code
                 typeChar(out)
+                maybeReturnAfterPunctuation(out)
                 if (out.length == 1 && out[0].isLetter()) {
                     shift.consumeLetter(); autoShift = false
                     view?.shiftMode = shift.mode
@@ -3699,11 +3758,16 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             if(word.isNotEmpty()) rejectedCorrectionRetry.consume(
                 currentEditorKey,word,lastKnownSelStart-word.length) else false
         } else { rejectedCorrectionRetry.clear(); false }
+        val autoContext = if (!suppressRetry && mode == AutocorrectMode.AUTOFIX &&
+            fieldAllowsSuggestions && english && word.isNotEmpty() &&
+            Archaeology.contextualPrediction(Prefs.uiMode(p), Prefs.style(p)) &&
+            before.endsWith(word)) corpusContext?.strongContinuations(before.dropLast(word.length)).orEmpty()
+        else emptyList()
         val fix = if (!suppressRetry && mode == AutocorrectMode.AUTOFIX && fieldAllowsSuggestions && word.isNotEmpty())
             activeWordList()?.confidentCorrection(word, learnedSet,
                 Prefs.allowOffensive(p),
                 english && Prefs.slangDict(p), english && Prefs.techDict(p),
-                Prefs.racialSlurPredictions(p), Prefs.correctionAdjacency(p, activeLang))
+                Prefs.racialSlurPredictions(p), Prefs.correctionAdjacency(p, activeLang), autoContext)
         else null
         if (spaceAction(mode, fix != null) == SpaceAction.APPLY_FIX && fix != null) {
             if (composingText.isNotEmpty()) composingText = ""

@@ -91,3 +91,73 @@ class RejectedCorrectionRetry {
         return editor==r.editor&&start==r.start&&word==r.word
     }
 }
+
+
+/** WP7 documented one-finger Shift-slide-release shortcut, independent of
+ * ordinary shift/caps state. A second pointer/cancel cannot commit. */
+fun quickShiftSupported(mode: KbUiMode, style: KbStyle): Boolean =
+    style == KbStyle.WP && isWp7Era(mode)
+
+fun quickShiftLetter(code: String?, language: KbLanguage): String? =
+    code?.takeIf { it.length == 1 && it[0].isLetter() }?.let {
+        if (language == KbLanguage.TR) turkishUpper(it) else it.uppercase(java.util.Locale.ROOT)
+    }
+
+class QuickShiftGlide {
+    var candidate = false; private set
+    var active = false; private set
+    private var pointer = -1
+    private var cancelled = false
+    fun down(eligible: Boolean, id: Int) {
+        reset(); candidate = eligible; pointer = if (eligible) id else -1
+    }
+    fun move(id: Int, pointerCount: Int, distance: Float, threshold: Float): Boolean {
+        if (active) {
+            if (id != pointer || pointerCount != 1) cancelled = true
+            return true
+        }
+        if (!candidate) return false
+        if (id != pointer || pointerCount != 1) { reset(); return false }
+        if (distance >= threshold) { candidate = false; active = true; return true }
+        return false
+    }
+    fun extraPointer() { if (active) cancelled = true else reset() }
+    fun finish(id: Int, validUp: Boolean, key: String?, language: KbLanguage): String? {
+        val result = if (active && !cancelled && validUp && pointer == id)
+            quickShiftLetter(key, language) else null
+        reset(); return result
+    }
+    fun reset() { candidate=false; active=false; pointer=-1; cancelled=false }
+}
+
+/** A selected single lexical token can expose manual corrections and explicit add.
+ * Selection content is ephemeral, never persisted or logged. */
+fun selectedWordToken(text: String?): Boolean = text != null && text.length in 1..64 &&
+    Regex("[\\p{L}\\p{M}]+(?:['’][\\p{L}\\p{M}]+)*").matches(text)
+data class SelectedWordCandidates(val editor: String?, val start: Int, val end: Int,
+                                  val literal: String, val choices: List<String>) {
+    fun permits(currentEditor: String?, selectionA: Int, selectionB: Int,
+                selected: String?, candidate: String): Boolean =
+        editor != null && editor == currentEditor && start >= 0 && end > start &&
+            minOf(selectionA,selectionB) == start && maxOf(selectionA,selectionB) == end &&
+            selected == literal && end - start == literal.length && candidate in choices
+}
+
+
+/** User-selectable return from the persistent symbols pages after punctuation.
+ * Never changes number, password, email, URL or other protected field layouts. */
+fun returnAfterPunctuation(enabled: Boolean, page: String?, scope: EditorKeyboardScope,
+                           protected: Boolean, text: String): Boolean {
+    if (!enabled || protected || scope != EditorKeyboardScope.NORMAL ||
+        page !in setOf("SYM","SYM2") || text.isEmpty() || text.length > 8) return false
+    var i=0
+    while (i<text.length) {
+        val cp=text.codePointAt(i)
+        if (Character.getType(cp) !in setOf(Character.CONNECTOR_PUNCTUATION.toInt(),
+            Character.DASH_PUNCTUATION.toInt(), Character.START_PUNCTUATION.toInt(),
+            Character.END_PUNCTUATION.toInt(), Character.INITIAL_QUOTE_PUNCTUATION.toInt(),
+            Character.FINAL_QUOTE_PUNCTUATION.toInt(), Character.OTHER_PUNCTUATION.toInt())) return false
+        i+=Character.charCount(cp)
+    }
+    return true
+}

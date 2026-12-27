@@ -1279,6 +1279,11 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
 
     companion object {
         const val FREQ_TIER = 25_025
+        // Narrow, independently authored typo exceptions. Some corpora contain
+        // these misspellings as dictionary entries; user-learned literal words win.
+        private val standardTypos = mapOf("teh" to "the", "recieve" to "receive",
+            "adress" to "address", "becuase" to "because", "definately" to "definitely",
+            "seperate" to "separate", "wierd" to "weird", "thier" to "their")
         val contractions: Map<String, String> = mapOf(
             "dont" to "don't", "cant" to "can't", "wont" to "won't",
             "im" to "I'm", "ive" to "I've", "ill" to "I'll", "id" to "I'd",
@@ -1323,6 +1328,7 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         // Other keyboards: "Did you mean crunch?" Us: "No. He meant CRONCH."
         if (word == "crunch" || word == "cronc") out.add("CRONCH")
         contractions[word]?.let { out.add(applyCase(wordRaw, it)) }
+        standardTypos[word]?.takeIf { it in freqSet }?.let { out.add(applyCase(wordRaw, it)) }
         if (allowTech) TechDict.aliases[word]?.let {
             if (it !in out) out.add(it)
         }
@@ -1392,7 +1398,8 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         allowSlang: Boolean = true,
         allowTech: Boolean = true,
         allowSlurs: Boolean = false,
-        adjacent: (Char, Char) -> Boolean = KeyboardAdjacency::adjacent
+        adjacent: (Char, Char) -> Boolean = KeyboardAdjacency::adjacent,
+        strongContext: List<String> = emptyList()
     ): String? {
         // CRONCH is offered, never forced, even in auto-fix mode.
         if (wordRaw.lowercase() == "crunch" || wordRaw.lowercase() == "cronc")
@@ -1405,10 +1412,12 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         val word = wordRaw.lowercase()
         // Never replace valid words, ambiguous contractions, or deliberate style.
         // Apostrophe variants remain available for explicit selection.
-        if ((contains(word) && word !in setOf("teh", "recieve", "adress")) ||
+        if (word in learned || hasInternalCaps(wordRaw) ||
+            (contains(word) && word !in standardTypos) ||
             word in setOf("cant", "wont", "ill", "id", "im", "ive") ||
             wordRaw.all { !it.isLetter() || it.isUpperCase() }) return null
-        val ranked = corrections(wordRaw, learned, 3, allowOffensive,
+        standardTypos[word]?.takeIf { it in freqSet }?.let { return applyCase(wordRaw, it) }
+        val ranked = corrections(wordRaw, learned, 6, allowOffensive,
             allowSlang, allowTech, allowSlurs, adjacent)
         val top = ranked.firstOrNull() ?: return null
         if (MatureLexicon.containsToken(top)) return null
@@ -1416,15 +1425,19 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
             return top.takeIf { ' ' !in it }
         val distance = weightedEditDistance(word, top.lowercase(), adjacent)
         if (distance > 1.0 || ' ' in top) return null
-        // Explicit high-frequency typo pairs only, when normal correction
-        // ranking already chose that exact destination. Preserve old "teh"
-        // behavior without overriding near-tied candidates generally.
-        val standardTypo = mapOf("teh" to "the", "recieve" to "receive", "adress" to "address")[word]
-        if (standardTypo != null && top.equals(standardTypo, ignoreCase = true)) return top
         val nextDistance = ranked.drop(1).minOfOrNull {
             weightedEditDistance(word, it.lowercase(), adjacent)
         }
-        // Ambiguous near matches are suggestions, not automatic edits.
+        // Resolve a near tie only when the mapped corpus has a dominant
+        // multi-word continuation AND that continuation is an equally close,
+        // familiar, non-sensitive candidate. Otherwise preserve literal text.
+        if (nextDistance != null && nextDistance - distance < .25 && strongContext.size == 1) {
+            val candidate = ranked.firstOrNull { it.equals(strongContext.single(), ignoreCase = true) }
+            if (candidate != null && candidate.lowercase() in freqSet &&
+                !Profanity.isProfane(candidate) && !MatureLexicon.containsToken(candidate) &&
+                ' ' !in candidate && weightedEditDistance(word, candidate.lowercase(), adjacent) <= distance &&
+                distance <= 1.0) return applyCase(wordRaw, strongContext.single())
+        }
         return top.takeIf { nextDistance == null || nextDistance - distance >= .25 }
     }
 
@@ -4110,13 +4123,13 @@ fun centeredStripStart(areaW: Float, totalW: Float,
 
 object DiagTags {
     val all = listOf("IME", "CURSOR", "COMPOSE", "SWIPE", "VOICE",
-        "DICT", "LANG", "MODE", "THEME", "TRANSLATE", "CLIPBOARD",
+        "DICT", "LANG", "MODE", "THEME", "CLIPBOARD",
         "AUTOFILL", "CRASH", "SETUP")
 }
 
 /**
  * Logger redaction: events are ours and never carry typed,
- * clipboard, transcript, or translation contents by design.
+ * clipboard or transcript contents by design.
  * This belt-and-braces pass strips quoted strings, emails,
  * and long digit runs (codes/identifiers) before persisting.
  */
@@ -5959,25 +5972,6 @@ fun pushRecentSymbol(recents: List<String>, glyph: String,
                      cap: Int = 24): List<String> =
     (listOf(glyph) + recents.filter { it != glyph }).take(cap)
 
-// ---------- Live translate state (offline-gated) ----------
-
-/**
- * Live translate ships as a toggle + panel shell in 1.1.7.
- * No quality offline model route fits the license/size gate
- * yet, and typed text never goes to a cloud API silently.
- * Insert/replace only unlock when an offline model is present
- * (1.1.8 downloadable per-pair models roadmap).
- */
-data class TranslateState(
-    val enabled: Boolean = false,
-    val target: KbLanguage = KbLanguage.ES,
-    val modelReady: Boolean = false
-) {
-    val canInsert: Boolean get() = enabled && modelReady
-    fun toggled(on: Boolean) = copy(enabled = on)
-    fun withTarget(lang: KbLanguage) = copy(target = lang)
-}
-
 // ---------- Voice commands + formatting (1.1.7) ----------
 
 /**
@@ -6064,7 +6058,6 @@ fun composingRegion(wordLength: Int, cursorPos: Int): Pair<Int, Int>? =
 /** Feature toggle defaults audit (plain copy in settings). */
 val featureToggleDefaults: Map<String, Boolean> = mapOf(
     "live_transcription" to true,
-    "live_translate" to false,
     "unicode_panel" to true,
     "voice_formatting" to true,
     "silence_auto_stop" to false,

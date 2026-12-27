@@ -280,10 +280,10 @@ private fun roundTwoRegression() {
         Archaeology.w10SizeFraction(1) in .90f.. .92f && Archaeology.w10SizeFraction(2)==1f)
     val (w,x)=Archaeology.w10GridGeometry(677f,0f,0)
     check("W10 small grid is centered", kotlin.math.abs(w-560f)<1f && kotlin.math.abs(x-58.5f)<1f)
-    check("single-symbol glide verified Nokia 7.5/7.8/8.0 and later; WP7.0 unverified",
+    check("single-symbol glide documented WP7 before Mango through W10M",
         listOf(KbUiMode.WP75, KbUiMode.WP78, KbUiMode.WP80, KbUiMode.WP81,
             KbUiMode.WP81U2, KbUiMode.W10M1511, KbUiMode.LUMIA).all(Archaeology::heldSymbolGlide) &&
-        !Archaeology.heldSymbolGlide(KbUiMode.WP70))
+        Archaeology.heldSymbolGlide(KbUiMode.WP70))
     check("one-shot symbol glide refuses controls, letters, spaces and null",
         listOf(null,"SHIFT","ABC","a"," ").none(::quickSymbolEligible) &&
         listOf("3","!","£").all(::quickSymbolEligible))
@@ -2694,12 +2694,8 @@ fun main(args: Array<String>) {
         !livePartialDue(8_000, 0, 1000) &&
         !livePartialDue(20_000, 19_000, 1000) &&
         !livePartialDue(32_000, 0, 100))
-    check("translate state offline gated",
-        !TranslateState().enabled && !TranslateState().canInsert &&
-        !TranslateState(enabled = true).canInsert &&
-        TranslateState(enabled = true, modelReady = true).canInsert)
     check("feature toggle defaults sane",
-        featureToggleDefaults["live_translate"] == false &&
+        "live_translate" !in featureToggleDefaults &&
         featureToggleDefaults["unfiltered_dictionary"] == false &&
         "racial_slur_predictions" !in featureToggleDefaults &&
         "allow_offensive" !in featureToggleDefaults &&
@@ -2772,7 +2768,7 @@ fun main(args: Array<String>) {
     check("logger tags complete",
         DiagTags.all.containsAll(listOf("IME", "CURSOR", "COMPOSE",
             "SWIPE", "VOICE", "DICT", "LANG", "MODE", "THEME",
-            "TRANSLATE", "CLIPBOARD", "AUTOFILL", "CRASH")))
+            "CLIPBOARD", "AUTOFILL", "CRASH")))
 
 
     // ---- modern toolbar layout + latency gate

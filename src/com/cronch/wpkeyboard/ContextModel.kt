@@ -26,7 +26,16 @@ class CorpusContextModel private constructor(private val data: ByteBuffer,
         return 1
     }
 
-    private fun row(key: String): List<String> {
+    private data class Continuation(val word: String, val count: Int)
+    // Only public corpus keys and rows, not typed prefixes or learned words.
+    // A small bounded access-order cache avoids repeated binary scans while
+    // the user extends the same token. All cached data is already in the asset.
+    private val cache = object : LinkedHashMap<String, List<Continuation>>(24, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Continuation>>?) = size > 24
+    }
+    @Synchronized private fun row(key: String): List<Continuation> =
+        cache[key] ?: readRow(key).also { if (it.isNotEmpty()) cache[key] = it }
+    private fun readRow(key: String): List<Continuation> {
         var low = 0; var high = starts.lastIndex
         while (low <= high) {
             val mid = (low + high) ushr 1
@@ -43,7 +52,7 @@ class CorpusContextModel private constructor(private val data: ByteBuffer,
                 return String(bytes, Charsets.US_ASCII).trim().split(' ').mapNotNull { token ->
                     val word = token.substringBefore(':', "")
                     val count = token.substringAfter(':', "").toIntOrNull()
-                    word.takeIf { count != null && count > 0 && trustedContextToken(it) }
+                    if (count != null && count > 0 && trustedContextToken(word)) Continuation(word, count) else null
                 }.take(8)
             }
         }
@@ -61,11 +70,29 @@ class CorpusContextModel private constructor(private val data: ByteBuffer,
         val out = LinkedHashSet<String>()
         for (n in history.size downTo 1) {
             for (candidate in row(history.takeLast(n).joinToString(" "))) {
-                if (candidate.startsWith(p) && candidate != p) out.add(candidate)
+                if (candidate.word.startsWith(p) && candidate.word != p) out.add(candidate.word)
                 if (out.size >= limit.coerceAtMost(12)) return out.toList()
             }
         }
         return out.toList()
+    }
+    /**
+     * Strong automatic-correction evidence only from a two-or-more-word
+     * corpus context. No unigram fallback, no user history, no low-count
+     * or close-ranked row. Returns at most one candidate.
+     */
+    fun strongContinuations(prior: String): List<String> {
+        val history = corpusContextTail(prior, 5)
+        for (n in history.size downTo 2) {
+            val candidates = row(history.takeLast(n).joinToString(" "))
+            if (candidates.isEmpty()) continue
+            val sorted = candidates.sortedByDescending { it.count }
+            val top = sorted.first()
+            val runnerUp = sorted.getOrNull(1)?.count ?: 0
+            return if (top.count >= 20 && top.count.toLong() >= 3L * runnerUp)
+                listOf(top.word) else emptyList()
+        }
+        return emptyList()
     }
     companion object {
         fun fromBuffer(input: ByteBuffer): CorpusContextModel {

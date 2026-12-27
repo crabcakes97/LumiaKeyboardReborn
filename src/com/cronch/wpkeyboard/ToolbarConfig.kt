@@ -7,7 +7,7 @@ object ToolbarConfig {
         "TB_SELECT_ALL" to "Select all", "TB_CLIPBOARD" to "Clipboard",
         "TB_VOICE" to "Voice", "TB_EMOJI" to "Emoji", "TB_EDIT" to "Edit",
         "TB_SETTINGS" to "Settings", "TB_LANGUAGE" to "Language",
-        "TB_GALLERY" to "Photos", "TB_UNICODE" to "Symbols", "TB_TRANSLATE" to "Translate")
+        "TB_GALLERY" to "Photos", "TB_UNICODE" to "Symbols")
     val ids = actions.map { it.first }
     data class Config(val order: List<String>, val hidden: Set<String>, val customized: Boolean) {
         fun visible() = order.filterNot { it in hidden }

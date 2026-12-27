@@ -19,7 +19,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-enum class Page { ALPHA, SYM, SYM2, NUMBER, EMOJI, CLIPBOARD, EDIT, VOICE, UNICODE, TRANSLATE }
+enum class Page { ALPHA, SYM, SYM2, NUMBER, EMOJI, CLIPBOARD, EDIT, VOICE, UNICODE }
 
 enum class VoicePanelState { IDLE, PREPARING, RECORDING, TRANSCRIBING, ERROR }
 
@@ -83,7 +83,6 @@ class KeyboardView(ctx: Context) : View(ctx) {
         const val TB_LANGUAGE = "TB_LANGUAGE"
         const val TB_ELLIPSIS = "TB_ELLIPSIS"
         const val TB_UNICODE = "TB_UNICODE"
-        const val TB_TRANSLATE = "TB_TRANSLATE"
         const val TB_GALLERY = "TB_GALLERY"
         /** Emoji scroll position, kept while the session lasts. */
         val emojiMemory = EmojiScrollMemory()
@@ -182,8 +181,6 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var spaceHeld = false
     private var spaceLangFired: Boolean = false
     var unicodeEnabled: Boolean = true
-    var translateEnabled: Boolean = false
-    var translateTargetLabel: String = "Español"
     var unicodeRecents: List<String> = emptyList()
     var gradientAccent: Boolean = false
         set(v) { field = v; invalidate() }
@@ -590,6 +587,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var downY = 0f
     private var lastTouchX = 0f
     private var lastTouchY = 0f
+    private val quickShift = QuickShiftGlide()
     private var quickSymbolCandidate = false
     private var quickSymbolActive = false
     private var quickSymbolPointer = -1
@@ -728,6 +726,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var spaceCandidate = false
     private var nubDownMsForSpace = 0L
     private fun cancelLayoutGesture() {
+        quickShift.reset()
         if (quickSymbolActive) page = Page.ALPHA
         quickSymbolCandidate = false; quickSymbolActive = false
         quickSymbolCancelled = false; quickSymbolPointer = -1; w10SymbolMenu = false
@@ -960,7 +959,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     }
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-    private val isPanel get() = page == Page.EMOJI || page == Page.CLIPBOARD || page == Page.EDIT || page == Page.VOICE || page == Page.UNICODE || page == Page.TRANSLATE
+    private val isPanel get() = page == Page.EMOJI || page == Page.CLIPBOARD || page == Page.EDIT || page == Page.VOICE || page == Page.UNICODE
 
     private fun alphaRows(): List<List<KeyDef>> {
         if (uiMode == KbUiMode.PC) return Layouts.pcRows(language)
@@ -1206,7 +1205,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
             else if (archaeologyActive && !isW10Mobile(uiMode)) "space"
             else (spaceLangLabel ?: "")
         Layouts.SHIFT, Layouts.BACK, Layouts.EMOJI, Layouts.ENTER -> ""
-        else -> keyLabelCase(def.label, def.code, shiftMode,
+        else -> keyLabelCase(def.label, def.code, if (quickShift.active) ShiftMode.ONCE else shiftMode,
             language, uiMode)
     }
 
@@ -1236,7 +1235,6 @@ class KeyboardView(ctx: Context) : View(ctx) {
             Page.EDIT -> drawEditPanel(canvas, pal)
             Page.VOICE -> drawVoicePanel(canvas, pal)
             Page.UNICODE -> drawUnicodePanel(canvas, pal)
-            Page.TRANSLATE -> drawTranslatePanel(canvas, pal)
             else -> Unit
         }
         // Metro turnstile: brief slide-in on page change.
@@ -1273,7 +1271,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var toolbarCacheKey: String = ""
     private fun toolbarButtons(): List<Pair<String, RectF>> {
         val key = "$stripX|$stripW|$stripHeight|$adjShowToolbar|" +
-            "$circlesMode|$uiMode|$style|$density|$toolbarEmojiVisible|$toolbarMaster|$toolbarConfig|$unicodeEnabled|$translateEnabled"
+            "$circlesMode|$uiMode|$style|$density|$toolbarEmojiVisible|$toolbarMaster|$toolbarConfig|$unicodeEnabled"
         if (key == toolbarCacheKey) return toolbarCache
         val buttons = computeToolbarButtons()
         toolbarCache = buttons; toolbarCacheKey = key
@@ -1661,14 +1659,6 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     cy - (textPaint.descent() + textPaint.ascent()) / 2,
                     textPaint)
             }
-            TB_TRANSLATE -> {
-                textPaint.color = color; textPaint.textSize = r * 1.25f
-                textPaint.typeface = boldTypeface
-                canvas.drawText("文A", cx,
-                    cy - (textPaint.descent() + textPaint.ascent()) / 2,
-                    textPaint)
-                textPaint.typeface = lightTypeface
-            }
             TB_ELLIPSIS -> {
                 paint.color = color
                 for (i in -1..1)
@@ -1679,8 +1669,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     }
 
     private fun availableToolbarActions() = ToolbarConfig.actions.filter {
-        (it.first != TB_UNICODE || unicodeEnabled) &&
-            (it.first != TB_TRANSLATE || translateEnabled)
+        it.first != TB_UNICODE || unicodeEnabled
     }
     private val toolbarMenuItems: List<Pair<String, String>>
         get() {
@@ -2002,21 +1991,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         drawAccentNubCore(canvas, r, nubAlpha)
         }
         paint.alpha = 255; strokePaint.alpha = 255
-        // Edge glow while edge-repeat is running.
-        if (edgeDir != EdgeDir.NONE) {
-            paint.color = effectiveAccent(); paint.alpha = 90
-            val t = dp(4f)
-            when (edgeDir) {
-                EdgeDir.UP -> canvas.drawRect(0f, 0f, width.toFloat(), t, paint)
-                EdgeDir.DOWN -> canvas.drawRect(0f, height - t,
-                    width.toFloat(), height.toFloat(), paint)
-                EdgeDir.LEFT -> canvas.drawRect(0f, 0f, t, height.toFloat(), paint)
-                EdgeDir.RIGHT -> canvas.drawRect(width - t, 0f,
-                    width.toFloat(), height.toFloat(), paint)
-                EdgeDir.NONE -> Unit
-            }
-            paint.alpha = 255
-        }
+        // Directional nub arrows provide feedback, without painting an unrelated full-screen edge stripe.
         // Four arrows while engaged. Normal drag direction and edge repeat
         // both highlight the active arrow, independently of cursor movement.
         if (nubDragging) {
@@ -2458,28 +2433,6 @@ class KeyboardView(ctx: Context) : View(ctx) {
             items[idx].glyph else null
     }
 
-    // ---------- Live translate panel (offline-gated shell) ----------
-    private fun drawTranslatePanel(canvas: Canvas, pal: Palette) {
-        val r = unicodePanelRect()
-        paint.color = pal.bg; canvas.drawRect(r, paint)
-        val cx = r.centerX()
-        textPaint.color = pal.text; textPaint.textSize = dp(20f)
-        textPaint.typeface = lightTypeface
-        canvas.drawText("Live translate", cx, r.top + dp(44f), textPaint)
-        textPaint.color = pal.sub; textPaint.textSize = dp(14f)
-        val lines = wrapPanelText(
-            "Offline translate models are not in this build yet. " +
-            "They will download per language pair, only when you " +
-            "tap. No text leaves this phone.", 42)
-        lines.forEachIndexed { i, line ->
-            canvas.drawText(line, cx, r.top + dp(76f + i * 20f),
-                textPaint)
-        }
-        textPaint.color = effectiveAccent(); textPaint.textSize = dp(16f)
-        canvas.drawText("Target: $translateTargetLabel  (tap to change)",
-            cx, r.bottom - dp(28f), textPaint)
-    }
-
     private fun drawVoicePanel(canvas: Canvas, pal: Palette) {
         val r = voicePanelRect()
         paint.color = pal.bg; canvas.drawRect(r, paint)
@@ -2653,15 +2606,13 @@ class KeyboardView(ctx: Context) : View(ctx) {
         val sections = clipboardSections(clipboardTab, cur != null,
             pinned.isNotEmpty(), history.isNotEmpty(), clipImages.isNotEmpty())
         val confirmation = clipboardConfirmation
-        if (sections.isNotEmpty() || confirmation != null) {
-            val hint = when (confirmation) {
-                ClipboardConfirmation.ClearText -> "Clear unpinned text? Pinned stays."
-                ClipboardConfirmation.ClearPhotos -> "Clear all saved photos?"
-                is ClipboardConfirmation.DeletePhoto -> "Delete this saved photo?"
-                null -> if (clipboardTab == ClipboardTab.TEXT)
-                    "Tap text to paste · Hold to pin" else "Tap photo to paste · Hold to delete"
-            }
-            rows.add(ClipRow.Header(hint))
+        // Keep necessary destructive-action confirmation, not redundant
+        // instructions on every visit to the clipboard.
+        when (confirmation) {
+            ClipboardConfirmation.ClearText -> rows.add(ClipRow.Header("Clear unpinned text? Pinned stays."))
+            ClipboardConfirmation.ClearPhotos -> rows.add(ClipRow.Header("Clear all saved photos?"))
+            is ClipboardConfirmation.DeletePhoto -> rows.add(ClipRow.Header("Delete this saved photo?"))
+            null -> Unit
         }
         for (section in sections) {
             when (section) {
@@ -3296,7 +3247,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         longPressFired = true
         when {
             p.def.code == Layouts.SHIFT -> {
-                buzz(); listener?.onKey("SHIFT_LONG")
+                quickShift.reset(); buzz(); listener?.onKey("SHIFT_LONG")
             }
             p.def.code == Layouts.ENG -> {
                 buzz()
@@ -3442,6 +3393,43 @@ class KeyboardView(ctx: Context) : View(ctx) {
             handler.removeCallbacks(longPressRunnable)
             releaseTouch(); invalidate(); return true
         }
+        // WP7 Shift-slide uses one gesture owner and commits one uppercase
+        // letter on valid release, never a Shift tap plus a second key.
+        if (quickShift.active) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                    quickShift.extraPointer(); pressed = null; invalidate(); return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    quickShift.move(event.getPointerId(0),event.pointerCount,0f,dp(12f))
+                    pressed = if (event.pointerCount == 1) keyAt(x,y)?.takeIf {
+                        quickShiftLetter(it.def.code,language) != null
+                    } else null
+                    invalidate(); return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_OUTSIDE -> {
+                    val valid = event.actionMasked == MotionEvent.ACTION_UP &&
+                        x in contentX..(contentX+contentW) &&
+                        y in stripHeight..(keyRects.maxOfOrNull { it.rect.bottom } ?: stripHeight)
+                    val key = if (valid) keyAt(x,y)?.def?.code else null
+                    val picked = quickShift.finish(if (event.pointerCount > 0) event.getPointerId(0) else -1,valid,key,language)
+                    pressed = null; longPressFired = false
+                    releaseTouch(); invalidate()
+                    picked?.let { listener?.onKey(it); buzz() }
+                    return true
+                }
+            }
+        }
+        if (quickShift.candidate && event.actionMasked == MotionEvent.ACTION_MOVE &&
+            !longPressFired && quickShift.move(event.getPointerId(0),event.pointerCount,
+                kotlin.math.hypot(x-downX,y-downY),dp(12f))) {
+            handler.removeCallbacks(longPressRunnable); resetSwipe(); claimTouch()
+            pressed = keyAt(x,y)?.takeIf { quickShiftLetter(it.def.code,language) != null }
+            invalidate(); return true
+        }
+        if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) quickShift.extraPointer()
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL ||
+            event.actionMasked == MotionEvent.ACTION_OUTSIDE) quickShift.reset()
         if (quickSymbolActive) {
             when (event.actionMasked) {
                 MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
@@ -3486,6 +3474,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 primaryPointerId = event.getPointerId(0)
+                quickShift.reset()
                 consumedPointers.clear()
                 layoutKeys()
                 downX = x; downY = y; lastTouchX = x; lastTouchY = y
@@ -3608,13 +3597,6 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 if (page == Page.UNICODE && y < unicodePanelRect().bottom) {
                     handleUnicodeDown(x, y); return true
                 }
-                if (page == Page.TRANSLATE &&
-                    y < unicodePanelRect().bottom) {
-                    if (y > unicodePanelRect().bottom - dp(56f)) {
-                        listener?.onToolbar(TB_TRANSLATE); buzz()
-                    }
-                    return true
-                }
                 if (page == Page.VOICE && y < voicePanelRect().bottom) {
                     handleVoiceDown(x, y); return true
                 }
@@ -3672,6 +3654,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 pressed = keyAt(x, y, tapHint = true)
                 pressed?.let { p ->
                     if (p.def.code == Layouts.BACK) { listener?.onKey(Layouts.BACK); buzz() }
+                    quickShift.down(quickShiftSupported(uiMode,style) && page == Page.ALPHA && p.def.code == Layouts.SHIFT, primaryPointerId)
                     quickSymbolCandidate = archaeologyActive && Archaeology.heldSymbolGlide(uiMode) && page == Page.ALPHA && p.def.code == Layouts.SYM
                     handler.postDelayed(longPressRunnable, longPressDelayMs)
                     // Swipe candidate: letter key on the alpha page.

@@ -2,6 +2,9 @@ package com.cronch.wpkeyboard
 
 fun main() {
     val defaults = ToolbarConfig.defaults()
+    check("TB_TRANSLATE" !in ToolbarConfig.ids)
+    val old = ToolbarConfig.decode("TB_TRANSLATE,TB_VOICE,TB_COPY", "TB_TRANSLATE", true)
+    check(old.order.take(2) == listOf("TB_VOICE", "TB_COPY") && "TB_TRANSLATE" !in old.hidden)
     check(defaults.order == ToolbarConfig.ids)
     val m = ToolbarConfig.decode("TB_COPY,TB_COPY,unknown,TB_GALLERY",
         "TB_COPY,unknown", true)

@@ -13,6 +13,7 @@
 # (Apache 2.0) from Google Maven; its res/ files live in res/.
 set -euo pipefail
 cd "$(dirname "$0")"
+: "${LUMIA_BASELINE25_APKS:?Exact signed production .25 payload directory required}"
 
 SDK="${ANDROID_SDK:-$HOME/workspace/toolchain/android-sdk}"
 BT="$SDK/build-tools/34.0.0"
@@ -30,11 +31,12 @@ build_edition() {
     local ed="$1" pkg label minsdk outfile
     if [ "$ed" = modern ]; then
         pkg="com.cronch.wpkeyboard"; label="Lumia Keyboard Reborn"
-        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.25.apk"
+        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.26.apk"
+
     else
         pkg="com.cronch.wpkeyboard.legacy"
         label="Lumia Keyboard Reborn Legacy"
-        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.25.apk"
+        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.26.apk"
     fi
     echo "== $ed edition ($pkg, minSdk $minsdk) =="
     local B="build/$ed"
@@ -55,7 +57,10 @@ object Edition {
 }
 EOF
         # No inline autofill code or AndroidX classes in Legacy.
-        rm "$SRC/InlineAutofill.kt"
+        rm "$SRC/InlineAutofill.kt" "$SRC/WhisperGpu.kt"
+        sed -i '/const val VOICE_GPU/d' "$SRC/Prefs.kt"
+        sed -i '/GPU-SETTINGS-BEGIN/,/GPU-SETTINGS-END/d' "$SRC/SettingsActivity.kt"
+        sed -i 's/WhisperGpu.transcribe(this, /WhisperNative.transcribe(/' "$SRC/WpKeyboardService.kt"
         python3 - "$SRC/WpKeyboardService.kt" <<'PYEOF'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
@@ -66,6 +71,7 @@ s = s.replace("import android.view.inputmethod.InlineSuggestionsRequest\n", "")
 s = s.replace("import android.view.inputmethod.InlineSuggestionsResponse\n", "")
 p.write_text(s)
 PYEOF
+
     fi
 
     # Resources copy; Legacy drops autofill res + modern method attrs.
@@ -84,23 +90,36 @@ PYEOF
     # prebuilt sorted extended blob, so process start skips
     # sorting/encoding ~2M words (1.1.11). Legacy gets the 25k
     # frequency tier + language packs, no model.
-    # Optional reproducible .25 QA path: use only unchanged payload entries
-    # from the exact signed .24 baseline APKs. No old dex, manifest, resources
+    # Optional reproducible .24 QA path: use only unchanged payload entries
+    # from the exact signed .23 baseline APKs. No old dex, manifest, resources
     # or signature metadata are copied. Baseline SHA is checked before use.
     local ASSETS="assets"
     local baseline=""
-    if [ -n "${LUMIA_BASELINE24_APKS:-}" ]; then
+    if [ -n "${LUMIA_BASELINE25_APKS:-}" ]; then
         local expected
         if [ "$ed" = modern ]; then
-            baseline="$LUMIA_BASELINE24_APKS/LumiaKeyboardReborn-Modern-1.1.24.apk"
-            expected=195f101a3b2ce3e7f2bd7922482105e13f638d3cc5c9b1b2f70f059a9c377939
+            baseline="$LUMIA_BASELINE25_APKS/LumiaKeyboardReborn-Modern-1.1.25.apk"
+            expected=b49ef6d210486b12941335f6b7bf7c9a04c10843b2519309fc52e37fce9accef
         else
-            baseline="$LUMIA_BASELINE24_APKS/LumiaKeyboardReborn-Legacy-1.1.24.apk"
-            expected=c7a77a0b0eeeadd525a91b8fb30958a18f9e70a27d4bb8c684959fdc97539a2d
+            baseline="$LUMIA_BASELINE25_APKS/LumiaKeyboardReborn-Legacy-1.1.25.apk"
+            expected=82806bc17e79f03cfb7c31ae70ca50bd5f443eed32c3609d02c105a49603f492
+        fi
+        test -f "$baseline"
+        [ "$(sha256sum "$baseline" | awk '{print $1}')" = "$expected" ] || { echo "Exact .25 baseline hash check failed"; exit 1; }
+        baseline="$(realpath "$baseline")"
+        ASSETS="$B/assets"; mkdir -p "$ASSETS"
+    elif [ -n "${LUMIA_BASELINE23_APKS:-}" ]; then
+        local expected
+        if [ "$ed" = modern ]; then
+            baseline="$LUMIA_BASELINE23_APKS/LumiaKeyboardReborn-Modern-1.1.23.apk"
+            expected=18589d4a433819ba45f20d2043af0a3ab390bbed8ee2e9e7a934c69dce40baed
+        else
+            baseline="$LUMIA_BASELINE23_APKS/LumiaKeyboardReborn-Legacy-1.1.23.apk"
+            expected=7fd0e54158c053844d4da6334fcd305555700b336571367624dafa2390da31cb
         fi
         test -f "$baseline"
         [ "$(sha256sum "$baseline" | awk '{print $1}')" = "$expected" ] ||
-            { echo "Exact .24 baseline hash check failed"; exit 1; }
+            { echo "Exact .23 baseline hash check failed"; exit 1; }
         baseline="$(realpath "$baseline")"
         ASSETS="$B/assets"; mkdir -p "$ASSETS"
     elif [ "$ed" = modern ]; then
@@ -150,6 +169,7 @@ PYEOF
             -e 's/android:name="\./android:name="com.cronch.wpkeyboard./g' \
             -e "s/Lumia Keyboard Reborn\"/$label\"/g" \
             -e "s/com.cronch.wpkeyboard.clipimages/$pkg.clipimages/" \
+            -e '/GPU-WORKER-BEGIN/,/GPU-WORKER-END/d' \
             -e '/android.permission.INTERNET/d' \
             AndroidManifest.xml > "$MANIFEST"
     fi
@@ -217,7 +237,7 @@ with zipfile.ZipFile(base) as old, zipfile.ZipFile(target, 'a', allowZip64=False
             continue
         assert not name.startswith('/') and '..' not in pathlib.PurePosixPath(name).parts
         if name in names:
-            # .25 has no new models, corpora, native or source attribution
+            # .24 has no new models, corpora, native or source attribution
             # assets. Every overlapping entry must be identical.
             assert old.read(name) == new.read(name), f"Unexpected duplicate payload {name}"
             continue
@@ -226,13 +246,18 @@ with zipfile.ZipFile(base) as old, zipfile.ZipFile(target, 'a', allowZip64=False
         with old.open(info) as source, new.open(copy.copy(info), 'w') as dest:
             shutil.copyfileobj(source, dest, 1024 * 1024)
         count += 1
-    print(f"Imported {count} exact .24 asset/library entries")
+    print(f"Imported {count} exact baseline asset/library entries")
 PYEOF
     elif [ "$ed" = modern ]; then
         # Native Whisper libs, stored uncompressed.
         zip -q -0 "$B/with-dex.apk" \
             lib/arm64-v8a/libcronchwhisper.so \
             lib/armeabi-v7a/libcronchwhisper.so
+    fi
+    if [ "$ed" = modern ]; then
+        test -f lib/arm64-v8a/libcronchwhispervk.so
+        [ "$(sha256sum lib/arm64-v8a/libcronchwhispervk.so | awk '{print $1}')" = "84f929f0726917032636d70b9047c1e1d6ce9edd2e5b8f5dd4043d58d5bde2df" ] || { echo "Unexpected GPU ELF hash"; exit 1; }
+        zip -q -0 "$B/with-dex.apk" lib/arm64-v8a/libcronchwhispervk.so
     fi
     "$BT/zipalign" -f -p 4 "$B/with-dex.apk" "$B/aligned.apk"
     "$BT/zipalign" -c -p 4 "$B/aligned.apk"
@@ -272,7 +297,11 @@ with zipfile.ZipFile(apk) as z:
                     count+=1
             old_assets = {i.filename for i in old.infolist() if not i.is_dir() and i.filename.startswith(('assets/','lib/'))}
             new_assets = {i.filename for i in z.infolist() if not i.is_dir() and i.filename.startswith(('assets/','lib/'))}
-            assert old_assets == new_assets, "Unexpected asset/library set change"
+            import os
+            expected_extra = {'lib/arm64-v8a/libcronchwhispervk.so'} if edition == 'modern' else set()
+            assert old_assets | expected_extra == new_assets, "Unexpected asset/library set change"
+            for name in expected_extra:
+                assert z.getinfo(name).compress_type == zipfile.ZIP_STORED
             print(f"Verified {count} exact baseline asset/library SHA-256, compression and set matches")
     assert not any(n.startswith('META-INF/') and n.upper().endswith(('.RSA','.DSA','.EC','.SF')) for n in z.namelist())
 PYEOF
@@ -331,7 +360,7 @@ case "${1:-all}" in
     legacy) build_edition legacy ;;
     all) build_edition modern; build_edition legacy
          if [ "${LUMIA_UNSIGNED_ONLY:-0}" != 1 ]; then
-             cp -f LumiaKeyboardReborn-Modern-1.1.25.apk LumiaKeyboardReborn-1.1.25.apk
+             cp -f LumiaKeyboardReborn-Modern-1.1.26.apk LumiaKeyboardReborn-1.1.26.apk
          fi ;;
     *) echo "usage: $0 [modern|legacy|all]"; exit 1 ;;
 esac

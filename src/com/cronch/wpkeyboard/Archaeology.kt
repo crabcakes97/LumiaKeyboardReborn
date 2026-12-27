@@ -118,8 +118,9 @@ object Archaeology {
 
     // Confirmed Nokia Lumia 800 (7.5) p26, Lumia 900 (7.8) p23,
     // Lumia 520/1020 (8.0), then the 8.1 and W10M families.
-    // Single-symbol glide is not word swipe. WP7.0 remains unverified.
-    fun heldSymbolGlide(mode: KbUiMode): Boolean = mode == KbUiMode.WP75 ||
+    // April 2011 Microsoft keyboard engineering tips cover pre-Mango WP7.
+    // Single-symbol glide is not word swipe.
+    fun heldSymbolGlide(mode: KbUiMode): Boolean = mode == KbUiMode.WP70 || mode == KbUiMode.WP75 ||
         mode == KbUiMode.WP78 || mode == KbUiMode.WP80 || isWp81Family(mode) || isW10Mobile(mode)
 
     fun heldLanguageSelector(mode: KbUiMode): Boolean =

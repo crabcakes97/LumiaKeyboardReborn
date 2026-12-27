@@ -1,7 +1,7 @@
 Lumia Keyboard Reborn
 =====================
 
-**CRONCH Labs — Engineering meets ✨fashion✨**
+**CRONCH Labs**
 
 Lumia Keyboard Reborn is a powerful Android keyboard built from scratch with a Windows Phone soul and modern muscle.
 
@@ -13,13 +13,15 @@ No account. No cloud typing. Neither edition requests INTERNET. Automatic cloud 
 
 The public comparative research is available in [Windows Phone interaction study](https://github.com/crabcakes97/LumiaKeyboardReborn/blob/main/WP-INTERACTION-STUDY.md). The deeper private firmware/source audits are kept separately from public release material.
 
+**1.1.26 — Interaction and prediction refinement:** Adds documented WP7-era Shift/symbol slide-release behavior, supported selected-word correction, and an optional return to letters after punctuation. Settings update profiles in place, the cursor nub no longer draws a redundant edge highlight, and clipboard controls retain their compact sections without instructional clutter. English offline correction uses a bounded corpus-context cache and strong multi-word evidence for close candidates, preserving learned, valid and ambiguous text. Automatic correction remains opt-in. Normal Android hardware-accelerated rendering remains independent of optional Modern Whisper Vulkan transcription; CPU fallback and live CPU transcription remain available. GPU speed and full historical runtime parity still require device testing. See the [interaction study](WP-INTERACTION-STUDY.md).
+
 **1.1.25 — Metro refinement and interaction polish 🐔:** Includes the .24 customizable toolbar and master toggle, contextual correction improvements and separate text/photos clipboard tabs. New compact text rows restore the tap-to-paste hint; photos can be displayed as a thumbnail grid or list. Dedicated Gallery and tab-specific clear controls reduce clutter. Language settings retain the current scroll position, keyboard height is adjustable, and Metro settings sliders use rectangular handles with accessible touch targets. Key labels now maintain stable font weight across idle and active suggestion states. Adds documented era-specific hold alternatives, early input-field distinctions, per-language suggestion preferences, and Windows 10 Mobile interaction refinements. Both editions are signed with the existing release key; general host regression (1,083 tests), era, typography, clipboard, UI, emoji and Unicode fixtures passed. This is an independent implementation, not exact runtime parity with Microsoft keyboards. Original-device comparisons remain welcome. Offline Whisper remains CPU-based in this release; transcription time varies by hardware, recording and model.
 
 **1.1.23 — Major interaction and quality-of-life update 🌷🌹🥀🪾🐔:** Follow-up to the maintainer's .22 observations. Gallery results stage one explicitly picked image in private storage and wait for the originating editor; Automatic voice prefers available verified on-device Android speech, explicit Whisper remains selectable. Selecting a theme now resets the manual accent and gradient override, the number-pad space label no longer shares a glyph, and language taps/swipes no longer cycle to another system IME. CRONCH Mode shows its actual state and its whole setting row is clickable. Editing after deleting a separator now predicts the complete rejoined prefix rather than composing a suffix-only word. W10M pressed cursor feedback is independently rendered. Includes source-audited input-class, voice lifecycle, inline autofill, Unicode grapheme editing, clipboard privacy and cursor/selection fixes, documented historical single-symbol glide and held language selection, named per-era layouts, Unicode Emoji 18.0 picker with 3,972 RGI/component sequences and CLDR 49 aliases (installed font support varies), emoji key/toolbar controls, complete scaled Adjust preview and easy scoped reset. See the public [Windows Phone interaction study](WP-INTERACTION-STUDY.md). Screenshot detection was confirmed working with full photo permission by the maintainer; no detector algorithm change. Local Whisper processing can take longer depending on device, recording length and selected model. Both APKs are signed with the previous release key; 1,083 general host regression tests passed alongside Unicode, emoji, layout and editor fixtures. The maintainer tested the .23 APK on Xiaomi and approved release; exact runtime parity is not established. Customizable toolbar ordering and a master toolbar toggle were added in subsequent updates.
 
 **1.1.22 baseline (previously tested):** W10M's three reference-scaled sizes and measured URL layout, per-era layout settings, custom English letters/Colemak, swipe-to-symbol, W10M placement menu and space movement, cursor edge-repeat exclusivity, permission-aware screenshot picker hints, and a compact offline English context model (129,864 contexts; 553,750 continuation pairs) plus six-word field-local context. Normal synthetic top-1 swipe exceeded 90% on independent QWERTY and Colemak holdout traces; faster/rougher gestures remain below that target. WP7/8.1 appearance defaults unchanged. The original .22 build was signed and tested by the maintainer; behavior parity remains under review.
 
-Latest public release: [v1.1.25](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.25)
+Latest release: [v1.1.26](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.26)
 
 **1.1.21 — Major Firmware-Informed Overhaul 🌷🌹🥀🪾:** Read-only keyboard component inspection covers six Lumia stock packages and a separate 1709 emulator reference; evidence and limitations are tracked in the research notes. WP8.1 visual reference proportions and symbol layout inform the original Flat implementation, with Update 2 sharing the family approximation. Windows 10 Mobile 1511 and 1709 have distinct research profiles and retain the same independently drawn W10M layout pending verified visual differences. The existing offline context uses up to four prior words and local field-scoped learning; the supplemental lexicon does not change the swipe or autocorrect ranking. Screenshot pickup and wrapped-line cursor navigation have targeted source fixes requiring physical-device QA. Both editions omit INTERNET, runtime model downloads and unrestricted voice recognizers. The supplemental tier leaves the original frequency, swipe and correction pools unchanged. Both signed APKs passed package integrity checks and 987 host regression tests passed. Known issue: screenshot pasting is not working yet on the maintainer's device; Windows 10 key spacing remains under review. See docs/SUPPLEMENTAL-LEXICON-AUDIT.json and the source attribution notices for the exact entry types and integrity checks.
 
@@ -45,7 +47,7 @@ Editions
 **Modern**
 The full build.
 
-**Download size: ~345.52 MB.** Most of that size is bundled language packs and the three offline Whisper models, so voice typing works without downloading models separately.
+**Download size: approximately 373 MB.** Most of that size is bundled language packs and the three offline Whisper models, so voice typing works without downloading models separately.
 
 - Offline Whisper voice typing
 - 2,000,000 original English dictionary entries plus a separate supplemental lexicon of 3,000,000 attested rare forms and proper names; supplemental manual-prefix lookup only (Modern)
@@ -117,7 +119,7 @@ Edition comparison
 Build
 -----
 
-Requires JDK 21, Android SDK 34 (build-tools and platform), and kotlinc. Set `LUMIA_SIGNING_PASSWORD` privately for your local development keystore; never commit a keystore or its credentials.
+Requires JDK 21, Android SDK 34 (build-tools and platform), and kotlinc. For the verified 1.1.26 release-reproduction path, set `LUMIA_BASELINE25_APKS` to a directory containing both original signed [1.1.25 APKs](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.25). The build checks their exact hashes and reuses only unchanged models/dictionaries/native CPU payloads; all Kotlin, resources and manifests are rebuilt. The optional ARM64 Vulkan library is pinned, with its source wrapper/build script and third-party licenses included; set `LUMIA_UNSIGNED_ONLY=1` for local unsigned testing. Set `LUMIA_SIGNING_PASSWORD` privately for your local development keystore; never commit a keystore or its credentials.
 
 ```sh
 ./build.sh all

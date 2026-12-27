@@ -39,6 +39,7 @@ object Prefs {
     const val LONG_PRESS = "long_press" // 0 short, 1 normal, 2 long
     const val SPACE_DRAG = "space_drag"
     const val DOUBLE_SPACE = "double_space"
+    const val RETURN_AFTER_PUNCT = "return_after_punctuation"
     const val CLIP_HISTORY_ON = "clip_history_on"
     const val CLIP_PHOTO_GRID = "clip_photo_grid"
     const val ALLOW_OFFENSIVE = "allow_offensive" // legacy, pre-1.1.9
@@ -71,6 +72,7 @@ object Prefs {
     const val NUB_FIXED_MIGRATED = "nub_fixed_migrated_112"
     const val KEY_OVERRIDES = "key_overrides"
     const val ROW_HEIGHTS = "row_heights"
+    const val VOICE_GPU = "voice_gpu_experimental" // default false, Modern ARM64 only
     const val VOICE_ENGINE = "voice_engine" // auto | whisper | android
     const val VOICE_MODEL = "voice_model" // small | base | tiny
     const val VOICE_MODEL_MIGRATED = "voice_model_migrated_118"
@@ -99,11 +101,9 @@ object Prefs {
     const val SOUND_PACK = "sound_pack" // none | soft | mechanical | bubble
     const val TTS_READBACK = "tts_readback"
     const val LIVE_TRANSCRIPTION = "live_transcription"
-    const val LIVE_TRANSLATE = "live_translate"
     const val UNICODE_PANEL = "unicode_panel"
     const val VOICE_FORMATTING = "voice_formatting"
     const val SILENCE_AUTO_STOP = "silence_auto_stop"
-    const val TRANSLATE_TARGET = "translate_target"
     const val UNICODE_RECENTS = "unicode_recents"
     const val GRADIENT_ACCENT = "gradient_accent"
     const val GRADIENT_PAIR = "gradient_pair"
@@ -264,6 +264,7 @@ object Prefs {
     }
     fun spaceDrag(p: SharedPreferences) = p.getBoolean(SPACE_DRAG, true)
     fun doubleSpace(p: SharedPreferences) = p.getBoolean(DOUBLE_SPACE, true)
+    fun returnAfterPunct(p: SharedPreferences) = p.getBoolean(RETURN_AFTER_PUNCT, false)
     fun clipHistoryOn(p: SharedPreferences) = p.getBoolean(CLIP_HISTORY_ON, true)
     fun clipPhotoGrid(p: SharedPreferences) = p.getBoolean(CLIP_PHOTO_GRID, true)
     fun clipHistoryResetEpoch(p: SharedPreferences): Long = p.getLong(CLIP_HISTORY_RESET_EPOCH,0L)
@@ -530,16 +531,12 @@ object Prefs {
         p.getBoolean(TTS_READBACK, false)
     fun liveTranscription(p: SharedPreferences) =
         p.getBoolean(LIVE_TRANSCRIPTION, true)
-    fun liveTranslate(p: SharedPreferences) =
-        p.getBoolean(LIVE_TRANSLATE, false)
     fun unicodePanel(p: SharedPreferences) =
         p.getBoolean(UNICODE_PANEL, true)
     fun voiceFormatting(p: SharedPreferences) =
         p.getBoolean(VOICE_FORMATTING, true)
     fun silenceAutoStop(p: SharedPreferences) =
         p.getBoolean(SILENCE_AUTO_STOP, false)
-    fun translateTarget(p: SharedPreferences): KbLanguage =
-        KbLanguage.fromCode(p.getString(TRANSLATE_TARGET, "es"))
     fun gradientAccent(p: SharedPreferences) =
         p.getBoolean(GRADIENT_ACCENT, false)
     fun gradientCustom(p: SharedPreferences): Boolean =
