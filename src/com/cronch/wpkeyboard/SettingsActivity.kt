@@ -28,7 +28,6 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
-import android.content.res.ColorStateList
 import android.widget.TextView
 import java.io.File
 
@@ -105,7 +104,7 @@ class SettingsActivity : Activity() {
     private val radioUpdaters = ArrayList<() -> Unit>()
     private val themeRadioUpdaters = ArrayList<() -> Unit>()
     private var themePicker: LinearLayout? = null
-    private val sliders = ArrayList<SeekBar>()
+    private val sliders = ArrayList<MetroSeekBar>()
     private val sliderValues = ArrayList<TextView>()
     private var tile: View? = null
 
@@ -611,10 +610,9 @@ class SettingsActivity : Activity() {
             "8.1 Circles: round copy, paste and edit buttons. " +
             "Tap the three dots for more. Auto turns it on " +
             "in Windows Phone 8 modes."))
-        root.addView(settingRow("Toolbar Emoji button",
-            "Show the Emoji icon in the toolbar. Emoji suggestions and the Emoji panel stay available.", Prefs.TOOLBAR_EMOJI, true) {
-            refreshPreview()
-        })
+        root.addView(settingRow("Toolbar enabled", "Master switch for all keyboard profiles; does not change saved shortcut choices. Hold the emoji/bottom-row alternate key for all tools.", Prefs.TOOLBAR_MASTER, true) { refreshPreview() })
+        root.addView(bodyText("Choose which shortcuts appear, and move them up or down. First shortcuts fit on the toolbar; the three-dot menu follows the saved order. Hold the emoji/bottom-row alternate key for the full tools menu, even when the toolbar is off."))
+        root.addView(toolbarShortcutEditor())
         root.addView(settingRow("Metro animations",
             "Page slide and key press movement",
             Prefs.METRO_ANIM, true))
@@ -883,6 +881,8 @@ class SettingsActivity : Activity() {
         pv.spaceLangLabel = if (pv.multipleLanguages) Prefs.activeLanguage(prefs).displayName else null
         pv.toolbarStyle = Prefs.toolbarStyle(prefs)
         pv.toolbarEmojiVisible = Prefs.toolbarEmoji(prefs)
+        pv.toolbarMaster = Prefs.toolbarMaster(prefs)
+        pv.toolbarConfig = Prefs.toolbarConfig(prefs)
         pv.bottomEmojiKey = Prefs.bottomEmojiKey(prefs)
         pv.spacebarMode = if (Archaeology.active(pv.uiMode, pv.style))
             Archaeology.spaceMode(pv.uiMode, pv.multipleLanguages, Prefs.spacebarMode(prefs))
@@ -910,23 +910,20 @@ class SettingsActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         head.addView(TextView(this).apply {
-            text = label; textSize = 17f; typeface = light
+            text = label; textSize = 18f; typeface = regular
             setTextColor(fgColor)
             layoutParams = LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         val value = TextView(this).apply {
-            textSize = 15f; typeface = light; setTextColor(effectiveAccent)
+            textSize = 15f; typeface = regular; setTextColor(effectiveAccent)
         }
         head.addView(value)
         root.addView(head)
-        val bar = SeekBar(this).apply {
+        val bar = MetroSeekBar(this).apply {
             this.max = max - min
             progress = (prefs.getInt(Prefs.layoutReadKey(prefs, key), def).coerceIn(min, max) - min)
-            progressTintList = ColorStateList.valueOf(effectiveAccent)
-            thumbTintList = ColorStateList.valueOf(effectiveAccent)
-            progressBackgroundTintList = ColorStateList.valueOf(subColor)
-            setPadding(dp(2), dp(10), dp(2), dp(10))
+            updatePalette(effectiveAccent, fgColor, subColor)
             contentDescription = label
         }
         fun show(v: Int) { value.text = "$v$unit" }
@@ -1026,23 +1023,20 @@ class SettingsActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         head.addView(TextView(this).apply {
-            text = label; textSize = 17f; typeface = light
+            text = label; textSize = 18f; typeface = regular
             setTextColor(fgColor)
             layoutParams = LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         val value = TextView(this).apply {
-            textSize = 15f; typeface = light; setTextColor(effectiveAccent)
+            textSize = 15f; typeface = regular; setTextColor(effectiveAccent)
         }
         head.addView(value)
         root.addView(head)
-        val bar = SeekBar(this).apply {
+        val bar = MetroSeekBar(this).apply {
             this.max = max - min
             progress = get().coerceIn(min, max) - min
-            progressTintList = ColorStateList.valueOf(effectiveAccent)
-            thumbTintList = ColorStateList.valueOf(effectiveAccent)
-            progressBackgroundTintList = ColorStateList.valueOf(subColor)
-            setPadding(dp(2), dp(10), dp(2), dp(10))
+            updatePalette(effectiveAccent, fgColor, subColor)
             contentDescription = label
         }
         value.text = "${get().coerceIn(min, max)}%"
@@ -1299,7 +1293,7 @@ class SettingsActivity : Activity() {
             Adjust.BOTTOM_MIN, Adjust.BOTTOM_MAX, Adjust.BOTTOM_DEF, " dp"))
         root.addView(sliderRow("Toolbar height", Prefs.ADJ_STRIP,
             Adjust.STRIP_MIN, Adjust.STRIP_MAX, Adjust.STRIP_DEF, " dp"))
-        root.addView(settingRow("Show toolbar", "Clipboard, paste, voice, edit",
+        root.addView(settingRow("Show toolbar for this keyboard", "Profile switch; master toolbar switch is in Keyboard settings.",
             Prefs.ADJ_TOOLBAR, true) { refreshPreview() })
         root.addView(settingRow("Wide spacebar", null,
             Prefs.ADJ_SPACE_WIDE, false) { refreshPreview() })
@@ -1352,7 +1346,7 @@ class SettingsActivity : Activity() {
     private fun buildTypingPage(): LinearLayout {
         val root = pageRoot()
         root.addView(section("Suggestions"))
-        root.addView(settingRow("Suggestions", "Word strip while typing",
+        root.addView(settingRow("Suggestions", "Master word strip switch; per-language choices below are remembered.",
             Prefs.SUGGESTIONS, true))
         root.addView(settingRow("Emoji suggestions",
             "Type crunch, tap the chicken",
@@ -1449,7 +1443,7 @@ class SettingsActivity : Activity() {
         }
         root.addView(settingRow("Switch back after emoticon",
             "Return to letters after an ASCII face",
-            Prefs.EMOTICON_SWITCH_BACK, false))
+            Prefs.EMOTICON_SWITCH_BACK, Prefs.emoticonSwitchBackDefault(prefs)))
 
         root.addView(section("Learned words"))
         root.addView(settingRow("Learn words", "Saved on this phone only",
@@ -1470,6 +1464,12 @@ class SettingsActivity : Activity() {
         root.addView(section("Clipboard"))
         root.addView(settingRow("Clipboard history", "Text and images, on this phone",
             Prefs.CLIP_HISTORY_ON, true))
+        root.addView(labelText("Clipboard photos"))
+        root.addView(segmented(listOf("Grid", "List"), if (Prefs.clipPhotoGrid(prefs)) 0 else 1,
+            sync = { if (Prefs.clipPhotoGrid(prefs)) 0 else 1 }) { i ->
+            prefs.edit().putBoolean(Prefs.CLIP_PHOTO_GRID, i == 0).apply()
+        })
+        root.addView(bodyText("Grid shows larger, compact photo thumbnails. List shows individual rows. Both keep text history separate."))
         root.addView(flatButton("Clear clipboard history") {
             // Reset the live IME as well as persisted history. Keep temporary
             // transfer URIs separate from history entries.
@@ -1499,44 +1499,53 @@ class SettingsActivity : Activity() {
         root.addView(bodyText(
             "Tap to turn languages on. Tap the language key to switch. " +
             "Hold it to come back here."))
-        val enabled = Prefs.enabledLanguages(prefs).toMutableList()
-        var active = Prefs.activeLanguage(prefs)
+        var selection = LanguageSelectionState(Prefs.enabledLanguages(prefs),Prefs.activeLanguage(prefs))
+        val languageRows = LinkedHashMap<KbLanguage, Triple<LinearLayout,TextView,TextView>>()
+        val languageSuggestionRows = LinkedHashMap<KbLanguage, View>()
+        fun updateLanguages() {
+            for ((lang, views) in languageRows) {
+                val (row,name,state) = views
+                val enabled = lang in selection.enabled
+                val current = lang == selection.active
+                name.text = lang.displayName + if (current) "  ·  current" else ""
+                state.text = if (enabled) "On" else "Off"
+                state.setTextColor(if (enabled) effectiveAccent else subColor)
+                row.contentDescription = "${lang.displayName}. ${if(enabled) "On" else "Off"}${if(current) ", current" else ""}. Tap to toggle, hold to select."
+                languageSuggestionRows[lang]?.visibility = if(enabled) View.VISIBLE else View.GONE
+            }
+        }
+        fun applyLanguage(next: LanguageSelectionState) {
+            selection = next
+            Prefs.setLanguages(prefs, selection.enabled, selection.active)
+            // Preserve this screen, ScrollView and actual anchor. No recreate;
+            // row labels refresh in place, and the keyboard preview is updated.
+            updateLanguages()
+            refreshPreview()
+        }
         for (lang in KbLanguage.values()) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(9), 0, dp(9))
+                isFocusable = true
             }
             val name = TextView(this).apply {
-                text = lang.displayName +
-                    if (lang == active) "  ·  current" else ""
                 textSize = 17f; typeface = light; setTextColor(fgColor)
                 layoutParams = LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
-            val state = TextView(this).apply {
-                text = if (lang in enabled) "On" else "Off"
-                textSize = 15f; typeface = regular
-                setTextColor(if (lang in enabled) effectiveAccent else subColor)
-            }
+            val state = TextView(this).apply { textSize = 15f; typeface = regular }
             row.addView(name); row.addView(state)
-            row.setOnClickListener {
-                if (lang in enabled) {
-                    if (enabled.size > 1) enabled.remove(lang)
-                } else enabled.add(lang)
-                if (active !in enabled) active = enabled.first()
-                Prefs.setLanguages(prefs, enabled, active)
-                recreateWithPage(3)
-            }
-            name.setOnLongClickListener {
-                if (lang !in enabled) enabled.add(lang)
-                active = lang
-                Prefs.setLanguages(prefs, enabled, active)
-                recreateWithPage(3)
-                true
-            }
+            row.setOnClickListener { applyLanguage(selection.toggle(lang)) }
+            row.setOnLongClickListener { applyLanguage(selection.activate(lang)); true }
+            languageRows[lang] = Triple(row,name,state)
             root.addView(row)
+            val suggestRow=settingRow("Suggest text · ${lang.displayName}",
+                "Applies when master Suggestions is on.",Prefs.languageSuggestionKey(lang),true)
+            languageSuggestionRows[lang]=suggestRow
+            root.addView(suggestRow)
         }
+        updateLanguages()
         root.addView(bodyText("Hold a language to make it current."))
 
         if (Edition.MODERN) {
@@ -1703,7 +1712,7 @@ class SettingsActivity : Activity() {
 
     /** Persistent footer above the app bar, visible on every pivot. */
     private fun buildFooter(): LinearLayout {
-        val bar = LinearLayout(this).apply {
+        val bar = MetroFooterLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setBackgroundColor(bgColor)
@@ -1711,12 +1720,12 @@ class SettingsActivity : Activity() {
         }
         bar.addView(TextView(this).apply {
             text = "Made by CRONCH Labs  ·  "
-            textSize = 13f; typeface = light; setTextColor(subColor)
+            textSize = 13f; typeface = regular; setTextColor(subColor)
         })
         bar.addView(TextView(this).apply {
             text = "github.com/crabcakes97"
             tag = "footerLink"
-            textSize = 13f; typeface = light; setTextColor(effectiveAccent)
+            textSize = 13f; typeface = regular; setTextColor(effectiveAccent)
             setPadding(dp(2), dp(4), dp(2), dp(4))
             setOnClickListener {
                 try {
@@ -1856,7 +1865,7 @@ class SettingsActivity : Activity() {
 
     private fun labelText(text: String): TextView = TextView(this).apply {
         this.text = text
-        textSize = 16f; typeface = light; setTextColor(fgColor)
+        textSize = 18f; typeface = regular; setTextColor(fgColor)
         setPadding(0, dp(14), 0, dp(8))
     }
 
@@ -1867,9 +1876,51 @@ class SettingsActivity : Activity() {
 
     private fun bodyText(text: String): TextView = TextView(this).apply {
         this.text = text
-        textSize = 14f; typeface = light; setTextColor(subColor)
+        textSize = 14f; typeface = regular; setTextColor(subColor)
         setLineSpacing(0f, 1.25f)
         setPadding(0, dp(4), 0, dp(4))
+    }
+
+    private fun toolbarShortcutEditor(): LinearLayout {
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun rebuild() {
+            panel.removeAllViews()
+            val config = Prefs.toolbarConfig(prefs)
+            val labels = ToolbarConfig.actions.toMap()
+            fun save(next: ToolbarConfig.Config) {
+                Prefs.saveToolbarConfig(prefs, next); rebuild(); refreshPreview()
+            }
+            config.order.forEachIndexed { i, id ->
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                val label = TextView(this).apply {
+                    text = labels[id].orEmpty() + if (id in config.hidden) " · hidden" else " · shown"
+                    setTextColor(fgColor); textSize = 16f
+                    layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
+                    gravity = Gravity.CENTER_VERTICAL
+                    setOnClickListener { save(config.toggle(id)) }
+                    contentDescription = "${labels[id]}, ${if (id in config.hidden) "hidden" else "shown"}. Tap to toggle."
+                }
+                row.addView(label)
+                fun control(glyph: String, description: String, enabled: Boolean, action: () -> Unit) {
+                    row.addView(TextView(this).apply {
+                        text = glyph; textSize = 20f; gravity = Gravity.CENTER
+                        setTextColor(if (enabled) fgColor else subColor)
+                        layoutParams = LinearLayout.LayoutParams(dp(46), dp(48))
+                        isEnabled = enabled; contentDescription = description
+                        setOnClickListener { if (enabled) action() }
+                    })
+                }
+                control(if (id in config.hidden) "○" else "✓", "Toggle ${labels[id]}", true) { save(config.toggle(id)) }
+                control("↑", "Move ${labels[id]} up", i > 0) { save(config.move(id, -1)) }
+                control("↓", "Move ${labels[id]} down", i < config.order.lastIndex) { save(config.move(id, 1)) }
+                panel.addView(row)
+            }
+            panel.addView(flatButton("Reset shortcuts to defaults") {
+                Prefs.resetToolbarConfig(prefs); rebuild(); refreshPreview()
+            })
+        }
+        rebuild()
+        return panel
     }
 
     private fun flatButton(text: String, onClick: () -> Unit): TextView =
@@ -2045,11 +2096,11 @@ class SettingsActivity : Activity() {
         }
         texts.addView(TextView(this).apply {
             text = label
-            textSize = 17f; typeface = light; setTextColor(fgColor)
+            textSize = 18f; typeface = regular; setTextColor(fgColor)
         })
         if (desc != null) texts.addView(TextView(this).apply {
             text = desc
-            textSize = 13f; typeface = light; setTextColor(subColor)
+            textSize = 13f; typeface = regular; setTextColor(subColor)
         })
         row.addView(texts)
         val toggle = WpToggle(this).apply {
@@ -2108,9 +2159,7 @@ class SettingsActivity : Activity() {
         // Every slider follows the accent, not just ones made after
         // the change (purple-accent screenshot showed blue sliders).
         for (bar in sliders) {
-            bar.progressTintList = ColorStateList.valueOf(effectiveAccent)
-            bar.thumbTintList = ColorStateList.valueOf(effectiveAccent)
-            bar.invalidate()
+            bar.updatePalette(effectiveAccent, fgColor, subColor)
         }
         for (v in sliderValues) v.setTextColor(effectiveAccent)
         headerViews.forEach { it.invalidate() }

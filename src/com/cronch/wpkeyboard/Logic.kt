@@ -435,7 +435,8 @@ data class KeyDef(
     val code: String,
     val weight: Float = 1f,
     val longPress: String? = null,      // alternates shown in popup, first is default pick
-    val longPressCode: String? = null   // single char committed if popup not slid (top-row numbers)
+    val longPressCode: String? = null,  // single char committed if popup not slid (top-row numbers)
+    val alternateDefault: String? = null // documented explicit base selection, when present
 )
 
 object Layouts {
@@ -706,6 +707,15 @@ object Layouts {
         listOf(KeyDef("abc", ABC, 1f), KeyDef(",", ",", 0.75f),
             KeyDef("0", "0", 1f), KeyDef("space", SPACE, 0.75f),
             KeyDef("", ENTER, 1f))
+    )
+
+    /** Typical documented phone editor 12-key core, with independent Android
+     * utility column. Not a claim of exact original dial-pad proportions. */
+    val telephonePad: List<List<KeyDef>> = listOf(
+        listOf("1","2","3").map { KeyDef(it,it) } + KeyDef("⌫",BACK),
+        listOf("4","5","6","+").map { KeyDef(it,it) },
+        listOf("7","8","9").map { KeyDef(it,it) } + KeyDef("abc",ABC),
+        listOf("*","0","#").map { KeyDef(it,it) } + KeyDef("",ENTER)
     )
 
     // Number row (on by default, 1.1.1): long-press gives symbols.
@@ -1316,6 +1326,9 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         if (allowTech) TechDict.aliases[word]?.let {
             if (it !in out) out.add(it)
         }
+        // The noisy extended corpus contains real typos (e.g. "teh").
+        // Manual suggestions retain the frequency-tier boundary. Auto-fix
+        // below checks the full dictionary with narrowly known typo exceptions.
         if (word in freqSet && out.isEmpty()) return emptyList()
         if (word.length < 3) return out.take(limit)
         val threshold = if (word.length <= 3) 1.0 else 1.6
@@ -1335,7 +1348,8 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
                 .filter { it !in freqSet &&
                     Profanity.predictionAllowed(it, true, allowSlurs) }
                 .map { freqTier / 20 to it } else emptyList()) +
-            (if (allowSlang) Slang.singleWords.filter { it !in freqSet }
+            (if (allowSlang) Slang.singleWords.filter { it !in freqSet &&
+                it.all { c -> c.isLetter() || c == '\'' } }
                 .map { freqTier / 8 to it } else emptyList()) +
             (if (allowTech) TechDict.singleTerms.filter { it.lowercase() !in freqSet }
                 .map { freqTier / 8 to it } else emptyList())
@@ -1345,7 +1359,8 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
             if (kotlin.math.abs(wl.length - word.length) > 2) continue
             if (wl.first() != word.first() &&
                 !adjacent(wl.first(), word.first())) continue
-            if (!Profanity.predictionAllowed(wl, allowOffensive, allowSlurs)) continue
+            if (MatureLexicon.containsToken(wl) ||
+                !Profanity.predictionAllowed(wl, allowOffensive, allowSlurs)) continue
             val dist = weightedEditDistance(word, wl, adjacent)
             if (dist <= threshold) {
                 val effIdx = when {
@@ -1387,11 +1402,30 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         if (Profanity.isProfane(w0)) return null
         if (allowTech && TechDict.isTech(w0)) return null
         if (allowSlang && Slang.isSlang(w0)) return null
-        val top = corrections(wordRaw, learned, 1, allowOffensive,
-            allowSlang, allowTech, allowSlurs, adjacent).firstOrNull() ?: return null
         val word = wordRaw.lowercase()
-        if (contractions.containsKey(word)) return top
-        return if (weightedEditDistance(word, top.lowercase(), adjacent) <= 1.0) top else null
+        // Never replace valid words, ambiguous contractions, or deliberate style.
+        // Apostrophe variants remain available for explicit selection.
+        if ((contains(word) && word !in setOf("teh", "recieve", "adress")) ||
+            word in setOf("cant", "wont", "ill", "id", "im", "ive") ||
+            wordRaw.all { !it.isLetter() || it.isUpperCase() }) return null
+        val ranked = corrections(wordRaw, learned, 3, allowOffensive,
+            allowSlang, allowTech, allowSlurs, adjacent)
+        val top = ranked.firstOrNull() ?: return null
+        if (MatureLexicon.containsToken(top)) return null
+        if (contractions.containsKey(word))
+            return top.takeIf { ' ' !in it }
+        val distance = weightedEditDistance(word, top.lowercase(), adjacent)
+        if (distance > 1.0 || ' ' in top) return null
+        // Explicit high-frequency typo pairs only, when normal correction
+        // ranking already chose that exact destination. Preserve old "teh"
+        // behavior without overriding near-tied candidates generally.
+        val standardTypo = mapOf("teh" to "the", "recieve" to "receive", "adress" to "address")[word]
+        if (standardTypo != null && top.equals(standardTypo, ignoreCase = true)) return top
+        val nextDistance = ranked.drop(1).minOfOrNull {
+            weightedEditDistance(word, it.lowercase(), adjacent)
+        }
+        // Ambiguous near matches are suggestions, not automatic edits.
+        return top.takeIf { nextDistance == null || nextDistance - distance >= .25 }
     }
 
     fun suggest(prefixRaw: String, limit: Int = 3): List<String> =
@@ -1422,7 +1456,8 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         fun add(w: String) {
             // Offensive toggle off filters profanity from every
             // source, including dictionary entries themselves.
-            if (!Profanity.predictionAllowed(w, allowOffensive, allowSlurs)) return
+            if (!Profanity.predictionAllowed(w, allowOffensive, allowSlurs) ||
+                !MatureLexicon.manualAllowed(w,prefix,allowOffensive)) return
             if (out.size < limit && w.isNotBlank() &&
                 out.none { it.equals(w, ignoreCase = true) }) out.add(w)
         }
@@ -1443,7 +1478,7 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
             var added = 0
             for (w in Profanity.singleWords) {
                 if (out.size >= limit || added >= if (limit <= 3) 1 else 2) break
-                if (w.length >= prefix.length && w.startsWith(prefix)) {
+                if (!MatureLexicon.exact(w) && w.length >= prefix.length && w.startsWith(prefix)) {
                     val before = out.size; add(w)
                     if (out.size > before) added++
                 }
@@ -1469,6 +1504,10 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         }
         if (allowTech) {
             for (w in TechDict.completions(prefix, 4)) add(w)
+        }
+        if (allowOffensive && prefix.length >= 2) {
+            MatureLexicon.words.filter { it.startsWith(prefix) && it.length > prefix.length }
+                .take(2).forEach { add(it) }
         }
         // Extended 1M tier: longer prefixes only, binary-search
         // prefix range in the blob, profanity/slur gating in add().
@@ -2155,7 +2194,7 @@ fun stripSuggestionsUnfiltered(corrections: List<String>,
     val prefix = typedWord.lowercase()
     val idx = merged.indexOfFirst {
         it.lowercase().startsWith(prefix) &&
-            Profanity.isProfaneVariant(it)
+            Profanity.isProfaneVariant(it) && !MatureLexicon.containsToken(it)
     }
     if (idx >= 3) merged.add(0, merged.removeAt(idx))
     return merged
@@ -3216,6 +3255,23 @@ object CronchEngine {
  * Toggle off filters every entry from suggestions and corrections;
  * typed text itself is never altered.
  */
+/** Standalone mature vocabulary only. Never a contextual/automatic phrase
+ * or spelling replacement. The existing offensive dictionary switch gates it. */
+object MatureLexicon {
+    val words = listOf("cum", "cums", "cumming", "orgasm", "orgasms", "orgasmic",
+        "masturbate", "masturbates", "masturbated", "masturbating", "masturbation",
+        "ejaculate", "ejaculates", "ejaculated", "ejaculating", "ejaculation",
+        "ejaculations", "sexting")
+    private val set = words.toSet()
+    fun exact(word: String) = word.lowercase(java.util.Locale.ROOT) in set
+    private val tokens = Regex("[^\\p{L}]+")
+    fun containsToken(text: String): Boolean = text.lowercase(java.util.Locale.ROOT)
+        .split(tokens).any { it in set }
+    fun manualAllowed(candidate: String, prefix: String, enabled: Boolean): Boolean =
+        !containsToken(candidate) || (enabled && exact(candidate) && prefix.length >= 2 &&
+            candidate.startsWith(prefix, ignoreCase = true))
+}
+
 object Profanity {
     val words: List<String> = listOf(
         "fuck", "fucking", "shit", "shiii", "shii", "bitch", "damn", "hell", "ass", "nigga",
@@ -3276,7 +3332,7 @@ object Profanity {
         "christkiller", "jewboy", "jewbag", "shylock", "hymie",
         "greaser", "greaser", "guido", "ginzo", "spaghetti bender",
         "froggy", "surrender monkey", "cheese eating surrender monkey"
-    ).distinct()
+    ).plus(MatureLexicon.words).distinct()
     val set: Set<String> = words.toHashSet()
 
     /**
@@ -3361,7 +3417,7 @@ object Profanity {
         val w = word.lowercase()
         if (w in rootExceptions) return false
         // Any token counts, so profanity slang phrases gate too.
-        return isProfane(w) || w.split(' ', '-').any { tok ->
+        return isProfane(w) || MatureLexicon.containsToken(w) || w.split(' ', '-').any { tok ->
             tok !in rootExceptions && roots.any { tok.startsWith(it) }
         }
     }
@@ -3497,7 +3553,10 @@ object Slang {
         "supper", "buggy", "tote", "mash", "chunk", "cattywampus",
         "dadgum", "dadburn", "tarnation", "shoot fire", "well i declare",
         "yall come back", "bless your heart", "over yonder",
-        "cronch", "cronchmas", "cronchlabs", "poultry council"
+        "cronch", "cronchmas", "cronchlabs", "poultry council",
+        "xd", "x3", "rawr", "rawrz", "rawrr", "owo", "uwu", "nyan",
+        "kawaii", "scene kid", "emo kid", "kthxbai", "hai", "bai", "lawlz",
+        "xoxo", "bleh", ":3", ";3", "^_^", ">_<", "t_t"
     ).distinct()
     val set: Set<String> = words.toHashSet()
 
@@ -4237,7 +4296,7 @@ fun phraseSuggestions(
                 out.add(p)
         }
     }
-    return out
+    return out.filterNot(MatureLexicon::containsToken)
 }
 
 /** Unknown word worth a +word strip entry (add to dictionary). */
@@ -4489,7 +4548,8 @@ object AsciiKeywords {
         "happy" to ":-)", "smile" to ":-)", "sad" to ":-(",
         "wink" to ";-)", "laugh" to "XD", "love" to "<3",
         "shrug" to "¯\\_(ツ)_/¯", "angry" to ">:(", "cool" to "B-)",
-        "cry" to "T_T", "surprised" to ":-O", "tongue" to ":-P"
+        "cry" to "T_T", "surprised" to ":-O", "tongue" to ":-P",
+        "rawr" to ":3", "cute" to ":3"
     )
     fun face(word: String): String? = map[word.lowercase()]
 }
@@ -5742,18 +5802,18 @@ fun swipeExtras(learned: List<String>, cronchMode: Boolean,
             .mapIndexed { i, w -> w to 120 + i }
         val profane = if (allowOffensive)
             Profanity.singleWords.mapIndexedNotNull { i, w ->
-                if (Profanity.predictionAllowed(w, true, allowSlurs))
+                if (!MatureLexicon.containsToken(w) && Profanity.predictionAllowed(w, true, allowSlurs))
                     w to 1800 + i * 2 else null
             } else emptyList()
-        return learned.mapIndexed { i, w -> w to 30 + i } +
+        return learned.filterNot(MatureLexicon::containsToken).mapIndexed { i, w -> w to 30 + i } +
             common + profane
     }
     val out = ArrayList<Pair<String, Int>>()
     if (cronchMode) out.add("CRONCH" to 5)
-    learned.forEachIndexed { i, w -> out.add(w to 30 + i) }
+    learned.filterNot(MatureLexicon::containsToken).forEachIndexed { i, w -> out.add(w to 30 + i) }
     if (allowOffensive) {
         Profanity.singleWords.forEachIndexed { i, w ->
-            if (Profanity.predictionAllowed(w, true, allowSlurs))
+            if (!MatureLexicon.containsToken(w) && Profanity.predictionAllowed(w, true, allowSlurs))
                 out.add(w to 1800 + i * 2)
         }
     }
@@ -6507,18 +6567,20 @@ fun galleryReturnDecision(origin: String, current: String?, active: Boolean,
  */
 data class EditorFieldPolicy(val inputClass: Int, val password: Boolean,
                              val uriOrEmail: Boolean, val suggestions: Boolean,
-                             val autocap: Boolean, val multiline: Boolean)
+                             val autocap: Boolean, val multiline: Boolean,
+                             val scope: EditorKeyboardScope = EditorKeyboardScope.NORMAL)
 fun classifyEditorInput(type: Int): EditorFieldPolicy {
     val cls = type and 0xF
     val variation = type and 0xFF0
     val text = cls == 1
     val password = (text && variation in setOf(0x80, 0x90, 0xE0)) ||
         (cls == 2 && variation == 0x10)
-    val uri = text && variation in setOf(0x10, 0x20, 0xD0)
+    val scope = editorKeyboardScope(cls,variation)
+    val uri = scope == EditorKeyboardScope.URL || scope == EditorKeyboardScope.EMAIL
     val noSuggestions = text && type and 0x80000 != 0
     return EditorFieldPolicy(cls, password, uri,
         text && !password && !uri && !noSuggestions,
-        text && !password && !uri, text && type and 0x20000 != 0)
+        text && !password && !uri, text && type and 0x20000 != 0, scope)
 }
 
 enum class VoiceStopCause { STOP, CANCEL, LIMIT, SILENCE, READ_ERROR }

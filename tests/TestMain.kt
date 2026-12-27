@@ -3312,14 +3312,20 @@ private fun runArchaeologyTests() {
     check("archaeology only show early comma when multilingual", "," !in archCodes(KbUiMode.WP81, false, true))
     check("archaeology modern comma before space", archCodes(KbUiMode.LUMIA, false, false) == listOf(Layouts.SYM, Layouts.EMOJI, ",", Layouts.SPACE, ".", Layouts.ENTER))
     check("archaeology W10 multilingual language slot", archCodes(KbUiMode.LUMIA, true, false)[1] == Layouts.ENG)
-    check("W10M version records are separate but no unsupported visual differences invented",
+    fun sharedW10VisualRows(rows:List<List<KeyDef>>) = rows.map { row ->
+        row.map { if(it.code==".")it.copy(longPress=null)else it }
+    }
+    check("W10M version records share geometry; documented 1709 ellipsis alternate differs",
         Archaeology.firmwareReference(KbUiMode.W10M1511) != Archaeology.firmwareReference(KbUiMode.LUMIA) &&
         KbLanguage.values().all { lang ->
-            Archaeology.alpha(lang, KbUiMode.W10M1511, true, false, true) ==
-                Archaeology.alpha(lang, KbUiMode.LUMIA, true, false, true) &&
-            Archaeology.symbols(lang, KbUiMode.W10M1511, true, false, true, false) ==
-                Archaeology.symbols(lang, KbUiMode.LUMIA, true, false, true, false)
-        } && modeKeyGapDp(KbUiMode.W10M1511) == modeKeyGapDp(KbUiMode.LUMIA))
+            val early=Archaeology.alpha(lang,KbUiMode.W10M1511,true,false,true)
+            val late=Archaeology.alpha(lang,KbUiMode.LUMIA,true,false,true)
+            sharedW10VisualRows(early)==sharedW10VisualRows(late) &&
+            sharedW10VisualRows(Archaeology.symbols(lang,KbUiMode.W10M1511,true,false,true,false)) ==
+                sharedW10VisualRows(Archaeology.symbols(lang,KbUiMode.LUMIA,true,false,true,false)) &&
+            '…' !in early.flatten().first{it.code=="."}.longPress!! &&
+            '…' in late.flatten().first{it.code=="."}.longPress!!
+        } && modeKeyGapDp(KbUiMode.W10M1511)==modeKeyGapDp(KbUiMode.LUMIA))
     check("WP8.1 reference portrait normalization: 720px width, 72px pitch, 10px face gap, 110px row, 98px strip",
         kotlin.math.abs(Archaeology.gapFraction(KbUiMode.WP81) * 72f - 10f) < 0.01f &&
         kotlin.math.abs(Archaeology.referenceRowDp(KbUiMode.WP81, 360f, false, 56f) - 55f) < 0.01f &&
@@ -3357,7 +3363,7 @@ private fun runArchaeologyTests() {
     val sym81second = Archaeology.symbols(KbLanguage.EN, KbUiMode.WP81, true, false, true, true)
     check("WP8.1 measured symbols order, secondary arrow, fractions",
         sym81[1].map { it.code } == listOf("@","#","£","%","&","*","(",")","-","\\") &&
-        sym81[0].first().longPress == "½⅓¼" &&
+        sym81[0].first().longPress == "1½⅓¼" && sym81[0].first().alternateDefault == "1" &&
         sym81[2].first().code == Layouts.SYM2 && sym81[2].first().label == "→" &&
         listOf("$","/").all { code -> sym81second.flatten().any { it.code == code } })
     check("WP8.1 U2 shares 8.1 family geometry without unsupported difference",

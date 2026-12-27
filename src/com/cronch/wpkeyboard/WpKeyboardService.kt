@@ -105,6 +105,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private var recordStartMs = 0L
     private var pendingPage: Page = Page.ALPHA
     private var lastAutoFix: Pair<String, String>? = null // original to fixed
+    private val rejectedCorrectionRetry = RejectedCorrectionRetry()
+    private var editorScope = EditorKeyboardScope.NORMAL
     // Swipe typing (1.1.5): last committed glide word + strip
     // alternatives. Backspace right after deletes the whole word;
     // tapping an alternative replaces it.
@@ -267,12 +269,13 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 if (visibilityGuard.inputActive) updateSuggestions()
             }
         }
-        if (LayoutProfiles.scoped(key) || key in setOf(Prefs.THEME, Prefs.STYLE, Prefs.UI_MODE, Prefs.ACCENT,
+        if (Prefs.isLanguageSuggestionKey(key) || LayoutProfiles.scoped(key) || key in setOf(Prefs.THEME, Prefs.STYLE, Prefs.UI_MODE, Prefs.ACCENT,
             Prefs.ACCENT_CUSTOM, Prefs.GRADIENT_ACCENT, Prefs.GRADIENT_PAIR, Prefs.GRADIENT_CUSTOM,
             Prefs.CRONCH_MODE, Prefs.ONE_HAND, Prefs.SWIPE_TYPING,
-            Prefs.TOOLBAR_EMOJI, Prefs.TOOLBAR_STYLE,
-            Prefs.LANGUAGE_ACTIVE, Prefs.LANGUAGES_ENABLED,
-            Prefs.CLIP_SUGGESTIONS, Prefs.SCREENSHOT_CHIP, Prefs.CLIP_HISTORY_ON)) {
+            Prefs.TOOLBAR_EMOJI, Prefs.TOOLBAR_STYLE, Prefs.TOOLBAR_MASTER,
+            Prefs.TOOLBAR_ORDER, Prefs.TOOLBAR_HIDDEN,
+            Prefs.LANGUAGE_ACTIVE, Prefs.LANGUAGES_ENABLED, Prefs.SUGGESTIONS,
+            Prefs.CLIP_SUGGESTIONS, Prefs.SCREENSHOT_CHIP, Prefs.CLIP_HISTORY_ON, Prefs.CLIP_PHOTO_GRID)) {
             mainHandler.removeCallbacks(livePrefsRefresh)
             mainHandler.post(livePrefsRefresh)
         }
@@ -453,6 +456,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private fun transitionLanguage(lang: KbLanguage, writePrefs: Boolean,
                                    finishExistingComposition: Boolean) {
         if (lang == activeLang) return
+        rejectedCorrectionRetry.clear()
         if (finishExistingComposition && composingText.isNotEmpty())
             currentInputConnection?.finishComposingText()
         composingText = ""
@@ -489,7 +493,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             v.style = Prefs.style(p)
             v.accent = Prefs.accent(p)
             v.keyHeightDp = Prefs.keyHeightDp(p)
-            v.suggestionsEnabled = Prefs.suggestions(p) && fieldAllowsSuggestions
+            v.suggestionsEnabled = Prefs.suggestionsForLanguage(p, activeLang) && fieldAllowsSuggestions
+            v.editorScope = editorScope
             v.vibrationEnabled = Prefs.vibrate(p)
             v.nubEnabled = Prefs.cursorNub(p)
             v.nubSide = Prefs.nubSide(p)
@@ -503,6 +508,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             v.oneHand = Prefs.oneHand(p)
             v.passwordField = passwordField
             v.clipHistoryEnabled = Prefs.clipHistoryOn(p)
+            v.clipPhotoGrid = Prefs.clipPhotoGrid(p)
             v.recentEmojis = recentEmojis
             v.shiftMode = shift.mode
             v.enterKind = enterKind(enterAction, multiline)
@@ -515,6 +521,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 else Prefs.spacebarMode(p)
             v.toolbarStyle = Prefs.toolbarStyle(p)
             v.toolbarEmojiVisible = Prefs.toolbarEmoji(p)
+            v.toolbarMaster = Prefs.toolbarMaster(p)
+            v.toolbarConfig = Prefs.toolbarConfig(p)
             v.bottomEmojiKey = Prefs.bottomEmojiKey(p)
             v.metroAnim = Prefs.metroAnim(p)
             v.unicodeEnabled = Prefs.unicodePanel(p)
@@ -560,7 +568,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         if ((imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) {
             enterAction = EditorInfo.IME_ACTION_NONE
         }
-        view?.emailField = uriOrEmail
+        editorScope = field.scope
+        view?.editorScope = editorScope
         if (cursorDragActive) restartsDuringDrag++
         Diag.log(this, "onStartInputView restarting=$restarting" +
             " cursorDrag=$cursorDragActive" +
@@ -569,6 +578,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val editorKey = (info?.packageName ?: "?") + "/" +
             (info?.fieldId ?: -1) + "/" + inputType
         val sameVisibilityEditor = editorKey == currentEditorKey
+        if (!sameVisibilityEditor || passwordField || credentialField) rejectedCorrectionRetry.clear()
         if (!sameVisibilityEditor || !visibilityGuard.inputActive) editorStartedAtMs = System.currentTimeMillis()
         visibilityGuard.onInputStarted(sameVisibilityEditor)
         contextLearningAllowed = fieldAllowsSuggestions &&
@@ -700,6 +710,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onFinishInput() {
+        rejectedCorrectionRetry.clear()
         sessionContext.clear(); contextLearningAllowed = false
         voiceResultGeneration++
         stopRecording(discard = true)
@@ -1525,6 +1536,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val v = view ?: return
         val p = Prefs.get(this)
         v.clipHistoryEnabled = Prefs.clipHistoryOn(p)
+        v.clipPhotoGrid = Prefs.clipPhotoGrid(p)
         val curText = if (passwordField || credentialField) null else currentClipText()
         v.currentClip = curText
         v.clipboardEntries = if (!passwordField && !credentialField && Prefs.clipHistoryOn(p))
@@ -1831,7 +1843,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         refreshLearnedReset(p)
         val v = view ?: return
         v.nextTapHints = emptySet()
-        if (!fieldAllowsSuggestions || !Prefs.suggestions(p)) {
+        if (!fieldAllowsSuggestions || !Prefs.suggestionsForLanguage(p, activeLang)) {
             v.suggestions = emptyList()
             v.emojiSuggestions = emptyList()
             v.suggestionsEnabled = false
@@ -1860,7 +1872,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             if (canLearnContext) sessionContext.suggest(before, word) else emptyList(),
             if (activeLang == KbLanguage.EN) corpusContext?.suggestions(before, word, 8).orEmpty() else emptyList(),
             Archaeology.contextWords(if (Prefs.style(p) == KbStyle.WP) v.uiMode else KbUiMode.LUMIA, activeLang, before, word),
-            word, 5) { Profanity.predictionAllowed(it, Prefs.allowOffensive(p), Prefs.racialSlurPredictions(p)) }
+            word, 5) { Profanity.predictionAllowed(it, Prefs.allowOffensive(p), Prefs.racialSlurPredictions(p)) &&
+                MatureLexicon.manualAllowed(it,word,Prefs.allowOffensive(p)) }
         else emptyList()
         if (word.isEmpty()) {
             // After a completed tap-typed word, show only manual context candidates.
@@ -1881,9 +1894,21 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val mode = Prefs.autocorrectMode(p)
         val slangOn = english && Prefs.slangDict(p)
         val techOn = english && Prefs.techDict(p)
-        val corrections = if (mode == AutocorrectMode.OFF || list == null) emptyList()
+        val adjacency = Prefs.correctionAdjacency(p, activeLang)
+        val rawCorrections = if (mode == AutocorrectMode.OFF || list == null) emptyList()
             else list.corrections(word, learnedSet, 6, allowOffensive,
-                slangOn, techOn, allowSlurs, Prefs.correctionAdjacency(p, activeLang))
+                slangOn, techOn, allowSlurs, adjacency)
+        val preceding = if (before.endsWith(word)) before.dropLast(word.length) else ""
+        val correctionContext = if (contextEnabled && rawCorrections.size > 1 && preceding.isNotBlank())
+            mergeContextSuggestions(
+                if (canLearnContext) sessionContext.suggest(preceding, "") else emptyList(),
+                if (english) corpusContext?.suggestions(preceding, "", 8).orEmpty() else emptyList(),
+                Archaeology.contextWords(if (Prefs.style(p) == KbStyle.WP) v.uiMode else KbUiMode.LUMIA,
+                    activeLang, preceding, ""), "", 8) {
+                Profanity.predictionAllowed(it, allowOffensive, allowSlurs) &&
+                    !MatureLexicon.containsToken(it)
+            } else emptyList()
+        val corrections = rankContextCorrections(word, rawCorrections, correctionContext, adjacency)
         val completions = if (list == null) emptyList()
             else list.suggest(word, learnedSet, learnedOrdered, 10,
                 allowOffensive, slangOn, techOn, allowSlurs,
@@ -1926,7 +1951,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             normal = (listOf(corrections.first(), word) +
                 normal.filter { it != corrections.first() && it != word })
         }
-        val merged = (cronchText + phrases + contextWords + normal)
+        val merged = (cronchText + contextWords + normal + phrases)
             .distinctBy { it.lowercase() }.toMutableList()
         // +word add-to-dictionary entry when the word is unknown.
         val known = list?.contains(word) == true ||
@@ -1936,7 +1961,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             offerAddWord(word, known, word in learnedSet)) {
             merged.add("+" + word)
         }
-        v.suggestions = merged.take(12)
+        v.suggestions = merged.filter { MatureLexicon.manualAllowed(it,word,allowOffensive) }.take(12)
         if (historical && !isWp7Era(v.uiMode))
             v.nextTapHints = Archaeology.nextLetters(word, contextWords + completions)
     }
@@ -1953,7 +1978,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private fun observeTypedWord(word: String) {
         val p = Prefs.get(this)
         refreshLearnedReset(p)
-        if (' ' in word) return // phrases are not learned as one word
+        if (' ' in word || MatureLexicon.containsToken(word)) return // no automatic learning of mature lexicon
         if (!Prefs.learn(p) || !fieldAllowsSuggestions || !contextLearningAllowed) return
         if (!Profanity.predictionAllowed(word, Prefs.allowOffensive(p),
                 Prefs.racialSlurPredictions(p))) return
@@ -2075,12 +2100,24 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     override fun onRevert() {
         val fix = lastAutoFix ?: return
+        if (passwordField || credentialField) {
+            rejectedCorrectionRetry.clear(); lastAutoFix=null; view?.revertWord=null; return
+        }
         val ic = currentInputConnection ?: return
         val before = textBefore(fix.second.length + 1)
         if (before.endsWith(fix.second + " ")) {
+            val p=Prefs.get(this)
+            // 1709-era behavior: a deliberately rejected correction can be
+            // retried once without automatic replacement, at this word start.
+            // Selection must be known and collapsed; never persist or log.
+            if(Prefs.style(p)==KbStyle.WP && Prefs.uiMode(p)==KbUiMode.LUMIA &&
+                lastKnownSelStart==lastKnownSelEnd) {
+                rejectedCorrectionRetry.record(currentEditorKey,fix.first,
+                    lastKnownSelStart-fix.second.length-1)
+            } else rejectedCorrectionRetry.clear()
             ic.deleteSurroundingText(fix.second.length + 1, 0)
             ic.commitText(fix.first + " ", 1)
-        }
+        } else rejectedCorrectionRetry.clear()
         lastAutoFix = null
         view?.revertWord = null
         afterEdit()
@@ -2151,11 +2188,12 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 if (contextLearningAllowed && Prefs.learn(p)) sessionContext.suggest(beforeSwipe, "") else emptyList(),
                 if (english) corpusContext?.suggestions(beforeSwipe, "", 8).orEmpty() else emptyList(),
                 Archaeology.contextWords(if (Prefs.style(p) == KbStyle.WP) mode else KbUiMode.LUMIA, activeLang, beforeSwipe, ""),
-                "", 5) { Profanity.predictionAllowed(it, Prefs.allowOffensive(p), Prefs.racialSlurPredictions(p)) }
+                "", 5) { Profanity.predictionAllowed(it, Prefs.allowOffensive(p), Prefs.racialSlurPredictions(p)) &&
+                    !MatureLexicon.containsToken(it) }
         else emptyList()
         val candidates = swipeEngine!!.decode(points, centers, unitPx,
             extras = extras,
-            allowed = { w -> Profanity.predictionAllowed(
+            allowed = { w -> !MatureLexicon.containsToken(w) && Profanity.predictionAllowed(
                 w, Prefs.allowOffensive(p),
                 Prefs.racialSlurPredictions(p)) },
             limit = 9,
@@ -2282,6 +2320,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
      */
     private fun moveCursorBy(dx: Int, dy: Int, source: String,
                              extend: Boolean = false) {
+        rejectedCorrectionRetry.clear()
         val ic = currentInputConnection ?: return
         lastSpaceMs = 0L
         if (passwordField || credentialField) {
@@ -2605,6 +2644,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         view?.hasSelection = newSelStart >= 0 && newSelEnd >= 0 && newSelEnd != newSelStart
         lastKnownSelStart = newSelStart
         lastKnownSelEnd = newSelEnd
+        rejectedCorrectionRetry.selection(currentEditorKey,newSelStart,newSelEnd)
         if (newSelEnd > newSelStart && selectionAnchor < 0)
             selectionAnchor = newSelStart
         // Tap into an earlier word: editor selection leaves the
@@ -3255,10 +3295,30 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         refreshClipboardUi()
     }
 
-    override fun onClipClear() {
-        Prefs.resetClipHistory(Prefs.get(this))
-        refreshClipReset()
-        toast("Clipboard history cleared.")
+    override fun onClipClear(tab: ClipboardTab) {
+        if (passwordField || credentialField) return
+        when (tab) {
+            ClipboardTab.TEXT -> {
+                // Preserve pinned entries and the system clipboard; the other tab
+                // and its in-flight persistence are not affected.
+                clearClipboardTab(ClipboardTab.TEXT,clipHistory,imageHistory)
+                saveClipHistory(immediate = true)
+                if (!clipChip.isImage) clipChip.dismiss()
+                toast("Unpinned text history cleared.")
+            }
+            ClipboardTab.PHOTOS -> {
+                synchronized(imageHistoryLock) {
+                    // Invalidate concurrent image copies before clearing files.
+                    imageHistoryEpoch.incrementAndGet()
+                    for (id in clearClipboardTab(ClipboardTab.PHOTOS,clipHistory,imageHistory)) deleteImageFile(id)
+                    saveImageHistory()
+                }
+                if (clipChip.isImage) clipChip.dismiss()
+                toast("Saved photos cleared.")
+            }
+        }
+        updateClipChipUi()
+        refreshClipboardUi()
     }
 
     override fun onClipImagePaste(id: String) = pasteStoredImage(id)
@@ -3274,6 +3334,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onEditAction(action: String) {
+        rejectedCorrectionRetry.clear()
         val ic = currentInputConnection ?: return
         feedback(action)
         val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
@@ -3634,7 +3695,11 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val mode = Prefs.autocorrectMode(p)
         val learnedSet = if (Prefs.learn(p)) learned.learned().toSet() else emptySet()
         val english = activeLang == KbLanguage.EN
-        val fix = if (fieldAllowsSuggestions && word.isNotEmpty())
+        val suppressRetry=if(Prefs.style(p)==KbStyle.WP && Prefs.uiMode(p)==KbUiMode.LUMIA) {
+            if(word.isNotEmpty()) rejectedCorrectionRetry.consume(
+                currentEditorKey,word,lastKnownSelStart-word.length) else false
+        } else { rejectedCorrectionRetry.clear(); false }
+        val fix = if (!suppressRetry && mode == AutocorrectMode.AUTOFIX && fieldAllowsSuggestions && word.isNotEmpty())
             activeWordList()?.confidentCorrection(word, learnedSet,
                 Prefs.allowOffensive(p),
                 english && Prefs.slangDict(p), english && Prefs.techDict(p),
@@ -3650,7 +3715,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 updateAutoCap()
             return
         }
-        if (word.isNotEmpty()) observeTypedWord(word)
+        if (word.isNotEmpty() && !suppressRetry) observeTypedWord(word)
         if (composingText.isNotEmpty()) {
             val w = composingText; composingText = ""
             ic.commitText("$w ", 1)

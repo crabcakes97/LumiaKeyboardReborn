@@ -194,7 +194,7 @@ object Archaeology {
                 if (multi) KeyDef(lang.keyLabel, Layouts.ENG, 1f) else KeyDef("", Layouts.EMOJI, 1f),
                 Layouts.dotComKey.copy(weight=1.5f),
                 KeyDef(lang.displayName, Layouts.SPACE, 3f),
-                KeyDef(".", ".", 1.5f, longPress = "," + Layouts.periodLongPress(lang)),
+                KeyDef(".", ".", 1.5f, longPress = "," + eraPeriodAlternates(lang,mode)),
                 KeyDef("", Layouts.ENTER, 1.5f))
         }
         val row = ArrayList<KeyDef>()
@@ -202,7 +202,7 @@ object Archaeology {
         val emoji = KeyDef("", Layouts.EMOJI, 1f)
         val language = KeyDef(lang.keyLabel, Layouts.ENG, 1f)
         val comma = KeyDef(",", ",", 0.75f, longPress = Layouts.commaLongPress(lang))
-        val period = KeyDef(".", ".", 1f, longPress = "," + Layouts.periodLongPress(lang))
+        val period = KeyDef(".", ".", 1f, longPress = "," + eraPeriodAlternates(lang,mode))
         val enter = KeyDef("", Layouts.ENTER, 1.5f)
         val includeComma = modern || symbols || (optionalComma && multi && isWp8Era(mode))
         if (email) row += Layouts.dotComKey
@@ -225,8 +225,15 @@ object Archaeology {
     }
 
     fun alpha(lang: KbLanguage, mode: KbUiMode, multi: Boolean, email: Boolean,
-              comma: Boolean): List<List<KeyDef>> = Layouts.alphaFor(lang, false, email)
-        .dropLast(1) + listOf(bottom(lang, mode, multi, email, comma))
+              comma: Boolean): List<List<KeyDef>> {
+        val letters=Layouts.alphaFor(lang,false,email).dropLast(1)
+        // Microsoft WP8.1 English O screenshot: Ø Œ Ö Ò Ô Ó O,
+        // initial base O, no inherited top-row number 9.
+        val mapped=if(isWp81Family(mode)&&lang==KbLanguage.EN) letters.map { row ->
+            row.map { if(it.code=="o")it.copy(longPress="øœöòôóo",longPressCode=null,alternateDefault="o")else it }
+        } else letters
+        return mapped+listOf(bottom(lang,mode,multi,email,comma))
+    }
 
     fun symbols(lang: KbLanguage, mode: KbUiMode, multi: Boolean, email: Boolean,
                 comma: Boolean, second: Boolean): List<List<KeyDef>> {
@@ -236,17 +243,17 @@ object Archaeology {
                 // Primary 8.1 reference shows pounds and backslash.
                 // Retain dollar and slash via the independent second page.
                 isWp81Family(mode) && !second && i == 0 ->
-                    r.map { if (it.code == "1") it.copy(longPress = "½⅓¼") else it }
+                    r.map { if (it.code == "1") it.copy(longPress = "1½⅓¼", alternateDefault = "1") else it }
                 isWp81Family(mode) && !second && i == 1 -> r.map {
                     when (it.code) {
-                        "$" -> it.copy(label = "£", code = "£", longPress = "$€¥₹")
+                        "$" -> it.copy(label = "£", code = "£", longPress = "$€¥₹¢")
                         "/" -> it.copy(label = "\\", code = "\\", longPress = "/|")
                         else -> it
                     }
                 }
                 isWp81Family(mode) && second -> r.map {
                     when (it.code) {
-                        "£" -> it.copy(label = "$", code = "$", longPress = "£€¥₹")
+                        "£" -> it.copy(label = "$", code = "$", longPress = "£€¥₹¢")
                         "\\" -> it.copy(label = "/", code = "/", longPress = "\\|")
                         else -> it
                     }

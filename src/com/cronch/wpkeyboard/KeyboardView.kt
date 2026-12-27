@@ -51,7 +51,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         fun onClipPaste(text: String)
         fun onClipPin(text: String)
         fun onClipDelete(text: String)
-        fun onClipClear()
+        fun onClipClear(tab: ClipboardTab)
         fun onClipImagePaste(id: String)
         fun onClipImageDelete(id: String)
         fun onGallery()
@@ -95,7 +95,13 @@ class KeyboardView(ctx: Context) : View(ctx) {
             if (v != field) {
                 pageChangedAtMs = System.currentTimeMillis()
                 if (v == Page.CLIPBOARD) clipFirstDrawPending = true
-                else stopClipFling()
+                else if (field == Page.CLIPBOARD) {
+                    stopClipFling()
+                    clipConfirmationScroll?.let { clipScroll = it }
+                    clipboardConfirmation = null; clipConfirmationScroll = null
+                    clipDownTarget = null; handler.removeCallbacks(clipLongRunnable)
+                    clipLongAction = null
+                }
             }
             field = v; requestLayout(); updateVoiceAnim(); invalidate()
         }
@@ -138,12 +144,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
             if (field == v) return
             cancelLayoutGesture()
             field = v
-            // Typography approximation, no Segoe bundled: Lumia/
-            // Win8 light sans, WP7/WP8 regular system sans.
-            textPaint.typeface = Typeface.create(
-                if (isWp7Era(v) || isWp8Era(v))
-                    "sans-serif" else "sans-serif-light",
-                Typeface.NORMAL)
+            // Key font is resolved from this era by its dedicated
+            // label renderer, not by mutating the shared panel paint.
             toolbarMenuOpen = false
             requestLayout(); invalidate()
         }
@@ -156,6 +158,11 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private val archaeologyActive get() = Archaeology.active(uiMode, style)
     private val effectiveNumberRow get() = numberRowEnabled && !archaeologyActive
     var spacebarMode: SpacebarMode = SpacebarMode.CURSOR
+    var toolbarMaster: Boolean = true
+        set(v) { if (field != v) { field = v; toolbarMenuOpen = false; invalidate() } }
+    var toolbarConfig: ToolbarConfig.Config = ToolbarConfig.defaults()
+        set(v) { if (field != v) { field = v; toolbarMenuOpen = false; invalidate() } }
+    private var fullToolsMenu = false
     var toolbarEmojiVisible: Boolean = true
         set(v) { if (field != v) { pressedToolbar = null; toolbarMenuOpen = false; field = v; invalidate() } }
     var bottomEmojiKey: BottomEmojiKey = BottomEmojiKey.EMOJI
@@ -219,9 +226,11 @@ class KeyboardView(ctx: Context) : View(ctx) {
         set(v) { field = v; invalidate() }
     var passwordField: Boolean = false
         set(v) { field = v; invalidate() }
-    /** Email/URL field: bottom slot becomes the .com key. */
-    var emailField: Boolean = false
-        set(v) { field = v; invalidate() }
+    /** Separate address scopes preserve .com for URL while exposing @ for email. */
+    var editorScope: EditorKeyboardScope = EditorKeyboardScope.NORMAL
+        set(v) { if (field != v) { field=v; cancelLayoutGesture(); requestLayout(); invalidate() } }
+    private val emailField get() = editorScope==EditorKeyboardScope.EMAIL || editorScope==EditorKeyboardScope.URL
+    private val emailAddressField get() = editorScope==EditorKeyboardScope.EMAIL
     // Voice panel state (service drives recording/transcription).
     var voiceState: VoicePanelState = VoicePanelState.IDLE
         set(v) { field = v; updateVoiceAnim(); invalidate() }
@@ -330,10 +339,45 @@ class KeyboardView(ctx: Context) : View(ctx) {
         set(v) { field = v; clearClipCache(); invalidate() }
     // Clipboard rows cached until data changes (1.1.10): rebuilding
     // rows + display strings every frame fed the panel ANR.
+    private var clipboardTab = ClipboardTab.TEXT
+    private val clipboardTabScroll = ClipboardTabScroll()
+    private var clipboardConfirmation: ClipboardConfirmation? = null
+    private var clipConfirmationScroll: Float? = null
+    private var clipDownTarget: ClipboardTapTarget? = null
+    var clipPhotoGrid: Boolean = true
+        set(v) {
+            if (field == v) return
+            field = v
+            clipboardTabScroll.reset(ClipboardTab.PHOTOS)
+            if (clipboardTab == ClipboardTab.PHOTOS) clipScroll = 0f
+            clearClipCache(); invalidate()
+        }
+    private fun switchClipboardTab(tab: ClipboardTab) {
+        if (clipboardTab == tab) return
+        clipboardTabScroll.save(clipboardTab, clipConfirmationScroll ?: clipScroll)
+        clipboardTab = tab
+        clipboardConfirmation = null; clipConfirmationScroll = null
+        stopClipFling(); handler.removeCallbacks(clipLongRunnable)
+        clipLongAction = null; clipScroll = clipboardTabScroll.restore(tab); clipDragActive = false
+        clipDownTarget = null; panelDownItem = null; clearClipCache(); invalidate()
+    }
     private var clipRowsCache: List<ClipRow>? = null
     private var clipLayoutCache: ClipScrollLayout? = null
+    private var clipGeometryKey = ""
     private fun clearClipCache() {
-        clipRowsCache = null; clipLayoutCache = null; stopClipFling()
+        clipRowsCache = null; clipLayoutCache = null
+        stopClipFling()
+        if (clipDragActive) {
+            clipDownTarget = null; panelDownItem = null
+            handler.removeCallbacks(clipLongRunnable); clipLongAction = null
+        }
+    }
+    private fun updateClipGeometryCache() {
+        val k = "$contentW|$density|$clipboardTab|$clipPhotoGrid|$clipboardConfirmation"
+        if (k != clipGeometryKey) {
+            clipGeometryKey = k
+            clipRowsCache = null; clipLayoutCache = null
+        }
     }
     private var clipFirstDrawPending = false
     private var clipLastDrawLogMs = 0L
@@ -554,6 +598,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var longPressFired = false
     private var alternates: List<String> = emptyList()
     private var alternateSel = 0
+    private var baseAlternateGesture: BaseAlternateGesture? = null
+    private var explicitAlternateGeometry: AlternatePopupGeometry? = null
     private var languageMenuOptions: List<KbLanguage> = emptyList()
     private var altPopupLeft = 0f
     private var altSegW = 1f
@@ -688,7 +734,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         handler.removeCallbacks(longPressRunnable)
         handler.removeCallbacks(stripLongRunnable)
         pressed = null; pressedToolbar = null; pressedPanelBtn = null
-        alternates = emptyList(); languageMenuOptions = emptyList(); stripDownEntry = null; stripLongAction = null
+        alternates = emptyList(); baseAlternateGesture=null; explicitAlternateGeometry=null; languageMenuOptions = emptyList(); stripDownEntry = null; stripLongAction = null
         resetSwipe()
         spaceCandidate = false; spaceMoveActive = false; spaceHeld = false
         stopEdgeRepeat("layout-change")
@@ -883,6 +929,23 @@ class KeyboardView(ctx: Context) : View(ctx) {
         textAlign = Paint.Align.CENTER
         typeface = lightTypeface
     }
+    // Separate paint ownership: strip measurement can also run during
+    // touch hit-tests, so it must not mutate the live key or popup face.
+    private val keyLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val stripTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val stripMeasurePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val stripEmojiMeasurePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT }
+    private fun typographyFace(role: KeyboardFontRole): Typeface = when(role) {
+        KeyboardFontRole.LIGHT -> lightTypeface
+        KeyboardFontRole.REGULAR -> Typeface.SANS_SERIF
+        KeyboardFontRole.BOLD -> boldTypeface
+        KeyboardFontRole.SYSTEM_EMOJI -> Typeface.DEFAULT
+    }
+    private fun setKeyTypography() {
+        keyLabelPaint.typeface = typographyFace(keyLabelFontRole(uiMode))
+        keyLabelPaint.textAlign = Paint.Align.CENTER
+    }
+
     // A single dedicated Android system-font paint is shared by glyph
     // probing and drawing. The main textPaint changes with styles/headers.
     private val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -904,14 +967,16 @@ class KeyboardView(ctx: Context) : View(ctx) {
         if (archaeologyActive) {
             val base = Archaeology.alpha(language, uiMode, multipleLanguages, emailField, archaeologyComma)
             val custom = if (language == KbLanguage.EN) customLetters?.apply(base) ?: base else base
-            return replaceBottomEmojiKey(custom, bottomEmojiKey, language.keyLabel)
+            val scoped = if(emailAddressField) custom.dropLast(1)+listOf(emailAddressRow(custom.last())) else custom
+            return replaceBottomEmojiKey(scoped, bottomEmojiKey, language.keyLabel)
         }
         // WP7 era: emoticon key on bottom row (non-flat layout),
         // no ENG slot, no mic. Other modes keep WP flat replica.
         val flat = isWpReplica() && !isWp7Era(uiMode)
         val nativeBase = Layouts.alphaFor(language, flat, emailField)
         val custom = if (language == KbLanguage.EN) customLetters?.apply(nativeBase) ?: nativeBase else nativeBase
-        val base = replaceBottomEmojiKey(custom, bottomEmojiKey, language.keyLabel)
+        val scoped = if(emailAddressField)custom.dropLast(1)+listOf(emailAddressRow(custom.last())) else custom
+        val base = replaceBottomEmojiKey(scoped, bottomEmojiKey, language.keyLabel)
         return if (effectiveNumberRow)
             listOf(Layouts.numberRowFor(language)) + base else base
     }
@@ -923,7 +988,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 else if (isWpReplica()) Layouts.symbolsFlat else Layouts.symbols
             Page.SYM2 -> if (archaeologyActive) Archaeology.symbols(language, uiMode, multipleLanguages, emailField, archaeologyComma, true)
                 else if (isWpReplica()) Layouts.symbols2Flat else Layouts.symbols2
-            Page.NUMBER -> Layouts.numberPad
+            Page.NUMBER -> if(editorScope==EditorKeyboardScope.PHONE) Layouts.telephonePad else Layouts.numberPad
             else -> emptyList()
         }
 
@@ -1003,7 +1068,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         // Rebuild only when a geometry input changes; signature
         // covers size, page, mode, style, adjustments, overrides.
         val sig = "$width|$height|$page|$uiMode|$style|$oneHand|" +
-            "$effectiveNumberRow|$language|$emailField|$keyHeightDp|" +
+            "$effectiveNumberRow|$language|$editorScope|$keyHeightDp|" +
             "$archaeologyActive|$archaeologyComma|$multipleLanguages|" +
             "$adjHeightPct|$adjGapDp|$adjGapExact|$w10ReferenceSize|$adjBottomDp|$adjStripDp|${landscapeProfile()}|" +
             "$adjSpaceWide|$nubSide|$stripHeight|" +
@@ -1208,7 +1273,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var toolbarCacheKey: String = ""
     private fun toolbarButtons(): List<Pair<String, RectF>> {
         val key = "$stripX|$stripW|$stripHeight|$adjShowToolbar|" +
-            "$circlesMode|$uiMode|$style|$density|$toolbarEmojiVisible"
+            "$circlesMode|$uiMode|$style|$density|$toolbarEmojiVisible|$toolbarMaster|$toolbarConfig|$unicodeEnabled|$translateEnabled"
         if (key == toolbarCacheKey) return toolbarCache
         val buttons = computeToolbarButtons()
         toolbarCache = buttons; toolbarCacheKey = key
@@ -1216,7 +1281,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     }
 
     private fun computeToolbarButtons(): List<Pair<String, RectF>> {
-        if (!adjShowToolbar || stripW <= 0f) return emptyList()
+        if (!toolbarMaster || !adjShowToolbar || stripW <= 0f) return emptyList()
         val kind = when {
             circlesMode -> ToolbarStripKind.CIRCLES
             isWpReplica() -> ToolbarStripKind.FLAT
@@ -1224,7 +1289,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
         }
         // Flat previously had no overflow. When hiding Emoji, preserve explicit
         // access from the menu even in a field without an ALPHA Emoji slot.
-        val layout = toolbarStripLayout(stripW / density, kind, micInStrip(uiMode),
+        val layout = if (toolbarConfig.customized)
+            ToolbarConfig.layout(stripW / density, kind, micInStrip(uiMode), toolbarConfig,
+                availableToolbarActions().map { it.first }.toSet())
+        else toolbarStripLayout(stripW / density, kind, micInStrip(uiMode),
             toolbarEmojiVisible, flatNeedsOverflow = !toolbarEmojiVisible)
         val bw = dp(layout.buttonDp)
         val startX = stripX + stripW - bw * layout.right.size
@@ -1237,8 +1305,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
 
     private fun suggestionArea(): RectF {
         val buttons = toolbarButtons()
-        val left = buttons.firstOrNull { it.first == TB_VOICE }?.second?.right ?: stripX
-        val right = buttons.firstOrNull { it.first != TB_VOICE }?.second?.left
+        val left = buttons.firstOrNull { it.first == TB_VOICE && it.second.left == stripX }?.second?.right ?: stripX
+        val right = buttons.firstOrNull { it.first != TB_VOICE || it.second.left != stripX }?.second?.left
             ?: (stripX + stripW)
         val margin = minOf(dp(2f), ((right - left) / 2f).coerceAtLeast(0f))
         val end = if (buttons.isEmpty()) right else right - margin
@@ -1270,13 +1338,16 @@ class KeyboardView(ctx: Context) : View(ctx) {
         val metrics = classicStripMetrics()
         if (entries == stripWidthsKey && density == stripWidthsDensity && areaWidth == stripWidthsArea && metrics == stripWidthsMetrics)
             return stripWidthsCache
-        textPaint.textSize = dp(metrics?.textDp ?: 16f)
-        textPaint.typeface = Typeface.SANS_SERIF
-        emojiPaint.textSize = dp(((metrics?.textDp ?: 16f) / 16f) * 20f)
+        stripMeasurePaint.textSize = dp(metrics?.textDp ?: 16f)
+        stripEmojiMeasurePaint.textSize = dp(((metrics?.textDp ?: 16f) / 16f) * 20f)
         val widths = entries.mapIndexed { index, word ->
             val minCell = dp(metrics?.minCellDp ?: 58f)
-            val measured = if (word in emojiSuggestions && word !in suggestions)
-                emojiPaint.measureText(word) else textPaint.measureText(word)
+            val role = suggestionFontRole(index, word in emojiSuggestions && word !in suggestions)
+            val measured = if (role == KeyboardFontRole.SYSTEM_EMOJI) stripEmojiMeasurePaint.measureText(word)
+                else {
+                    stripMeasurePaint.typeface = typographyFace(role)
+                    stripMeasurePaint.measureText(word)
+                }
             val natural = max(minCell, measured + dp(metrics?.paddingDp ?: 30f))
             if (index == 0 && entries.getOrNull(1)?.let { it in emojiSuggestions } == true)
                 natural.coerceAtMost(max(minCell, areaWidth - minCell)) else natural
@@ -1420,19 +1491,18 @@ class KeyboardView(ctx: Context) : View(ctx) {
             val w = widths[i]
             if (ex + w >= area.left && ex <= area.right) {
                 val isEmoji = word in emojiSuggestions && word !in suggestions
-                textPaint.textSize = if (isEmoji) dp(((metrics?.textDp ?: 16f) / 16f) * 20f)
+                stripTextPaint.textSize = if (isEmoji) dp(((metrics?.textDp ?: 16f) / 16f) * 20f)
                     else dp(metrics?.textDp ?: 16f)
-                textPaint.color = when {
+                stripTextPaint.color = when {
                     i == 0 && word.startsWith("CRONCH") -> effectiveAccent()
                     i == 0 && !isWpReplica() -> effectiveAccent()
                     i == 0 -> pal.text
                     word.startsWith("+") -> effectiveAccent()
                     else -> themedSuggestionColor(theme, effectiveAccent(), pal.sub)
                 }
-                textPaint.typeface = Typeface.create("sans-serif",
-                    if (i == 0) Typeface.BOLD else Typeface.NORMAL)
+                stripTextPaint.typeface = typographyFace(suggestionFontRole(i,isEmoji))
                 val cy = stripHeight / 2 -
-                    (textPaint.descent() + textPaint.ascent()) / 2
+                    (stripTextPaint.descent() + stripTextPaint.ascent()) / 2
                 if (style != KbStyle.WP) {
                     // Modern/Material suggestion pills; first
                     // pill accent outline, rest tonal.
@@ -1465,14 +1535,15 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 }
                 if (isEmoji) {
                     emojiPaint.textSize = dp(((metrics?.textDp ?: 16f) / 16f) * 20f)
-                    emojiPaint.color = textPaint.color
+                    emojiPaint.color = stripTextPaint.color
                     val maxGlyphWidth = (w - dp(10f)).coerceAtLeast(1f)
                     val measured = emojiPaint.measureText(word)
                     if (measured > maxGlyphWidth)
                         emojiPaint.textSize *= maxGlyphWidth / measured
                     val emojiCy = stripHeight / 2 - (emojiPaint.descent() + emojiPaint.ascent()) / 2
                     canvas.drawText(word, ex + w / 2, emojiCy, emojiPaint)
-                } else canvas.drawText(ellipsize(word, w - dp(10f)), ex + w / 2, cy, textPaint)
+                } else canvas.drawText(ellipsizeToWidth(word,w-dp(10f)) { stripTextPaint.measureText(it) },
+                    ex+w/2,cy,stripTextPaint)
                 if (i > 0 && !isWpReplica()) {
                     paint.color = pal.divider
                     canvas.drawRect(ex, dp(9f), ex + dp(1f),
@@ -1607,23 +1678,24 @@ class KeyboardView(ctx: Context) : View(ctx) {
         }
     }
 
+    private fun availableToolbarActions() = ToolbarConfig.actions.filter {
+        (it.first != TB_UNICODE || unicodeEnabled) &&
+            (it.first != TB_TRANSLATE || translateEnabled)
+    }
     private val toolbarMenuItems: List<Pair<String, String>>
-        get() = listOf(
-            TB_COPY to "Copy", TB_PASTE to "Paste", TB_CUT to "Cut",
-            TB_SELECT_ALL to "Select all", TB_CLIPBOARD to "Clipboard",
-            TB_VOICE to "Voice", TB_EMOJI to "Emoji", TB_EDIT to "Edit",
-            TB_SETTINGS to "Settings", TB_LANGUAGE to "Language",
-            TB_GALLERY to "Photos") +
-            (if (unicodeEnabled) listOf(TB_UNICODE to "Symbols")
-             else emptyList()) +
-            (if (translateEnabled) listOf(TB_TRANSLATE to "Translate")
-             else emptyList())
+        get() {
+            val all = availableToolbarActions().toMap()
+            // The deliberate long-hold Tools menu keeps every available action
+            // reachable, including hidden shortcuts and when the strip is disabled.
+            val ids = if (fullToolsMenu) ToolbarConfig.ids else toolbarConfig.visible()
+            return ids.mapNotNull { id -> all[id]?.let { id to it } }
+                .ifEmpty { listOf(TB_SETTINGS to "Settings") }
+        }
 
     private fun toolbarMenuRect(): RectF {
-        val naturalBottom = stripHeight + dp(if (toolbarMenuItems.size > 10) 162f else 108f)
-        val bottom = if (w10ReferenceActive)
-            minOf(naturalBottom, (height - dp(adjBottomDp.toFloat())).coerceAtLeast(stripHeight))
-            else naturalBottom
+        val rows = ((toolbarMenuItems.size + 4) / 5).coerceAtLeast(1)
+        val naturalBottom = stripHeight + dp(rows * 54f)
+        val bottom = minOf(naturalBottom, (height - dp(adjBottomDp.toFloat())).coerceAtLeast(stripHeight))
         return RectF(stripX, stripHeight, stripX + stripW, bottom)
     }
 
@@ -1649,18 +1721,18 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 hasSelection, passwordField, voiceEnabled)
             val color = if (enabled) pal.text else pal.sub
             val cx = cell.centerX()
-            val cy = cell.top + if (w10ReferenceActive) minOf(dp(24f), cell.height() * 0.43f) else dp(24f)
-            val radius = if (w10ReferenceActive) minOf(dp(15f), cell.height() * 0.28f, cell.width() * 0.40f) else dp(15f)
+            val cy = cell.top + minOf(dp(24f), cell.height() * 0.43f)
+            val radius = minOf(dp(15f), cell.height() * 0.28f, cell.width() * 0.40f)
             strokePaint.color = color; strokePaint.strokeWidth = dp(1.4f)
             strokePaint.style = Paint.Style.STROKE
             canvas.drawCircle(cx, cy, radius, strokePaint)
             drawToolbarIcon(canvas, action, cx, cy, minOf(dp(8.5f), radius * 0.60f), color)
             textPaint.color = color
-            textPaint.textSize = if (w10ReferenceActive) minOf(dp(11f), cell.height() * 0.23f) else dp(11f)
+            textPaint.textSize = minOf(dp(11f), cell.height() * 0.23f)
             textPaint.typeface = Typeface.SANS_SERIF
-            val shownLabel = if (w10ReferenceActive) ellipsize(label, cell.width() - dp(3f)) else label
-            canvas.drawText(shownLabel, cx, cell.bottom - if (w10ReferenceActive)
-                minOf(dp(7f), cell.height() * 0.13f) else dp(7f), textPaint)
+            val shownLabel = ellipsize(label, (cell.width() - dp(3f)).coerceAtLeast(1f))
+            canvas.drawText(shownLabel, cx, cell.bottom -
+                minOf(dp(7f), cell.height() * 0.13f), textPaint)
         }
         textPaint.typeface = lightTypeface
     }
@@ -1719,6 +1791,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         ellipsizeToWidth(text, maxWidth) { textPaint.measureText(it) }
 
     private fun drawKeys(canvas: Canvas, pal: Palette) {
+        setKeyTypography()
         // Shared horizontal shaders cover the visible board rather than
         // reducing the selected pair to one average hue at rest.
         fun restingShader(base: Int): android.graphics.Shader? {
@@ -1797,19 +1870,19 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         BottomEmojiKey.EDIT -> drawToolbarIcon(canvas, TB_EDIT, cx, cy, r, fg)
                         BottomEmojiKey.EMOJI -> drawSmileyIcon(canvas, cx, cy, r, fg)
                         else -> {
-                            textPaint.color = fg
-                            textPaint.textSize = minOf(dp(Adjust.scaledLabelDp(
+                            keyLabelPaint.color = fg
+                            keyLabelPaint.textSize = minOf(dp(Adjust.scaledLabelDp(
                                 if (bottomEmojiKey == BottomEmojiKey.LANGUAGE) 13f else 20f, adjLabelPct))
                                 * (keyOverrides[def.code]?.labelPct ?: 100) / 100f,
                                 kr.rect.height() * 0.65f)
-                            val label = ellipsize(def.label, kr.rect.width() - dp(4f))
-                            canvas.drawText(label, cx, cy - (textPaint.descent() + textPaint.ascent()) / 2, textPaint)
+                            val label = ellipsizeToWidth(def.label, kr.rect.width() - dp(4f)) { keyLabelPaint.measureText(it) }
+                            canvas.drawText(label, cx, cy - (keyLabelPaint.descent() + keyLabelPaint.ascent()) / 2, keyLabelPaint)
                         }
                     }
                 }
                 else -> {
-                    textPaint.color = fg
-                    textPaint.textSize = dp(Adjust.scaledLabelDp(when {
+                    keyLabelPaint.color = fg
+                    keyLabelPaint.textSize = dp(Adjust.scaledLabelDp(when {
                         def.code == Layouts.SPACE ->
                             spaceLabelTextDp(displayLabel(def),
                                 kr.rect.width() / density)
@@ -1819,22 +1892,22 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     }, adjLabelPct)) *
                         (keyOverrides[def.code]?.labelPct ?: 100) / 100f
                     if (w10ReferenceActive) {
-                        textPaint.textSize *= Archaeology.w10KeyScale(true, w10ReferenceSize)
-                        val labelWidth = textPaint.measureText(displayLabel(def))
-                        val textH = textPaint.descent() - textPaint.ascent()
+                        keyLabelPaint.textSize *= Archaeology.w10KeyScale(true, w10ReferenceSize)
+                        val labelWidth = keyLabelPaint.measureText(displayLabel(def))
+                        val textH = keyLabelPaint.descent() - keyLabelPaint.ascent()
                         // Label slider and per-key override still apply. In a very
                         // narrow/one-hand face fit safely instead of painting outside it.
                         val fit = Archaeology.w10LabelFit(labelWidth, textH,
                             kr.rect.width(), kr.rect.height(), dp(1f))
-                        textPaint.textSize *= fit
+                        keyLabelPaint.textSize *= fit
                     }
-                    val cy = kr.rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
+                    val cy = kr.rect.centerY() - (keyLabelPaint.descent() + keyLabelPaint.ascent()) / 2
                     // Language name ellipsizes to the key (one-hand
                     // narrow spacebar) instead of overflowing.
                     val label = if (def.code == Layouts.SPACE)
-                        ellipsize(displayLabel(def), kr.rect.width() - dp(16f))
+                        ellipsizeToWidth(displayLabel(def), kr.rect.width() - dp(16f)) { keyLabelPaint.measureText(it) }
                     else displayLabel(def)
-                    canvas.drawText(label, kr.rect.centerX(), cy, textPaint)
+                    canvas.drawText(label, kr.rect.centerX(), cy, keyLabelPaint)
                     // Small = mark only when no language name is
                     // drawn (1.1.7: they collided at center).
                     if (def.code == Layouts.SPACE &&
@@ -2013,6 +2086,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     }
 
     private fun drawPopups(canvas: Canvas, pal: Palette) {
+        setKeyTypography()
         val p = pressed
         if (adjPopupOn && p != null && alternates.isEmpty() && !spaceCursorMode &&
             !nubDragging && p.def.code.length == 1) {
@@ -2023,34 +2097,34 @@ class KeyboardView(ctx: Context) : View(ctx) {
             val top = max(stripHeight + dp(2f), p.rect.top - ph - dp(6f))
             paint.color = effectiveAccent()
             canvas.drawRect(left, top, left + pw, top + ph, paint)
-            textPaint.color = Color.WHITE; textPaint.textSize = dp(28f) * ps
-            val cy = top + ph / 2 - (textPaint.descent() + textPaint.ascent()) / 2
-            canvas.drawText(displayLabel(p.def), left + pw / 2, cy, textPaint)
+            keyLabelPaint.color = Color.WHITE; keyLabelPaint.textSize = dp(28f) * ps
+            val cy = top + ph / 2 - (keyLabelPaint.descent() + keyLabelPaint.ascent()) / 2
+            canvas.drawText(displayLabel(p.def), left + pw / 2, cy, keyLabelPaint)
         }
         if (alternates.isNotEmpty() && p != null) {
-            val segW = if (languageMenuOptions.isNotEmpty())
+            val baseGeometry = explicitAlternateGeometry
+            val segW = baseGeometry?.cellWidth ?: if (languageMenuOptions.isNotEmpty())
                 min(dp(44f), (contentW - dp(4f)).coerceAtLeast(1f) / alternates.size)
                 else dp(44f)
             val pw = segW * alternates.size; val ph = dp(54f)
-            var left = p.rect.centerX() - pw / 2
-            left = min(max(left, contentX + dp(2f)),
-                max(contentX + dp(2f), contentX + contentW - pw - dp(2f)))
+            val left = baseGeometry?.left ?: min(max(p.rect.centerX() - pw/2, contentX+dp(2f)),
+                max(contentX+dp(2f),contentX+contentW-pw-dp(2f)))
             val top = max(stripHeight + dp(2f), p.rect.top - ph - dp(6f))
             // Long-press row: light cells, selected cell full accent.
             paint.color = if (isWpReplica() || theme == KbTheme.LIGHT)
                 0xFFF2F2F2.toInt() else pal.key
             canvas.drawRect(left, top, left + pw, top + ph, paint)
-            textPaint.textSize = if (languageMenuOptions.isNotEmpty())
+            keyLabelPaint.textSize = if (languageMenuOptions.isNotEmpty())
                 min(dp(13f), segW * 0.35f) else dp(22f)
             alternates.forEachIndexed { i, alt ->
                 if (i == alternateSel) {
                     paint.color = effectiveAccent()
                     canvas.drawRect(left + i * segW, top, left + (i + 1) * segW, top + ph, paint)
-                    textPaint.color = Color.WHITE
-                } else textPaint.color =
+                    keyLabelPaint.color = Color.WHITE
+                } else keyLabelPaint.color =
                     if (isWpReplica()) 0xFF1A1A1A.toInt() else pal.text
-                val cy = top + ph / 2 - (textPaint.descent() + textPaint.ascent()) / 2
-                canvas.drawText(alt, left + i * segW + segW / 2, cy, textPaint)
+                val cy = top + ph / 2 - (keyLabelPaint.descent() + keyLabelPaint.ascent()) / 2
+                canvas.drawText(alt, left + i * segW + segW / 2, cy, keyLabelPaint)
             }
             altPopupLeft = left; altSegW = segW
         }
@@ -2562,42 +2636,58 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         val display: String) : ClipRow() {
             // Ellipsized text cached per width (1.1.12): binary-
             // search measureText ran per visible row per frame.
-            var shown: String? = null
+            var shown: List<String>? = null
             var shownKey: String = ""
         }
         data class Image(val item: ClipImageItem) : ClipRow()
+        data class Grid(val items: List<ClipImageItem>) : ClipRow()
     }
 
     private fun clipRows(): List<ClipRow> {
+        updateClipGeometryCache()
         clipRowsCache?.let { return it }
         val rows = ArrayList<ClipRow>()
-        val cur = currentClip?.takeIf { it.isNotBlank() }
+        val cur = currentClip?.takeIf { it.isNotBlank() && clipboardEntries.none { e -> e.text == it } }
         val pinned = clipboardEntries.filter { it.pinned }
         val history = clipboardEntries.filter { !it.pinned }
-        if (cur != null && clipboardEntries.none { it.text == cur }) {
-            rows.add(ClipRow.Header("Current clipboard"))
-            rows.add(ClipRow.Item(ClipEntry(cur, false, 0L), true,
-                clipDisplayText(cur)))
+        val sections = clipboardSections(clipboardTab, cur != null,
+            pinned.isNotEmpty(), history.isNotEmpty(), clipImages.isNotEmpty())
+        val confirmation = clipboardConfirmation
+        if (sections.isNotEmpty() || confirmation != null) {
+            val hint = when (confirmation) {
+                ClipboardConfirmation.ClearText -> "Clear unpinned text? Pinned stays."
+                ClipboardConfirmation.ClearPhotos -> "Clear all saved photos?"
+                is ClipboardConfirmation.DeletePhoto -> "Delete this saved photo?"
+                null -> if (clipboardTab == ClipboardTab.TEXT)
+                    "Tap text to paste · Hold to pin" else "Tap photo to paste · Hold to delete"
+            }
+            rows.add(ClipRow.Header(hint))
         }
-        if (pinned.isNotEmpty()) {
-            rows.add(ClipRow.Header("Pinned"))
-            pinned.forEach { rows.add(ClipRow.Item(it, false,
-                clipDisplayText(it.text))) }
-        }
-        if (clipImages.isNotEmpty()) {
-            rows.add(ClipRow.Header("Images. Tap to paste. Hold to delete."))
-            clipImages.forEach { rows.add(ClipRow.Image(it)) }
-        }
-        if (history.isNotEmpty()) {
-            rows.add(ClipRow.Header("History. Tap to paste. Hold to pin."))
-            history.forEach { rows.add(ClipRow.Item(it, false,
-                clipDisplayText(it.text))) }
+        for (section in sections) {
+            when (section) {
+                ClipboardSection.CURRENT -> if (cur != null) {
+                    rows.add(ClipRow.Header("Current clipboard"))
+                    rows.add(ClipRow.Item(ClipEntry(cur, false, 0L), true, clipDisplayText(cur)))
+                }
+                ClipboardSection.PINNED -> {
+                    rows.add(ClipRow.Header("Pinned"))
+                    pinned.forEach { rows.add(ClipRow.Item(it, false, clipDisplayText(it.text))) }
+                }
+                ClipboardSection.HISTORY -> {
+                    if (pinned.isNotEmpty() || cur != null) rows.add(ClipRow.Header("History"))
+                    history.forEach { rows.add(ClipRow.Item(it, false, clipDisplayText(it.text))) }
+                }
+                ClipboardSection.PHOTOS -> if (clipPhotoGrid)
+                    clipImages.chunked(clipPhotoGeometry().columns).forEach { rows.add(ClipRow.Grid(it)) }
+                else clipImages.forEach { rows.add(ClipRow.Image(it)) }
+            }
         }
         clipRowsCache = rows
         return rows
     }
 
     private fun clipLayout(): ClipScrollLayout {
+        updateClipGeometryCache()
         clipLayoutCache?.let { return it }
         val layout = ClipScrollLayout(
             clipRows().map { clipRowHeight(it) })
@@ -2605,38 +2695,37 @@ class KeyboardView(ctx: Context) : View(ctx) {
         return layout
     }
 
-    private fun clipHeaderRect() =
-        RectF(contentX, stripHeight, contentX + contentW, stripHeight + dp(46f))
+    private fun clipPhotoGeometry() = ClipboardPhotoGrid(contentW, density)
+    private fun clipHeaderGeometry() =
+        clipboardHeaderGeometry(contentW, density, clipboardTab, clipboardConfirmation,
+            (height - stripHeight - dp(baseRowDp())*.92f - dp(adjBottomDp.toFloat()) - dp(6f)).coerceAtLeast(0f))
+    private fun clipHeaderRect(): RectF =
+        RectF(contentX, stripHeight, contentX + contentW, stripHeight + clipHeaderGeometry().height)
     private fun clipListRect(): RectF {
-        val bottomH = dp(keyHeightDp.toFloat()) * 0.92f
-        return RectF(contentX, stripHeight + dp(46f), contentX + contentW,
-            height - bottomH - dp(6f))
+        val top = clipHeaderRect().bottom
+        return RectF(contentX, top, contentX + contentW,
+            clipboardListBottom(height.toFloat(), top, dp(baseRowDp()), dp(adjBottomDp.toFloat()), density))
     }
-    private var clipHeaderCache: List<Pair<String, RectF>> = emptyList()
-    private var clipHeaderCacheKey: String = ""
-    private fun clipHeaderButtons(): List<Pair<String, RectF>> {
-        // Cached (1.1.12): list + 6 RectF allocated per frame.
-        val header = clipHeaderRect()
-        val key = "${header.left}|${header.top}|${header.right}|" +
-            "${header.bottom}"
-        if (key == clipHeaderCacheKey) return clipHeaderCache
-        val labels = listOf("Copy", "Cut", "Paste", "All", "Gallery", "Clear")
-        val bw = header.width() / labels.size
-        val buttons = labels.mapIndexed { i, label ->
-            label to RectF(header.left + i * bw, header.top,
-                header.left + (i + 1) * bw, header.bottom)
+    private fun clipHeaderButtons(): List<Pair<ClipboardControl, RectF>> =
+        clipHeaderGeometry().controls.map { (control, r) ->
+            control to RectF(contentX+r.left, stripHeight+r.top, contentX+r.right, stripHeight+r.bottom)
         }
-        clipHeaderCache = buttons; clipHeaderCacheKey = key
-        return buttons
+    private fun clipControlEnabled(control: ClipboardControl): Boolean = when(control) {
+        ClipboardControl.CLEAR -> if (clipboardTab == ClipboardTab.TEXT) clipboardEntries.any { !it.pinned }
+            else clipImages.isNotEmpty()
+        ClipboardControl.CONFIRM -> clipboardConfirmation?.validFor(clipboardTab) == true
+        ClipboardControl.GALLERY -> !passwordField
+        else -> true
     }
     // Scratch rects reused every frame (no per-row allocation).
     private val clipRowRect = RectF()
     private val clipThumbRect = RectF()
     private val clipDstRect = RectF()
     private fun clipRowHeight(row: ClipRow): Float = when (row) {
-        is ClipRow.Header -> dp(28f)
-        is ClipRow.Image -> dp(76f)
-        is ClipRow.Item -> dp(54f)
+        is ClipRow.Header -> dp(24f)
+        is ClipRow.Image -> dp(68f)
+        is ClipRow.Grid -> clipPhotoGeometry().rowHeight
+        is ClipRow.Item -> dp(48f)
     }
 
     private fun drawClipboardPanel(canvas: Canvas, pal: Palette) {
@@ -2659,24 +2748,43 @@ class KeyboardView(ctx: Context) : View(ctx) {
     }
 
     private fun drawClipboardPanelInner(canvas: Canvas, pal: Palette) {
-        for ((label, rect) in clipHeaderButtons()) {
-            val enabled = when (label) {
-                "Copy", "Cut" -> !passwordField
-                "Paste" -> pasteAvailable
-                "Clear" -> clipboardEntries.any { !it.pinned } || clipImages.isNotEmpty()
-                else -> true
-            }
-            if (pressedPanelBtn == label && enabled) {
+        for ((control, rect) in clipHeaderButtons()) {
+            val selected = (control == ClipboardControl.TEXT && clipboardTab == ClipboardTab.TEXT) ||
+                (control == ClipboardControl.PHOTOS && clipboardTab == ClipboardTab.PHOTOS)
+            val enabled = clipControlEnabled(control)
+            val down = pressedPanelBtn == "CLIP_" + control.name
+            if (down && enabled) {
                 paint.color = effectiveAccent(); canvas.drawRect(rect, paint)
             }
-            textPaint.color = when {
-                pressedPanelBtn == label && enabled -> Color.WHITE
+            val color = when {
+                down && enabled -> Color.WHITE
                 !enabled -> pal.sub
+                selected -> effectiveAccent()
                 else -> pal.text
             }
-            textPaint.textSize = dp(15f)
-            val cy = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
-            canvas.drawText(label, rect.centerX(), cy, textPaint)
+            textPaint.color = color; textPaint.textSize = dp(14f)
+            val label = when(control) {
+                ClipboardControl.TEXT -> "Text"
+                ClipboardControl.PHOTOS -> "Photos"
+                ClipboardControl.GALLERY -> "Gallery"
+                ClipboardControl.CLEAR -> "Clear"
+                ClipboardControl.CANCEL -> "Cancel"
+                ClipboardControl.CONFIRM -> if (clipboardConfirmation is ClipboardConfirmation.DeletePhoto)
+                    "Delete" else "Confirm"
+            }
+            if (control == ClipboardControl.GALLERY) {
+                drawImageIcon(canvas, rect.centerX(), rect.top+dp(15f), dp(10f), color)
+                textPaint.textSize = dp(11f); textPaint.color = color
+                canvas.drawText(ellipsize(label,rect.width()-dp(4f)), rect.centerX(),
+                    rect.bottom-dp(7f), textPaint)
+            } else {
+                val cy = rect.centerY() - (textPaint.descent()+textPaint.ascent())/2
+                canvas.drawText(ellipsize(label,rect.width()-dp(4f)), rect.centerX(),cy,textPaint)
+            }
+            if (selected) {
+                paint.color = effectiveAccent()
+                canvas.drawRect(rect.left, rect.bottom-dp(2f), rect.right, rect.bottom,paint)
+            }
         }
         val header = clipHeaderRect()
         paint.color = pal.divider
@@ -2685,11 +2793,12 @@ class KeyboardView(ctx: Context) : View(ctx) {
         val rows = clipRows()
         if (rows.isEmpty()) {
             textPaint.color = pal.sub; textPaint.textSize = dp(15f)
-            canvas.drawText("Nothing copied yet.", listRect.centerX(),
+            canvas.drawText(if (clipboardTab == ClipboardTab.TEXT) "No copied text yet." else "No saved photos yet.", listRect.centerX(),
                 listRect.centerY() - dp(10f), textPaint)
             textPaint.textSize = dp(13f)
             canvas.drawText(if (clipHistoryEnabled)
-                "Copy text or an image in any app." else "Clipboard history is off.",
+                if (clipboardTab == ClipboardTab.TEXT) "Copy text in any app." else "Use Gallery or copy an image."
+                else "Clipboard history is off.",
                 listRect.centerX(), listRect.centerY() + dp(14f), textPaint)
             return
         }
@@ -2706,8 +2815,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 is ClipRow.Header -> {
                     textPaint.color = effectiveAccent(); textPaint.textSize = dp(12f)
                     textPaint.textAlign = Paint.Align.LEFT
-                    canvas.drawText(row.text, listRect.left + dp(14f),
-                        y + rh - dp(8f), textPaint)
+                    canvas.drawText(ellipsize(row.text, listRect.width()-dp(24f)), listRect.left + dp(12f),
+                        y + rh - dp(7f), textPaint)
                     textPaint.textAlign = Paint.Align.CENTER
                 }
                 is ClipRow.Item -> {
@@ -2721,16 +2830,21 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         paint.color = effectiveAccent()
                         canvas.drawRect(r.left, r.top, r.left + dp(4f), r.bottom, paint)
                     }
-                    textPaint.color = pal.text; textPaint.textSize = dp(15f)
+                    textPaint.color = pal.text; textPaint.textSize = dp(14f)
                     textPaint.textAlign = Paint.Align.LEFT
-                    val textW = r.width() - dp(64f)
+                    val textW = (r.width() - dp(if (row.isCurrent) 24f else 64f)).coerceAtLeast(1f)
                     val shownKey = "$textW|$uiMode|$density"
                     if (row.shown == null || row.shownKey != shownKey) {
-                        row.shown = ellipsize(row.display, textW)
+                        row.shown = clipboardPreviewLines(row.display, textW) { textPaint.measureText(it) }
                         row.shownKey = shownKey
                     }
-                    val cy = r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
-                    canvas.drawText(row.shown!!, r.left + dp(14f), cy, textPaint)
+                    val lines = row.shown.orEmpty()
+                    val lineH = dp(16f)
+                    val cy = r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2 -
+                        (lines.size-1)*lineH/2f
+                    lines.forEachIndexed { index, line ->
+                        canvas.drawText(line, r.left+dp(12f), cy+index*lineH,textPaint)
+                    }
                     textPaint.textAlign = Paint.Align.CENTER
                     if (!row.isCurrent) drawDeleteX(canvas, r, pal)
                 }
@@ -2744,34 +2858,26 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     val thumbRect = clipThumbRect.apply { set(
                         r.left + dp(6f), r.top + dp(6f),
                         r.left + dp(64f), r.bottom - dp(6f)) }
-                    val bmp = row.item.thumb?.takeIf {
-                        bitmapUsable(it.isRecycled, it.width,
-                            it.height) }
-                    if (bmp != null) {
-                        // Cached ~96px thumb, center-crop draw.
-                        // No decode or scale work in draw.
-                        val scale = max(thumbRect.width() / bmp.width,
-                            thumbRect.height() / bmp.height)
-                        val dw = bmp.width * scale; val dh = bmp.height * scale
-                        val dst = clipDstRect.apply { set(
-                            thumbRect.centerX() - dw / 2,
-                            thumbRect.centerY() - dh / 2,
-                            thumbRect.centerX() + dw / 2,
-                            thumbRect.centerY() + dh / 2) }
-                        canvas.save(); canvas.clipRect(thumbRect)
-                        canvas.drawBitmap(bmp, null, dst, bitmapPaint)
-                        canvas.restore()
-                    } else {
-                        paint.color = pal.func; canvas.drawRect(thumbRect, paint)
-                        drawImageIcon(canvas, thumbRect.centerX(),
-                            thumbRect.centerY(), dp(14f), pal.sub)
-                    }
+                    drawClipThumbnail(canvas, row.item, thumbRect, pal)
                     textPaint.color = pal.text; textPaint.textSize = dp(15f)
                     textPaint.textAlign = Paint.Align.LEFT
                     val cy = r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
                     canvas.drawText(row.item.label, thumbRect.right + dp(14f), cy, textPaint)
                     textPaint.textAlign = Paint.Align.CENTER
                     drawDeleteX(canvas, r, pal)
+                }
+                is ClipRow.Grid -> {
+                    val grid = clipPhotoGeometry()
+                    row.items.forEachIndexed { col, item ->
+                        val tile = grid.tile(col)
+                        val r = clipRowRect.apply { set(listRect.left+tile.left,y+tile.top,
+                            listRect.left+tile.right,y+tile.bottom) }
+                        paint.color = if (panelDownItem == "img:"+item.id && !panelMoved)
+                            effectiveAccent() else pal.key
+                        drawStyledRect(canvas,r)
+                        val thumb = clipThumbRect.apply { set(r.left+dp(2f),r.top+dp(2f),r.right-dp(2f),r.bottom-dp(2f)) }
+                        drawClipThumbnail(canvas,item,thumb,pal)
+                    }
                 }
             }
         }
@@ -2790,6 +2896,21 @@ class KeyboardView(ctx: Context) : View(ctx) {
             paint.alpha = 255
         }
         canvas.restore()
+    }
+
+    private fun drawClipThumbnail(canvas: Canvas, item: ClipImageItem, rect: RectF, pal: Palette) {
+        val bmp = item.thumb?.takeIf { bitmapUsable(it.isRecycled,it.width,it.height) }
+        if (bmp != null && rect.width() > 0f && rect.height() > 0f) {
+            val scale = max(rect.width()/bmp.width, rect.height()/bmp.height)
+            val dw=bmp.width*scale; val dh=bmp.height*scale
+            val dst=clipDstRect.apply { set(rect.centerX()-dw/2,rect.centerY()-dh/2,
+                rect.centerX()+dw/2,rect.centerY()+dh/2) }
+            canvas.save(); canvas.clipRect(rect)
+            canvas.drawBitmap(bmp,null,dst,bitmapPaint); canvas.restore()
+        } else {
+            paint.color=pal.func; canvas.drawRect(rect,paint)
+            drawImageIcon(canvas,rect.centerX(),rect.centerY(),minOf(dp(14f),rect.width()*.3f),pal.sub)
+        }
     }
 
     private fun drawDeleteX(canvas: Canvas, r: RectF, pal: Palette) {
@@ -3188,6 +3309,11 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     invalidate()
                 } else listener?.onToolbar(TB_ENG_PICKER)
             }
+            (p.def.code == Layouts.BOTTOM_EMOJI_SLOT || p.def.code == Layouts.EMOJI) &&
+                (!toolbarMaster || !adjShowToolbar || toolbarConfig.customized) -> {
+                fullToolsMenu = true; toolbarMenuOpen = true
+                buzz(); invalidate()
+            }
             p.def.code == Layouts.BOTTOM_EMOJI_SLOT -> {
                 buzz(); listener?.onKey(Layouts.EMOJI)
             }
@@ -3221,19 +3347,15 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 handler.postDelayed(repeatRunnable, 60L)
             }
             p.def.longPress != null || p.def.longPressCode != null -> {
-                val opts = ArrayList<String>()
-                p.def.longPressCode?.let { opts.add(it) }
-                val lp = p.def.longPress
-                if (lp != null && ' ' in lp) {
-                    // Token alternates, e.g. .com -> .org .edu .net
-                    opts.addAll(lp.split(' ').filter { it.isNotEmpty() })
-                } else lp?.forEach { ch ->
-                    opts.add(alternateCase(ch.toString(), shiftMode))
-                }
-                if (opts.isNotEmpty()) {
-                    alternates = opts
-                    // Period row - ! : ? . : origin rightmost, preselected.
-                    alternateSel = if (p.def.code == ".") opts.lastIndex else 0
+                val popup = keyAlternates(p.def,shiftMode)
+                if(popup.choices.isNotEmpty()) {
+                    alternates=popup.choices; alternateSel=popup.selected
+                    if(popup.explicitBase) {
+                        explicitAlternateGeometry=baseAlternateGeometry(contentX,contentW,
+                            p.rect.centerX(),alternates.size,popup.selected,dp(44f),dp(2f))
+                        baseAlternateGesture=BaseAlternateGesture(lastTouchX,popup.selected)
+                        claimTouch()
+                    }
                     buzz(); invalidate()
                 }
             }
@@ -3371,14 +3493,14 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 longPressFired = false
                 w10SymbolMenu = false; languageMenuOptions = emptyList(); quickSymbolCandidate = false
                 spaceMoveActive = false; spaceHeld = false
-                alternates = emptyList()
+                alternates = emptyList(); baseAlternateGesture=null; explicitAlternateGeometry=null
                 resetSwipe()
                 spaceCandidate = false
                 stopEdgeRepeat("new-down")
                 cursor.reset()
                 nubDragDx = 0f; nubDragDy = 0f
                 nubArrowDir = EdgeDir.NONE
-                panelMoved = false; panelDownY = y; panelDownItem = null
+                panelMoved = false; panelDownY = y; panelDownItem = null; clipDownTarget = null
                 emojiGridTouchActive = false; emojiThumbDragging = false
 
                 if (toolbarMenuOpen) {
@@ -3428,6 +3550,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         toolbarFiredOnDown = true
                         val a = tb.first
                         if (a == TB_ELLIPSIS) {
+                            fullToolsMenu = false
                             toolbarMenuOpen = ellipsisNext(
                                 toolbarMenuOpen, tappedEllipsis = true,
                                 tappedOutside = false)
@@ -3797,8 +3920,9 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         }
                     }
                     alternates.isNotEmpty() -> {
-                        val idx = ((x - altPopupLeft) / altSegW).toInt()
-                            .coerceIn(0, alternates.size - 1)
+                        val geometry=explicitAlternateGeometry
+                        val idx = if(geometry!=null) baseAlternateGesture?.pick(x,dp(8f),geometry) ?: alternateSel
+                            else ((x-altPopupLeft)/altSegW).toInt().coerceIn(0,alternates.size-1)
                         if (idx != alternateSel) { alternateSel = idx; invalidate() }
                     }
                     page == Page.EMOJI && emojiGridTouchActive -> {
@@ -4007,6 +4131,9 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 if (!cancelled && !wasNub && !wasSpace && !wasSwipe) {
                     when {
                         alternates.isNotEmpty() -> {
+                            explicitAlternateGeometry?.let { g ->
+                                alternateSel=baseAlternateGesture?.pick(x,dp(8f),g) ?: alternateSel
+                            }
                             val selected = alternates[alternateSel]
                             if (languageMenuOptions.isNotEmpty()) {
                                 languageMenuOptions.getOrNull(alternateSel)?.let {
@@ -4065,7 +4192,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         page == Page.CLIPBOARD && panelDownItem != null && !panelMoved ->
                             handleClipTap(x, y)
                         pressedPanelBtn != null && page == Page.CLIPBOARD ->
-                            handleClipHeader(pressedPanelBtn!!)
+                            handleClipHeader(pressedPanelBtn!!, x, y)
                         pressedPanelBtn != null && page == Page.EDIT ->
                             listener?.onEditAction(pressedPanelBtn!!)
                         pressed != null -> {
@@ -4084,8 +4211,9 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 pressed = null; pressedToolbar = null; pressedPanelBtn = null
                 toolbarFiredOnDown = false
                 spaceCandidate = false
-                panelDownItem = null; panelDownSection = -1
+                panelDownItem = null; clipDownTarget = null; panelDownSection = -1
                 panelDownIndex = -1; alternates = emptyList(); w10SymbolMenu = false
+                baseAlternateGesture=null; explicitAlternateGeometry=null
                 languageMenuOptions = emptyList()
                 stripDownEntry = null; stripMoved = false
                 nubPointerId = -1
@@ -4155,71 +4283,111 @@ class KeyboardView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
-    private fun clipRowAt(y: Float): ClipRow? {
-        val listRect = clipListRect()
-        val idx = clipLayout().rowIndexAt(
-            y - listRect.top + clipScroll)
-        return clipRows().getOrNull(idx)
+    private fun clipTargetAt(x: Float, y: Float): ClipboardTapTarget? {
+        val list = clipListRect()
+        if (!list.contains(x,y)) return null
+        val layout = clipLayout()
+        val contentY = y - list.top + clipScroll
+        val index = layout.rowIndexAt(contentY)
+        val row = clipRows().getOrNull(index) ?: return null
+        val rowY = contentY - layout.tops[index]
+        // Shared grid/tile geometry and card bounds match drawing exactly.
+        if (row is ClipRow.Grid) {
+            val col = clipPhotoGeometry().columnAt(x-list.left,rowY,row.items.size) ?: return null
+            return ClipboardTapTarget(ClipboardTapAction.PASTE_PHOTO,row.items[col].id)
+        }
+        if (x < list.left+dp(8f) || x >= list.right-dp(8f)) return null
+        return when (row) {
+            is ClipRow.Item -> ClipboardTapTarget(clipboardListTapAction(false,row.isCurrent,x,
+                list.right-dp(8f),density),row.entry.text)
+            is ClipRow.Image -> ClipboardTapTarget(clipboardListTapAction(true,false,x,
+                list.right-dp(8f),density),row.item.id)
+            else -> null
+        }
+    }
+
+    private fun setClipConfirmation(action: ClipboardConfirmation?) {
+        if (action != null && clipboardConfirmation == null) {
+            clipConfirmationScroll = clipScroll; clipScroll = 0f
+        } else if (action == null) {
+            clipConfirmationScroll?.let { clipScroll = it }
+            clipConfirmationScroll = null
+        }
+        clipboardConfirmation = action
+        clearClipCache(); invalidate()
     }
 
     private fun handleClipDown(x: Float, y: Float, eventMs: Long) {
         stopClipFling()
+        clipDownTarget = null
         if (y < clipHeaderRect().bottom) {
             clipDragActive = false
-            pressedPanelBtn = clipHeaderButtons()
-                .firstOrNull { it.second.contains(x, y) }?.first
+            pressedPanelBtn = clipHeaderButtons().firstOrNull { it.second.contains(x,y) }
+                ?.first?.takeIf(::clipControlEnabled)?.let { "CLIP_"+it.name }
             invalidate(); return
+        }
+        if (clipboardConfirmation != null) {
+            // Tap outside confirmation cancels, never falls through to paste.
+            setClipConfirmation(null); clipDragActive = false; return
         }
         clipDragActive = true
         clipLastMoveY = y
         clipLastMoveMs = eventMs
         panelScrollStart = clipScroll
-        when (val row = clipRowAt(y)) {
-            is ClipRow.Item -> {
-                panelDownItem = row.entry.text
-                if (!row.isCurrent) {
-                    val text = row.entry.text
-                    clipLongAction = { listener?.onClipPin(text) }
-                    handler.postDelayed(clipLongRunnable, 480L)
-                }
+        val target = clipTargetAt(x,y)
+        clipDownTarget = target
+        panelDownItem = target?.let {
+            if (it.action == ClipboardTapAction.PASTE_PHOTO || it.action == ClipboardTapAction.DELETE_PHOTO)
+                "img:"+it.value else it.value
+        }
+        when(target?.action) {
+            ClipboardTapAction.PASTE_TEXT -> if (clipboardEntries.any { it.text == target.value }) {
+                clipLongAction = { if (clipboardEntries.any { it.text == target.value })
+                    listener?.onClipPin(target.value) }
+                handler.postDelayed(clipLongRunnable,480L)
             }
-            is ClipRow.Image -> {
-                panelDownItem = "img:" + row.item.id
-                val id = row.item.id
-                clipLongAction = { listener?.onClipImageDelete(id) }
-                handler.postDelayed(clipLongRunnable, 480L)
+            ClipboardTapAction.PASTE_PHOTO -> {
+                clipLongAction = { if (clipImages.any { it.id == target.value })
+                    setClipConfirmation(ClipboardConfirmation.DeletePhoto(target.value)) }
+                handler.postDelayed(clipLongRunnable,480L)
             }
-            else -> panelDownItem = null
+            else -> Unit
         }
         invalidate()
     }
 
     private fun handleClipTap(x: Float, y: Float) {
-        val listRect = clipListRect()
-        when (val row = clipRowAt(y)) {
-            is ClipRow.Item -> {
-                if (!row.isCurrent && x > listRect.right - dp(48f)) {
-                    listener?.onClipDelete(row.entry.text)
-                } else listener?.onClipPaste(row.entry.text)
-                buzz()
-            }
-            is ClipRow.Image -> {
-                if (x > listRect.right - dp(48f)) listener?.onClipImageDelete(row.item.id)
-                else listener?.onClipImagePaste(row.item.id)
-                buzz()
-            }
-            else -> Unit
+        val target = clipboardConfirmedTap(clipDownTarget,clipTargetAt(x,y),panelMoved) ?: return
+        when(target.action) {
+            ClipboardTapAction.PASTE_TEXT -> listener?.onClipPaste(target.value)
+            ClipboardTapAction.DELETE_TEXT -> listener?.onClipDelete(target.value)
+            ClipboardTapAction.PASTE_PHOTO -> listener?.onClipImagePaste(target.value)
+            ClipboardTapAction.DELETE_PHOTO -> setClipConfirmation(ClipboardConfirmation.DeletePhoto(target.value))
         }
+        buzz()
     }
 
-    private fun handleClipHeader(label: String) {
-        when (label) {
-            "Copy" -> if (!passwordField) listener?.onEditAction("COPY")
-            "Cut" -> if (!passwordField) listener?.onEditAction("CUT")
-            "Paste" -> if (pasteAvailable) listener?.onToolbar(TB_PASTE)
-            "All" -> listener?.onEditAction("SELECT_ALL")
-            "Gallery" -> listener?.onGallery()
-            "Clear" -> listener?.onClipClear()
+    private fun handleClipHeader(label: String, x: Float, y: Float) {
+        val control = clipHeaderButtons().firstOrNull { it.second.contains(x,y) }
+            ?.first?.takeIf { "CLIP_"+it.name == label && clipControlEnabled(it) } ?: return
+        when(control) {
+            ClipboardControl.TEXT -> switchClipboardTab(ClipboardTab.TEXT)
+            ClipboardControl.PHOTOS -> switchClipboardTab(ClipboardTab.PHOTOS)
+            ClipboardControl.GALLERY -> listener?.onGallery()
+            ClipboardControl.CLEAR -> setClipConfirmation(if (clipboardTab == ClipboardTab.TEXT)
+                ClipboardConfirmation.ClearText else ClipboardConfirmation.ClearPhotos)
+            ClipboardControl.CANCEL -> setClipConfirmation(null)
+            ClipboardControl.CONFIRM -> {
+                val action = clipboardConfirmation ?: return
+                if (!action.validFor(clipboardTab)) return
+                setClipConfirmation(null)
+                when(action) {
+                    ClipboardConfirmation.ClearText -> listener?.onClipClear(ClipboardTab.TEXT)
+                    ClipboardConfirmation.ClearPhotos -> listener?.onClipClear(ClipboardTab.PHOTOS)
+                    is ClipboardConfirmation.DeletePhoto -> if (clipImages.any { it.id == action.id })
+                        listener?.onClipImageDelete(action.id)
+                }
+            }
         }
         buzz()
     }

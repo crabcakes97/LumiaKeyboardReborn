@@ -124,3 +124,24 @@ fun mergeContextSuggestions(learned: List<String>, corpus: List<String>,
     (learned + corpus + curated).asSequence()
         .filter { it.startsWith(prefix, ignoreCase = true) && !it.equals(prefix, ignoreCase = true) && allowed(it) }
         .distinctBy { it.lowercase(Locale.ROOT) }.take(limit.coerceIn(0,12)).toList()
+
+
+/** Context can resolve near-tied manual corrections, never invent a correction
+ * or promote a deteriorated edit candidate. Automatic fixing stays independent. */
+fun rankContextCorrections(word: String, corrections: List<String>, context: List<String>,
+                           adjacent: (Char, Char) -> Boolean = KeyboardAdjacency::adjacent): List<String> {
+    if (corrections.size < 2 || context.isEmpty()) return corrections
+    val typed = word.lowercase(Locale.ROOT)
+    val top = corrections.first()
+    // Keep explicit contraction and canonical-case choices in their existing place.
+    if (typed in WordList.contractions || top.equals(word, ignoreCase = true)) return corrections
+    val base = weightedEditDistance(typed, top.lowercase(Locale.ROOT), adjacent)
+    val contextRank = context.map { it.lowercase(Locale.ROOT) }.distinct()
+        .withIndex().associate { it.value to it.index }
+    val near = corrections.filter { candidate ->
+        weightedEditDistance(typed, candidate.lowercase(Locale.ROOT), adjacent) <= base + .25
+    }
+    val preferred = near.filter { it.lowercase(Locale.ROOT) in contextRank }
+        .minByOrNull { contextRank.getValue(it.lowercase(Locale.ROOT)) } ?: return corrections
+    return listOf(preferred) + corrections.filter { it != preferred }
+}

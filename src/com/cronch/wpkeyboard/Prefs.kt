@@ -40,6 +40,7 @@ object Prefs {
     const val SPACE_DRAG = "space_drag"
     const val DOUBLE_SPACE = "double_space"
     const val CLIP_HISTORY_ON = "clip_history_on"
+    const val CLIP_PHOTO_GRID = "clip_photo_grid"
     const val ALLOW_OFFENSIVE = "allow_offensive" // legacy, pre-1.1.9
     const val RACIAL_SLUR_PREDICTIONS = "racial_slur_predictions" // legacy
     const val UNFILTERED_DICTIONARY = "unfiltered_dictionary"
@@ -90,6 +91,9 @@ object Prefs {
     const val SPACEBAR_MODE = "spacebar_mode" // cursor | move | language
     const val TOOLBAR_STYLE = "toolbar_style" // auto | modern | circles81
     const val TOOLBAR_EMOJI = "toolbar_emoji"
+    const val TOOLBAR_MASTER = "toolbar_master"
+    const val TOOLBAR_ORDER = "toolbar_order"
+    const val TOOLBAR_HIDDEN = "toolbar_hidden"
     const val BOTTOM_EMOJI_KEY = "bottom_emoji_key"
     const val METRO_ANIM = "metro_animations"
     const val SOUND_PACK = "sound_pack" // none | soft | mechanical | bubble
@@ -188,6 +192,10 @@ object Prefs {
     }
     fun vibrate(p: SharedPreferences) = p.getBoolean(VIBRATE, true)
     fun suggestions(p: SharedPreferences) = p.getBoolean(SUGGESTIONS, true)
+    fun languageSuggestionKey(lang: KbLanguage) = "suggestions_lang_" + lang.code
+    fun suggestionsForLanguage(p: SharedPreferences, lang: KbLanguage) =
+        suggestions(p) && p.getBoolean(languageSuggestionKey(lang), true)
+    fun isLanguageSuggestionKey(key: String?) = KbLanguage.values().any { languageSuggestionKey(it)==key }
     fun autocap(p: SharedPreferences) = p.getBoolean(AUTOCAP, true)
     fun autocorrect(p: SharedPreferences) = p.getBoolean(AUTOCORRECT, true)
     fun cursorNub(p: SharedPreferences) = p.getBoolean(layoutReadKey(p, CURSOR_NUB), true)
@@ -257,6 +265,7 @@ object Prefs {
     fun spaceDrag(p: SharedPreferences) = p.getBoolean(SPACE_DRAG, true)
     fun doubleSpace(p: SharedPreferences) = p.getBoolean(DOUBLE_SPACE, true)
     fun clipHistoryOn(p: SharedPreferences) = p.getBoolean(CLIP_HISTORY_ON, true)
+    fun clipPhotoGrid(p: SharedPreferences) = p.getBoolean(CLIP_PHOTO_GRID, true)
     fun clipHistoryResetEpoch(p: SharedPreferences): Long = p.getLong(CLIP_HISTORY_RESET_EPOCH,0L)
     fun resetClipHistory(p: SharedPreferences) {
         synchronized(ClipHistoryWriteQueue.lock) {
@@ -453,8 +462,9 @@ object Prefs {
         p.getBoolean(SCREENSHOT_CHIP, true)
     fun autofillSuggestions(p: SharedPreferences) =
         p.getBoolean(AUTOFILL_SUGGESTIONS, true)
+    fun emoticonSwitchBackDefault(p: SharedPreferences) = defaultEraEmoticonReturn(uiMode(p),style(p))
     fun emoticonSwitchBack(p: SharedPreferences) =
-        p.getBoolean(EMOTICON_SWITCH_BACK, false)
+        p.getBoolean(EMOTICON_SWITCH_BACK, emoticonSwitchBackDefault(p))
     /** Swipe/shape gesture typing, default on (1.1.5). */
     fun swipeTyping(p: SharedPreferences) =
         p.getBoolean(SWIPE_TYPING, true)
@@ -495,6 +505,16 @@ object Prefs {
         SpacebarMode.fromId(p.getString(layoutReadKey(p, SPACEBAR_MODE),
             if (isW10Mobile(uiMode(p)) && style(p) == KbStyle.WP) SpacebarMode.MOVE.id else SpacebarMode.CURSOR.id))
     fun toolbarEmoji(p: SharedPreferences): Boolean = p.getBoolean(TOOLBAR_EMOJI, true)
+    fun toolbarMaster(p: SharedPreferences) = p.getBoolean(TOOLBAR_MASTER, true)
+    fun toolbarConfig(p: SharedPreferences) = ToolbarConfig.decode(
+        p.getString(TOOLBAR_ORDER, null), p.getString(TOOLBAR_HIDDEN, null), toolbarEmoji(p))
+    fun saveToolbarConfig(p: SharedPreferences, config: ToolbarConfig.Config) {
+        p.edit().putString(TOOLBAR_ORDER, config.order.joinToString(","))
+            .putString(TOOLBAR_HIDDEN, config.hidden.sorted().joinToString(",")).apply()
+    }
+    fun resetToolbarConfig(p: SharedPreferences) {
+        p.edit().remove(TOOLBAR_ORDER).remove(TOOLBAR_HIDDEN).remove(TOOLBAR_EMOJI).apply()
+    }
     fun bottomEmojiKey(p: SharedPreferences): BottomEmojiKey =
         BottomEmojiKey.fromId(p.getString(layoutWriteKey(p, BOTTOM_EMOJI_KEY), null))
     fun setBottomEmojiKey(p: SharedPreferences, choice: BottomEmojiKey) {

@@ -24,7 +24,8 @@ class CustomLetters private constructor(val rows: List<String>) {
         if (lookup.size != 26) return base
         fun letters(row: Int): List<KeyDef> = rows[row].mapIndexed { c, ch ->
             val def = lookup[ch] ?: KeyDef(";", ";", longPress = ":")
-            def.copy(weight = 1f, longPressCode = if (row == 0) "1234567890".getOrNull(c)?.toString() else null)
+            def.copy(weight = 1f, longPressCode = if (def.alternateDefault != null) def.longPressCode
+                else if (row == 0) "1234567890".getOrNull(c)?.toString() else null)
         }
         val shift = base[2].firstOrNull { it.code == Layouts.SHIFT } ?: return base
         val back = base[2].lastOrNull { it.code == Layouts.BACK } ?: return base

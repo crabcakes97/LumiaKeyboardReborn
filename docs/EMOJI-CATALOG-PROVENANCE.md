@@ -1,4 +1,4 @@
-# Unicode emoji catalog, 1.1.23
+# Unicode emoji catalog, private 1.1.23
 
 The offline picker is generated from the Unicode Consortium's stable Emoji 18.0 test data and CLDR 49 English annotations (verified December 27, 2026). Official release listing: https://unicode.org/releases/ — UTS #51 v18.0 (2026-08-28), Unicode Standard 18.0.0 (2026-09-16), CLDR 49 (2026-10-22). Official technical report: https://www.unicode.org/reports/tr51/.
 

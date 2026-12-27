@@ -30,11 +30,11 @@ build_edition() {
     local ed="$1" pkg label minsdk outfile
     if [ "$ed" = modern ]; then
         pkg="com.cronch.wpkeyboard"; label="Lumia Keyboard Reborn"
-        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.23.apk"
+        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.25.apk"
     else
         pkg="com.cronch.wpkeyboard.legacy"
         label="Lumia Keyboard Reborn Legacy"
-        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.23.apk"
+        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.25.apk"
     fi
     echo "== $ed edition ($pkg, minSdk $minsdk) =="
     local B="build/$ed"
@@ -84,23 +84,23 @@ PYEOF
     # prebuilt sorted extended blob, so process start skips
     # sorting/encoding ~2M words (1.1.11). Legacy gets the 25k
     # frequency tier + language packs, no model.
-    # Optional reproducible .23 QA path: use only unchanged payload entries
-    # from the exact signed .22 baseline APKs. No old dex, manifest, resources
+    # Optional reproducible .25 QA path: use only unchanged payload entries
+    # from the exact signed .24 baseline APKs. No old dex, manifest, resources
     # or signature metadata are copied. Baseline SHA is checked before use.
     local ASSETS="assets"
     local baseline=""
-    if [ -n "${LUMIA_BASELINE22_APKS:-}" ]; then
+    if [ -n "${LUMIA_BASELINE24_APKS:-}" ]; then
         local expected
         if [ "$ed" = modern ]; then
-            baseline="$LUMIA_BASELINE22_APKS/LumiaKeyboardReborn-Modern-1.1.22.apk"
-            expected=443cb84a05dc7c4f920d3f1e2120ef491050b2a82e516bb7f0d6a3c8d74c54c2
+            baseline="$LUMIA_BASELINE24_APKS/LumiaKeyboardReborn-Modern-1.1.24.apk"
+            expected=195f101a3b2ce3e7f2bd7922482105e13f638d3cc5c9b1b2f70f059a9c377939
         else
-            baseline="$LUMIA_BASELINE22_APKS/LumiaKeyboardReborn-Legacy-1.1.22.apk"
-            expected=426eaf47f2f04621ef7575fc8da1c38db625c9b2277786e95e2fd21ae1a63d0a
+            baseline="$LUMIA_BASELINE24_APKS/LumiaKeyboardReborn-Legacy-1.1.24.apk"
+            expected=c7a77a0b0eeeadd525a91b8fb30958a18f9e70a27d4bb8c684959fdc97539a2d
         fi
         test -f "$baseline"
         [ "$(sha256sum "$baseline" | awk '{print $1}')" = "$expected" ] ||
-            { echo "Exact .22 baseline hash check failed"; exit 1; }
+            { echo "Exact .24 baseline hash check failed"; exit 1; }
         baseline="$(realpath "$baseline")"
         ASSETS="$B/assets"; mkdir -p "$ASSETS"
     elif [ "$ed" = modern ]; then
@@ -217,19 +217,16 @@ with zipfile.ZipFile(base) as old, zipfile.ZipFile(target, 'a', allowZip64=False
             continue
         assert not name.startswith('/') and '..' not in pathlib.PurePosixPath(name).parts
         if name in names:
-            # .23 refreshes the CLDR/Emoji attribution for the updated catalog.
-            # All other existing asset collisions must remain identical.
-            if name == 'assets/unicode-cldr-license.txt':
-                print("Updated Unicode/CLDR license from current source")
-            else:
-                assert old.read(name) == new.read(name), f"Unexpected duplicate payload {name}"
+            # .25 has no new models, corpora, native or source attribution
+            # assets. Every overlapping entry must be identical.
+            assert old.read(name) == new.read(name), f"Unexpected duplicate payload {name}"
             continue
         # Preserve exact content and original compression type (models/native
         # and mmap data stored; compressed large extended blobs deflated).
         with old.open(info) as source, new.open(copy.copy(info), 'w') as dest:
             shutil.copyfileobj(source, dest, 1024 * 1024)
         count += 1
-    print(f"Imported {count} exact .22 asset/library entries")
+    print(f"Imported {count} exact .24 asset/library entries")
 PYEOF
     elif [ "$ed" = modern ]; then
         # Native Whisper libs, stored uncompressed.
@@ -270,13 +267,13 @@ with zipfile.ZipFile(apk) as z:
             for info in old.infolist():
                 if not info.is_dir() and info.filename.startswith(('assets/','lib/')):
                     n=info.filename
-                    if n == 'assets/unicode-cldr-license.txt':
-                        assert z.read(n) == pathlib.Path('docs/UNICODE-CLDR-LICENSE.txt').read_bytes()
-                        continue
                     assert z.getinfo(n).compress_type == info.compress_type, n
                     assert digest(z,n)==digest(old,n), n
                     count+=1
-            print(f"Verified {count} baseline asset/library SHA-256 matches")
+            old_assets = {i.filename for i in old.infolist() if not i.is_dir() and i.filename.startswith(('assets/','lib/'))}
+            new_assets = {i.filename for i in z.infolist() if not i.is_dir() and i.filename.startswith(('assets/','lib/'))}
+            assert old_assets == new_assets, "Unexpected asset/library set change"
+            print(f"Verified {count} exact baseline asset/library SHA-256, compression and set matches")
     assert not any(n.startswith('META-INF/') and n.upper().endswith(('.RSA','.DSA','.EC','.SF')) for n in z.namelist())
 PYEOF
         ls -l "$qaapk"
@@ -334,7 +331,7 @@ case "${1:-all}" in
     legacy) build_edition legacy ;;
     all) build_edition modern; build_edition legacy
          if [ "${LUMIA_UNSIGNED_ONLY:-0}" != 1 ]; then
-             cp -f LumiaKeyboardReborn-Modern-1.1.23.apk LumiaKeyboardReborn-1.1.23.apk
+             cp -f LumiaKeyboardReborn-Modern-1.1.25.apk LumiaKeyboardReborn-1.1.25.apk
          fi ;;
     *) echo "usage: $0 [modern|legacy|all]"; exit 1 ;;
 esac
