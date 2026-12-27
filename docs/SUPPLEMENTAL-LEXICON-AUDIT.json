@@ -291,22 +291,14 @@
     "actual_mapped_prefix_sample_count": 2913,
     "exact_swipe_pool_equal_count": 25025,
     "correction_suggestion_comparison_cases": 12,
-    "apk_built": true,
+    "apk_built": false,
     "android_runtime_tested": false
   },
   "projected_size_from_prior_modern_apk": {
     "prior_apk_bytes": 304216203,
     "incremental_uncompressed_bytes": 41271131,
     "simple_sum_bytes": 345487334,
-    "actual_final_apk_not_built": false,
+    "actual_final_apk_not_built": true,
     "maximum_final_signed_bytes": 450000000
-  },
-  "release_validation": {
-    "modern_bytes": 345520584,
-    "legacy_bytes": 3376754,
-    "modern_sha256": "91485fbb667cd03975ec86cd1ccb1f05a56987a7935035c825b182c0a39ca670",
-    "legacy_sha256": "36f11733d3d084650ca0d6fc91c46b91af4bf4a8503669673143758776d33ac6",
-    "maintainer_feedback": "8.1 spacing improved; screenshot paste remains broken; W10M spacing to review",
-    "original_vendor_runtime_executed": false
   }
 }

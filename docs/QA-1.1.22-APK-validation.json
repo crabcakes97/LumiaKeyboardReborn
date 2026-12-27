@@ -1,0 +1,14 @@
+{
+  "Modern": {
+    "filename": "LumiaKeyboardReborn-Modern-1.1.22.apk",
+    "bytes": 351218269,
+    "sha256": "443cb84a05dc7c4f920d3f1e2120ef491050b2a82e516bb7f0d6a3c8d74c54c2",
+    "zip_integrity": true
+  },
+  "Legacy": {
+    "filename": "LumiaKeyboardReborn-Legacy-1.1.22.apk",
+    "bytes": 3397234,
+    "sha256": "426eaf47f2f04621ef7575fc8da1c38db625c9b2277786e95e2fd21ae1a63d0a",
+    "zip_integrity": true
+  }
+}

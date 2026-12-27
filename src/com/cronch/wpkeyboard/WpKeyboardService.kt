@@ -242,7 +242,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 if (visibilityGuard.inputActive) updateSuggestions()
             }
         }
-        if (key in setOf(Prefs.THEME, Prefs.STYLE, Prefs.UI_MODE, Prefs.ACCENT,
+        if (LayoutProfiles.scoped(key) || key in setOf(Prefs.THEME, Prefs.STYLE, Prefs.UI_MODE, Prefs.ACCENT,
             Prefs.ACCENT_CUSTOM, Prefs.GRADIENT_ACCENT, Prefs.GRADIENT_PAIR,
             Prefs.CRONCH_MODE, Prefs.ONE_HAND, Prefs.SWIPE_TYPING,
             Prefs.CLIP_SUGGESTIONS, Prefs.SCREENSHOT_CHIP, Prefs.CLIP_HISTORY_ON)) {
@@ -373,7 +373,21 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                     (prebuilt != null) + " supplemental=" + list.supplementalSize + " ms=" +
                     (System.currentTimeMillis() - t0))
                 synchronized(wordLists) { wordLists[lang] = list }
-                if (lang == KbLanguage.EN) wordList = list
+                if (lang == KbLanguage.EN) {
+                    wordList = list
+                    if (Edition.MODERN) {
+                        corpusContext = try {
+                            val mapped = assets.openFd("context_en.ctx").use { fd ->
+                                java.io.FileInputStream(fd.fileDescriptor).use { stream ->
+                                    stream.channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY,
+                                        fd.startOffset, fd.length)
+                                }
+                            }
+                            CorpusContextModel.fromBuffer(mapped)
+                        } catch (_: Exception) { null }
+                        Diag.log(this, "DICT", "English corpus contexts=" + (corpusContext?.contextCount ?: 0))
+                    }
+                }
                 view?.post { updateSuggestions() }
             } catch (_: Exception) {
                 synchronized(wordLists) {
@@ -474,6 +488,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private val sessionContext = LocalContextRanker()
+    @Volatile private var corpusContext: CorpusContextModel? = null
     private var contextLearningAllowed = false
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
@@ -796,13 +811,30 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         updateClipChipUi()
     }
 
-    private fun screenshotPermissionGranted(): Boolean {
-        if (Build.VERSION.SDK_INT < 23) return true
+    private var lastScreenshotAccess: ScreenshotPhotoAccess? = null
+    private var screenshotHintDismissed = false
+    private fun currentScreenshotAccess(): ScreenshotPhotoAccess {
+        if (Build.VERSION.SDK_INT < 23) return ScreenshotPhotoAccess.FULL
         val perm = if (Build.VERSION.SDK_INT >= 33)
             android.Manifest.permission.READ_MEDIA_IMAGES
         else android.Manifest.permission.READ_EXTERNAL_STORAGE
-        return checkSelfPermission(perm) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
+        val full = checkSelfPermission(perm) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val selected = Build.VERSION.SDK_INT >= 34 &&
+            checkSelfPermission(android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        return screenshotPhotoAccess(Build.VERSION.SDK_INT, full, selected)
+    }
+    private fun screenshotPermissionGranted(): Boolean =
+        currentScreenshotAccess() == ScreenshotPhotoAccess.FULL
+
+    private fun refreshScreenshotAccessHint() {
+        val p = Prefs.get(this)
+        val access = currentScreenshotAccess()
+        if (lastScreenshotAccess != access) screenshotHintDismissed = false
+        lastScreenshotAccess = access
+        view?.screenshotAccessHint = screenshotHint(access,
+            Prefs.screenshotChip(p) && Prefs.clipHistoryOn(p), passwordField || credentialField,
+            Edition.MODERN, screenshotHintDismissed)
     }
 
     /**
@@ -829,12 +861,15 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
     private fun startScreenshotPolling() {
         mainHandler.removeCallbacks(screenshotPoll)
-        if (!visibilityGuard.visible || !visibilityGuard.inputActive || passwordField) return
+        refreshScreenshotAccessHint()
+        if (!visibilityGuard.visible || !visibilityGuard.inputActive || passwordField || !Edition.MODERN) return
         val p = Prefs.get(this)
         if (!Prefs.screenshotChip(p)) return
         when {
             !Prefs.clipHistoryOn(p) -> logScreenshotStatus("clipboard history disabled")
-            !screenshotPermissionGranted() -> logScreenshotStatus("full photo permission unavailable")
+            currentScreenshotAccess() == ScreenshotPhotoAccess.SELECTED_ONLY ->
+                logScreenshotStatus("selected photos only; manual picker available")
+            !screenshotPermissionGranted() -> logScreenshotStatus("photo access denied; manual picker available")
             else -> mainHandler.post(screenshotPoll)
         }
     }
@@ -863,7 +898,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun screenshotEnabled(): Boolean {
         val p = Prefs.get(this)
-        return Prefs.screenshotChip(p) && Prefs.clipHistoryOn(p) &&
+        return Edition.MODERN && Prefs.screenshotChip(p) && Prefs.clipHistoryOn(p) &&
             !passwordField && screenshotPermissionGranted()
     }
 
@@ -1006,6 +1041,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun updateClipChipUi() {
         val v = view ?: return
+        refreshScreenshotAccessHint()
         val p = Prefs.get(this)
         val show = clipChip.visible(System.currentTimeMillis(),
             if (clipChip.fromScreenshot) Prefs.screenshotChip(p) else Prefs.clipSuggestions(p),
@@ -1044,6 +1080,17 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     override fun onClipChip(action: String) {
         when (action) {
+            "PICK_SCREENSHOT" -> {
+                if (!passwordField && !credentialField && view?.autofillActive != true &&
+                    currentScreenshotAccess() != ScreenshotPhotoAccess.FULL && Edition.MODERN) {
+                    screenshotHintDismissed = true
+                    refreshScreenshotAccessHint()
+                    onGallery()
+                }
+            }
+            "DISMISS_SCREENSHOT_ACCESS" -> {
+                screenshotHintDismissed = true; refreshScreenshotAccessHint()
+            }
             "DISMISS" -> { clipChip.dismiss(); updateClipChipUi() }
             "PASTE" -> {
                 val text = clipChip.text
@@ -1580,16 +1627,18 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             v.emojiSuggestions = emptyList()
             return
         }
-        val before = textBefore()
+        val before = textBefore(160)
         val word = typedWord()
         val historical = Archaeology.active(Prefs.uiMode(p), Prefs.style(p))
         val contextEnabled = Archaeology.contextualPrediction(v.uiMode, Prefs.style(p))
         val canLearnContext = contextEnabled && contextLearningAllowed && Prefs.learn(p)
         if (!canLearnContext) sessionContext.clear()
-        val contextWords = if (contextEnabled) ((if (canLearnContext) sessionContext.suggest(before, word) else emptyList()) +
-            Archaeology.contextWords(if (Prefs.style(p) == KbStyle.WP) v.uiMode else KbUiMode.LUMIA, activeLang, before, word)).distinct().filter {
-                Profanity.predictionAllowed(it, Prefs.allowOffensive(p), Prefs.racialSlurPredictions(p))
-            }.take(3) else emptyList()
+        val contextWords = if (contextEnabled) mergeContextSuggestions(
+            if (canLearnContext) sessionContext.suggest(before, word) else emptyList(),
+            if (activeLang == KbLanguage.EN) corpusContext?.suggestions(before, word, 8).orEmpty() else emptyList(),
+            Archaeology.contextWords(if (Prefs.style(p) == KbStyle.WP) v.uiMode else KbUiMode.LUMIA, activeLang, before, word),
+            word, 5) { Profanity.predictionAllowed(it, Prefs.allowOffensive(p), Prefs.racialSlurPredictions(p)) }
+        else emptyList()
         if (word.isEmpty()) {
             // After a completed tap-typed word, show only manual context candidates.
             // Swipe alternatives above retain priority; no new learning or auto-commit.
@@ -1611,7 +1660,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val techOn = english && Prefs.techDict(p)
         val corrections = if (mode == AutocorrectMode.OFF || list == null) emptyList()
             else list.corrections(word, learnedSet, 6, allowOffensive,
-                slangOn, techOn, allowSlurs)
+                slangOn, techOn, allowSlurs, Prefs.correctionAdjacency(p, activeLang))
         val completions = if (list == null) emptyList()
             else list.suggest(word, learnedSet, learnedOrdered, 10,
                 allowOffensive, slangOn, techOn, allowSlurs,
@@ -1688,7 +1737,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val list = activeWordList()
         if (list?.contains(word) == true) {
             if (contextLearningAllowed && Archaeology.contextualPrediction(Prefs.uiMode(p), Prefs.style(p))) {
-                sessionContext.observe(textBefore(), word) { candidate ->
+                sessionContext.observe(textBefore(160), word) { candidate ->
                     list.contains(candidate) && Profanity.predictionAllowed(candidate, Prefs.allowOffensive(p), Prefs.racialSlurPredictions(p))
                 }
             }
@@ -1855,7 +1904,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         refreshLearnedReset(p)
         val english = activeLang == KbLanguage.EN
         if (swipeEngine == null || swipeEngineList !== list) {
-            swipeEngine = SwipeEngine(list.swipePool)
+            swipeEngine = SwipeEngine(list.swipePool, if (english) SwipeRanking.ENGLISH else SwipeRanking())
             swipeEngineList = list
         }
         val extras = swipeExtras(
@@ -1867,13 +1916,15 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             allowTech = english && Prefs.techDict(p),
             english = english,
             langCode = activeLang.code)
-        val beforeSwipe = swipeContextBefore(textBefore())
+        val beforeSwipe = swipeContextBefore(textBefore(160))
         val mode = Prefs.uiMode(p)
-        val contextCandidates = ((if (contextLearningAllowed && Prefs.learn(p) &&
-            Archaeology.contextualPrediction(mode, Prefs.style(p)))
-            sessionContext.suggest(beforeSwipe, "") else emptyList()) +
-            Archaeology.contextWords(if (Prefs.style(p) == KbStyle.WP) mode else KbUiMode.LUMIA, activeLang, beforeSwipe, ""))
-            .distinct().take(5)
+        val contextCandidates = if (Archaeology.contextualPrediction(mode, Prefs.style(p)))
+            mergeContextSuggestions(
+                if (contextLearningAllowed && Prefs.learn(p)) sessionContext.suggest(beforeSwipe, "") else emptyList(),
+                if (english) corpusContext?.suggestions(beforeSwipe, "", 8).orEmpty() else emptyList(),
+                Archaeology.contextWords(if (Prefs.style(p) == KbStyle.WP) mode else KbUiMode.LUMIA, activeLang, beforeSwipe, ""),
+                "", 5) { Profanity.predictionAllowed(it, Prefs.allowOffensive(p), Prefs.racialSlurPredictions(p)) }
+        else emptyList()
         val candidates = swipeEngine!!.decode(points, centers, unitPx,
             extras = extras,
             allowed = { w -> Profanity.predictionAllowed(
@@ -2215,8 +2266,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onKeyboardMove(bottomDp: Int) {
-        Prefs.get(this).edit()
-            .putInt(Prefs.ADJ_BOTTOM, Adjust.clampBottom(bottomDp))
+        val p = Prefs.get(this)
+        p.edit()
+            .putInt(Prefs.layoutWriteKey(p, Prefs.ADJ_BOTTOM), Adjust.clampBottom(bottomDp))
             .apply()
     }
 
@@ -2765,7 +2817,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private fun cycleOneHand() {
         val p = Prefs.get(this)
         val next = (Prefs.oneHand(p) + 1) % 3
-        p.edit().putInt(Prefs.ONE_HAND, next).apply()
+        p.edit().putInt(Prefs.layoutWriteKey(p, Prefs.ONE_HAND), next).apply()
         view?.oneHand = next
         toast(when (next) {
             1 -> "One hand: left."; 2 -> "One hand: right."; else -> "One hand off."
@@ -2775,7 +2827,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private fun flipOneHand() {
         val p = Prefs.get(this)
         val next = if (Prefs.oneHand(p) == 1) 2 else 1
-        p.edit().putInt(Prefs.ONE_HAND, next).apply()
+        p.edit().putInt(Prefs.layoutWriteKey(p, Prefs.ONE_HAND), next).apply()
         view?.oneHand = next
     }
 
@@ -2813,6 +2865,12 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             pcCtrl = false; pcAlt = false
         }
         when (code) {
+            "W10_PLACE_LEFT", "W10_PLACE_CENTER", "W10_PLACE_RIGHT" -> {
+                val p = Prefs.get(this)
+                val position = when(code) { "W10_PLACE_LEFT" -> 1; "W10_PLACE_RIGHT" -> 2; else -> 0 }
+                p.edit().putInt(Prefs.layoutWriteKey(p, Prefs.ONE_HAND), position).apply()
+                view?.oneHand = position
+            }
             Layouts.SHIFT -> {
                 val wasAuto = autoShift; autoShift = false
                 shift.tap(System.currentTimeMillis(), wasAuto)
@@ -3006,7 +3064,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             activeWordList()?.confidentCorrection(word, learnedSet,
                 Prefs.allowOffensive(p),
                 english && Prefs.slangDict(p), english && Prefs.techDict(p),
-                Prefs.racialSlurPredictions(p))
+                Prefs.racialSlurPredictions(p), Prefs.correctionAdjacency(p, activeLang))
         else null
         if (spaceAction(mode, fix != null) == SpaceAction.APPLY_FIX && fix != null) {
             if (composingText.isNotEmpty()) composingText = ""

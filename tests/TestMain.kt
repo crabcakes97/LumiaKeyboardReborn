@@ -198,8 +198,112 @@ private fun testSupplementalLexicon() {
     }.isFailure)
 }
 
+private fun customLayoutRegression() {
+    val standard = CustomLetters.defaultRows.joinToString("/")
+    check("original QWERTY needs no override", CustomLetters.valid(standard) && CustomLetters.parse(standard) == null)
+    check("duplicate and missing letters are rejected", !CustomLetters.valid("qqertyuiop/asdfghjkl/zxcvbnm"))
+    check("nonletter and invalid row sizes rejected", !CustomLetters.valid("qwertyuiop/asdfghjkl/zxcvbn!"))
+    val custom = CustomLetters.parse(CustomLetters.colemakRows.joinToString("/"))!!
+    val base = Layouts.alphaFor(KbLanguage.EN, flat = true)
+    val changed = custom.apply(base)
+    check("Colemak top row identity and glyph", changed[0].map { it.code }.joinToString("") == "qwfpgjluy;")
+    check("Colemak home row identity", changed[1].map { it.code }.joinToString("") == "arstdhneio")
+    check("custom bottom row and function keys preserved", changed.last() == base.last() &&
+        changed[2].first() == base[2].first() && changed[2].last() == base[2].last())
+    check("alternate glyph follows letter; number hold follows position",
+        changed[0][2].longPress == Layouts.alternates['f'] &&
+        changed[0][2].longPressCode == "3" && changed[1].first().longPress == Layouts.alternates['a'])
+    val centers = swipeKeyCenters(KbLanguage.EN, custom)
+    val qwerty = swipeKeyCenters(KbLanguage.EN)
+    check("custom swipe centers follow custom output", centers.size == 26 && centers['f'] == qwerty['e'] && centers['e'] != qwerty['e'])
+    check("other languages keep their centers", swipeKeyCenters(KbLanguage.FR, custom) == swipeKeyCenters(KbLanguage.FR))
+    check("correction geometry follows custom key positions", custom.adjacent('w','f') && !KeyboardAdjacency.adjacent('w','f') &&
+        weightedEditDistance("w", "f", custom::adjacent) == 0.5 && weightedEditDistance("w", "f") == 1.0)
+    val list = WordList(listOf("fox", "wox", "dog", "word", "fold"))
+    val engine = SwipeEngine(list.swipePool)
+    fun swipe(word: String, map: Map<Char, SwipePoint>): List<String> {
+        val trace = resampleSwipePath(word.map { map.getValue(it) }, 28)
+        return engine.decode(trace, map, 1f)
+    }
+    check("Colemak swipe uses custom centers and recovers word", swipe("word", centers).firstOrNull() == "word")
+    check("same engine returns to QWERTY correctly", swipe("word", qwerty).firstOrNull() == "word")
+    check("profile preference keys unique across every mode", KbUiMode.values().map { LayoutProfiles.key(it, "adj_gap_dp") }.toSet().size == KbUiMode.values().size)
+    check("six-word static context completes a sentence",
+        Archaeology.contextWords(KbUiMode.LUMIA, KbLanguage.EN, "i just wanted to let you ", "").firstOrNull() == "know")
+    val ranker = LocalContextRanker()
+    ranker.observe("we plan to go there with friends", "friends") { true }
+    ranker.observe("they plan to go there with family", "family") { true }
+    check("longer context distinguishes similar sentence tails",
+        ranker.suggest("we plan to go there with ", "").firstOrNull() == "friends" &&
+        ranker.suggest("they plan to go there with ", "").firstOrNull() == "family")
+    check("deep context never crosses sentence punctuation",
+        ranker.suggest("we plan to go there. ", "").isEmpty() &&
+        ranker.suggest("we plan to go there with\n", "").isEmpty())
+    check("Windows 10 gap increased without altering 8.1", Archaeology.gapFraction(KbUiMode.LUMIA) == 0.10f &&
+        Archaeology.gapFraction(KbUiMode.W10M1511) == 0.10f &&
+        Archaeology.gapFraction(KbUiMode.WP81) == 10f / 72f)
+}
+
+private fun roundTwoRegression() {
+    val cursor = CursorControl(20f,20f,holdMs=0L)
+    cursor.down(CursorSource.NUB,100f,100f,0L); cursor.engageNow()
+    check("normal cursor drag emits before reaching edge", cursor.move(100f,80f,70L,200f,200f).second == -1)
+    cursor.clearResidual()
+    for (i in 1..8) check("repeat owns frame $i: direct samples do not emit",
+        cursor.move(100f,80f-i*8,80L+i*20L,200f,200f,true) == (0 to 0))
+    check("leave edge rebases with no accumulated cursor jump",
+        cursor.move(100f,80f,300L,200f,200f,true) == (0 to 0))
+    check("direct motion resumes from rebased position",
+        cursor.move(100f,100f,400L,200f,200f).second == 1)
+    cursor.end(CursorDragEnd.UP)
+    check("released cursor cannot emit steps", cursor.move(100f,180f,500L,200f,200f)==(0 to 0))
+    check("partial access classifier", screenshotPhotoAccess(34,false,true)==ScreenshotPhotoAccess.SELECTED_ONLY)
+    check("full wins over partial", screenshotPhotoAccess(34,true,true)==ScreenshotPhotoAccess.FULL)
+    check("pre-34 selected flag cannot grant access", screenshotPhotoAccess(33,false,true)==ScreenshotPhotoAccess.DENIED)
+    check("legacy pre-runtime permission classified full", screenshotPhotoAccess(22,false,false)==ScreenshotPhotoAccess.FULL)
+    check("selected access provides manual picker hint", screenshotHint(ScreenshotPhotoAccess.SELECTED_ONLY,true,false,true,false)?.contains("selected")==true)
+    check("hint never exposed for full, disabled, dismissed, credential, or Legacy",
+        listOf(screenshotHint(ScreenshotPhotoAccess.FULL,true,false,true,false),
+            screenshotHint(ScreenshotPhotoAccess.DENIED,false,false,true,false),
+            screenshotHint(ScreenshotPhotoAccess.DENIED,true,false,true,true),
+            screenshotHint(ScreenshotPhotoAccess.DENIED,true,true,true,false),
+            screenshotHint(ScreenshotPhotoAccess.DENIED,true,false,false,false)).all { it==null })
+    val urlRow = Archaeology.bottom(KbLanguage.EN,KbUiMode.LUMIA,false,true,false)
+    check("950 Edge URL row matches six measured roles and widths", urlRow.map { it.code } ==
+        listOf(Layouts.SYM, Layouts.EMOJI, Layouts.DOTCOM, Layouts.SPACE,".",Layouts.ENTER) &&
+        urlRow.map { it.weight } == listOf(1.5f,1f,1.5f,3f,1.5f,1.5f))
+    check("space movement accumulates absolute pointer travel", spaceMoveOffsetDp(10,300f,280f,2f)==20 &&
+        spaceMoveOffsetDp(10,300f,260f,2f)==30)
+    check("space movement clamps impossible values", spaceMoveOffsetDp(0,300f,900f,2f)==Adjust.BOTTOM_MIN &&
+        spaceMoveOffsetDp(10,300f,300f,0f)==10)
+    check("actual 950 small medium large proportions", Archaeology.w10SizeFraction(0) in .82f.. .84f &&
+        Archaeology.w10SizeFraction(1) in .90f.. .92f && Archaeology.w10SizeFraction(2)==1f)
+    val (w,x)=Archaeology.w10GridGeometry(677f,0f,0)
+    check("W10 small grid is centered", kotlin.math.abs(w-560f)<1f && kotlin.math.abs(x-58.5f)<1f)
+    check("symbol glide gated to WP8.1 and W10, not pre-shape modes",
+        Archaeology.heldSymbolGlide(KbUiMode.WP81) && Archaeology.heldSymbolGlide(KbUiMode.WP81U2) &&
+        Archaeology.heldSymbolGlide(KbUiMode.LUMIA) && !Archaeology.heldSymbolGlide(KbUiMode.WP78))
+    check("one-shot symbol glide refuses controls, letters, spaces and null",
+        listOf(null,"SHIFT","ABC","a"," ").none(::quickSymbolEligible) &&
+        listOf("3","!","£").all(::quickSymbolEligible))
+    val data="go\tthere:8 home:5\nlet me\tknow:30 see:10\nme\tgo:6 know:5\nplease tell me\twhy:40 when:20\n"
+    val model=CorpusContextModel.fromBuffer(java.nio.ByteBuffer.wrap(data.toByteArray()))
+    check("corpus longest prefix and backoff",model.suggestions("please tell me ","").firstOrNull()=="why")
+    check("corpus typed prefix and exact suppression",model.suggestions("please tell me wh","wh").firstOrNull()=="why" &&
+        "why" !in model.suggestions("please tell me why","why"))
+    check("corpus shorter context fallback",model.suggestions("let me ","").firstOrNull()=="know" &&
+        "go" in model.suggestions("let me ",""))
+    check("corpus punctuation boundary",model.suggestions("please tell me. ","").isEmpty())
+    check("corpus no mismatch or cross-newline learning",model.suggestions("let me \n","").isEmpty() &&
+        model.suggestions("let me no","wh").isEmpty())
+    check("corpus filter and local preference",mergeContextSuggestions(listOf("know"),listOf("why","know"),listOf("when"),"",5){it!="why"}==listOf("know","when"))
+    check("corpus malformed index rejected",runCatching{CorpusContextModel.fromBuffer(java.nio.ByteBuffer.wrap("broken".toByteArray()))}.isFailure)
+}
+
 fun main(args: Array<String>) {
     screenshotGradientRegression()
+    customLayoutRegression()
+    roundTwoRegression()
     // Shift state machine
     val s = ShiftState()
     check("shift starts off", s.mode == ShiftMode.OFF)
@@ -3139,7 +3243,7 @@ private fun runArchaeologyTests() {
         Archaeology.referenceStripDp(KbUiMode.WP81,360f,false,52f) == 52f)
     check("WP8.0 and W10M do not inherit WP8.1 measured geometry",
         Archaeology.referenceRowDp(KbUiMode.WP80,360f,false,56f) == 56f &&
-        Archaeology.referenceRowDp(KbUiMode.LUMIA,360f,false,56f) == 56f &&
+        kotlin.math.abs(Archaeology.referenceRowDp(KbUiMode.LUMIA,360f,false,56f)-360f*102f/677f)<0.01f &&
         Archaeology.referenceStripDp(KbUiMode.WP80,360f,false,40f) == 40f)
     // Same physical dp width at different resolutions should yield a stable model.
     val refWidths = listOf(480f / 1.3333333f, 768f / 2.1333333f, 1080f / 3f, 1440f / 4f)
@@ -3147,8 +3251,8 @@ private fun runArchaeologyTests() {
         refWidths.all { kotlin.math.abs(Archaeology.referenceRowDp(KbUiMode.WP80, it, false, 56f) - 56f) < 0.01f })
     check("adaptive classic width scales within bounded range for compact and broad screens",
         listOf(KbUiMode.WP78, KbUiMode.WP80, KbUiMode.W10M1511, KbUiMode.LUMIA).all { mode ->
-            Archaeology.referenceRowDp(mode, 260f,false,56f) in 47f..56f &&
-            Archaeology.referenceRowDp(mode, 480f,false,56f) in 56f..63f &&
+            Archaeology.referenceRowDp(mode, 260f,false,56f) in 38f..56f &&
+            Archaeology.referenceRowDp(mode, 480f,false,56f) in 56f..73f &&
             Archaeology.referenceRowDp(mode, 800f,true,56f) <= 52f &&
             Archaeology.referenceRowDp(mode, Float.NaN,false,56f) == 56f &&
             Archaeology.referenceStripDp(mode, 260f,false,40f) in 32f..40f &&

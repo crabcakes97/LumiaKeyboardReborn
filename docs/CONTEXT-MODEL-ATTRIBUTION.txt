@@ -1,0 +1,12 @@
+CRONCH Labs offline language-context index, English (Modern edition)
+Source: Tatoeba contributors, English sentences export on 26 December 2026,
+https://tatoeba.org/en/downloads
+https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences.tsv.bz2
+CC BY 2.0 France, https://creativecommons.org/licenses/by/2.0/fr/
+This independently generated aggregate token-transition model is derived from
+Tatoeba contributors' text. Changes: normalize, deduplicate, split by sentence,
+filter to frequent English dictionary tokens, reserve a hashed held-out set,
+count and prune repeated next-token continuations, encode a compact index.
+No raw sentences, usernames, user typing, or personal records are bundled.
+Source code and audit describe the generation and evaluation. The model does
+not represent Microsoft's Word Flow or claim its internals.

@@ -580,7 +580,7 @@ class SettingsActivity : Activity() {
         root.addView(labelText("Spacebar drag"))
         root.addView(segmented(listOf("Cursor", "Move", "Language"),
             Prefs.spacebarMode(prefs).ordinal) { i ->
-            prefs.edit().putString(Prefs.SPACEBAR_MODE,
+            prefs.edit().putString(Prefs.layoutWriteKey(prefs, Prefs.SPACEBAR_MODE),
                 SpacebarMode.values()[i].id).apply()
         })
         root.addView(bodyText(
@@ -695,17 +695,25 @@ class SettingsActivity : Activity() {
             { v -> hsv[2] = v / 100f; applyHsv() }))
 
         root.addView(section("Layout"))
+        if (isW10Mobile(Prefs.uiMode(prefs))) {
+            root.addView(labelText("Windows 10 Mobile reference size"))
+            root.addView(segmented(listOf("Small", "Medium", "Large"), Prefs.w10ReferenceSize(prefs)) { i ->
+                Prefs.setW10ReferenceSize(prefs,i)
+                refreshPreview()
+            })
+            root.addView(bodyText("Large is the original default; smaller choices also narrow the occupied grid. Flat phone style only."))
+        }
         root.addView(settingRow("Number row", "Extra row on top in modern styles (flat phone profiles use four rows)",
             Prefs.NUMBER_ROW, true))
         root.addView(labelText("Key height"))
         root.addView(segmented(listOf("Compact", "Normal", "Tall"),
-            prefs.getInt(Prefs.KEY_HEIGHT, 1).coerceIn(0, 2)) { i ->
-            prefs.edit().putInt(Prefs.KEY_HEIGHT, i).apply()
+            prefs.getInt(Prefs.layoutReadKey(prefs, Prefs.KEY_HEIGHT), 1).coerceIn(0, 2)) { i ->
+            prefs.edit().putInt(Prefs.layoutWriteKey(prefs, Prefs.KEY_HEIGHT), i).apply()
         })
         root.addView(labelText("One hand"))
         root.addView(segmented(listOf("Off", "Left", "Right"),
             Prefs.oneHand(prefs)) { i ->
-            prefs.edit().putInt(Prefs.ONE_HAND, i).apply()
+            prefs.edit().putInt(Prefs.layoutWriteKey(prefs, Prefs.ONE_HAND), i).apply()
         })
         root.addView(settingRow("Cursor nub",
             "Hold it or drag from it to move the cursor. Lumia mode only.",
@@ -858,7 +866,7 @@ class SettingsActivity : Activity() {
         root.addView(head)
         val bar = SeekBar(this).apply {
             this.max = max - min
-            progress = (prefs.getInt(key, def).coerceIn(min, max) - min)
+            progress = (prefs.getInt(Prefs.layoutReadKey(prefs, key), def).coerceIn(min, max) - min)
             progressTintList = ColorStateList.valueOf(effectiveAccent)
             thumbTintList = ColorStateList.valueOf(effectiveAccent)
             progressBackgroundTintList = ColorStateList.valueOf(subColor)
@@ -872,7 +880,7 @@ class SettingsActivity : Activity() {
                 val v = prog + min
                 show(v)
                 if (fromUser) {
-                    prefs.edit().putInt(key, v).apply()
+                    prefs.edit().putInt(Prefs.layoutWriteKey(prefs, key), v).apply()
                     refreshPreview()
                 }
             }
@@ -1005,7 +1013,40 @@ class SettingsActivity : Activity() {
 
     private fun buildAdjustPage(): LinearLayout {
         val root = pageRoot()
-        root.addView(bodyText("Preview. Changes apply to the real keyboard."))
+        root.addView(bodyText("Preview. Adjustments are saved independently for " + Prefs.uiMode(prefs).displayName + "."))
+        root.addView(section("Custom English letters"))
+        root.addView(bodyText("Enter 9–10, 9–10 and 7 characters, with each A–Z exactly once and optional semicolon in the first two rows. Tap and swipe use the same positions. Non-English and Full PC remain unchanged."))
+        val letterFields = (Prefs.customLetters(prefs)?.rows ?: CustomLetters.defaultRows).map { value ->
+            EditText(this).apply {
+                setSingleLine(true)
+                setText(value)
+                setTextColor(fgColor)
+                textSize = 18f
+            }.also { root.addView(it) }
+        }
+        val letterStatus = bodyText("")
+        root.addView(letterStatus)
+        root.addView(flatButton("Save custom letter layout") {
+            val raw = letterFields.joinToString("/") { it.text.toString() }
+            if (!CustomLetters.valid(raw)) letterStatus.text = "Use all 26 English letters once, with rows of 9–10, 9–10 and 7. A semicolon is optional in the first two rows."
+            else {
+                Prefs.setCustomLetters(prefs, raw)
+                letterStatus.text = "Saved for this keyboard."
+                refreshPreview()
+            }
+        })
+        root.addView(flatButton("Use Colemak (English)") {
+            Prefs.setCustomLetters(prefs, CustomLetters.colemakRows.joinToString("/"))
+            letterFields.forEachIndexed { i, field -> field.setText(CustomLetters.colemakRows[i]) }
+            letterStatus.text = "Colemak saved for this keyboard."
+            refreshPreview()
+        })
+        root.addView(flatButton("Restore original letter layout") {
+            Prefs.setCustomLetters(prefs, CustomLetters.defaultRows.joinToString("/"))
+            letterFields.forEachIndexed { i, field -> field.setText(CustomLetters.defaultRows[i]) }
+            letterStatus.text = "Original English layout restored."
+            refreshPreview()
+        })
         val pv = KeyboardView(this).apply {
             // Auto-scale to the container: aspect preserved, height
             // capped, no clipping or peeking under the pivot header
@@ -1084,14 +1125,15 @@ class SettingsActivity : Activity() {
                 2 -> KbSizePreset.LARGE
                 else -> KbSizePreset.MEDIUM
             })
-            prefs.edit().putInt(Prefs.ADJ_HEIGHT, h)
-                .putInt(Prefs.ADJ_LABEL, l).apply()
+            prefs.edit().putInt(Prefs.layoutWriteKey(prefs, Prefs.ADJ_HEIGHT), h)
+                .putInt(Prefs.layoutWriteKey(prefs, Prefs.ADJ_LABEL), l).apply()
             recreateWithPage(2)
         })
         if (curSize == KbSizePreset.CUSTOM)
             root.addView(bodyText("Custom size. Sliders below."))
         root.addView(sliderRow("Keyboard height", Prefs.ADJ_HEIGHT,
             Adjust.HEIGHT_MIN, Adjust.HEIGHT_MAX, Adjust.HEIGHT_DEF, "%"))
+        root.addView(settingRow("Override reference key spacing", "Use exact spacing slider rather than the era reference minimum.", Prefs.ADJ_GAP_EXACT, false) { refreshPreview() })
         root.addView(sliderRow("Key spacing", Prefs.ADJ_GAP,
             Adjust.GAP_MIN, Adjust.GAP_MAX, Adjust.GAP_DEF, " dp"))
         root.addView(sliderRow("Key text size", Prefs.ADJ_LABEL,
@@ -1838,11 +1880,11 @@ class SettingsActivity : Activity() {
         })
         row.addView(texts)
         val toggle = WpToggle(this).apply {
-            checked = prefs.getBoolean(key, default)
+            checked = prefs.getBoolean(Prefs.layoutReadKey(prefs, key), default)
             accent = effectiveAccent
             contentDescription = label
             onChange = { checked ->
-                prefs.edit().putBoolean(key, checked).apply(); extra?.invoke()
+                prefs.edit().putBoolean(Prefs.layoutWriteKey(prefs, key), checked).apply(); extra?.invoke()
             }
         }
         toggles.add(toggle)

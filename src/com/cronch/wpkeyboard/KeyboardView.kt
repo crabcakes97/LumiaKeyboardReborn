@@ -165,6 +165,9 @@ class KeyboardView(ctx: Context) : View(ctx) {
         private set
     private var pageChangedAtMs: Long = 0L
     private var spaceMoveStartBottom: Int = 0
+    private var spaceDownRawY = 0f
+    private var spaceMoveActive = false
+    private var spaceHeld = false
     private var spaceLangFired: Boolean = false
     var unicodeEnabled: Boolean = true
     var translateEnabled: Boolean = false
@@ -191,6 +194,13 @@ class KeyboardView(ctx: Context) : View(ctx) {
     /** Fresh-copy chip preview; null = no chip. Takes the strip. */
     var clipChipPreview: String? = null
         set(v) { field = v; invalidate() }
+    var screenshotAccessHint: String? = null
+        set(v) { field = v; invalidate() }
+    // Never displace typed suggestions, undo, real clipboard items, or autofill.
+    private fun visibleScreenshotHint(): String? = screenshotAccessHint?.takeIf {
+        !passwordField && !autofillActive && clipChipPreview == null && revertWord == null &&
+            (!suggestionsEnabled || (suggestions.isEmpty() && emojiSuggestions.isEmpty()))
+    }
     var clipChipThumb: android.graphics.Bitmap? = null
     // A fresh screenshot is an explicit paste target; do not hide it
     // behind an older undo chip. Ordinary clipboard and undo priority stays.
@@ -328,6 +338,11 @@ class KeyboardView(ctx: Context) : View(ctx) {
         set(v) { field = Adjust.clampHeight(v); requestLayout(); invalidate() }
     var adjGapDp: Int = Adjust.GAP_DEF
         set(v) { field = Adjust.clampGap(v); invalidate() }
+    var w10ReferenceSize: Int = 2
+        set(v) { field = v.coerceIn(0,2); requestLayout(); invalidate() }
+    private val w10ReferenceActive get() = archaeologyActive && isW10Mobile(uiMode) && !isPanel && page != Page.NUMBER
+    var adjGapExact: Boolean = false
+        set(v) { field = v; invalidate() }
     var adjLabelPct: Int = Adjust.LABEL_DEF
         set(v) { field = Adjust.clampLabel(v); invalidate() }
     var adjBottomDp: Int = Adjust.BOTTOM_DEF
@@ -357,6 +372,9 @@ class KeyboardView(ctx: Context) : View(ctx) {
             }
         }
 
+    var customLetters: CustomLetters? = null
+        set(v) { field = v; requestLayout(); invalidate() }
+
     // Per-key + row adjustments (Keys editor in Adjust).
     var keyOverrides: Map<String, KeyOverride> = emptyMap()
         set(v) { field = v; invalidate() }
@@ -376,7 +394,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
 
     /** Apply every adjustment from prefs at once (service + preview). */
     fun applyAdjustments(p: android.content.SharedPreferences) {
-        adjHeightPct = Prefs.adjHeight(p); adjGapDp = Prefs.adjGap(p)
+        w10ReferenceSize = Prefs.w10ReferenceSize(p)
+        adjHeightPct = Prefs.adjHeight(p); adjGapDp = Prefs.adjGap(p); adjGapExact = Prefs.adjGapExact(p)
         adjLabelPct = Prefs.adjLabel(p); adjBottomDp = Prefs.adjBottom(p)
         adjStripDp = Prefs.adjStrip(p); adjShowToolbar = Prefs.adjToolbar(p)
         adjPopupOn = Prefs.adjPopupOn(p); adjPopupPct = Prefs.adjPopup(p)
@@ -384,6 +403,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         adjNubOpacityPct = Prefs.adjNubAlpha(p)
         adjSpaceWide = Prefs.adjSpaceWide(p)
         adjCursorSpeedPct = Prefs.adjCursorSpeed(p)
+        customLetters = Prefs.customLetters(p)
         keyOverrides = Prefs.keyOverrides(p)
         rowHeightPcts = Prefs.rowHeights(p)
         requestLayout(); invalidate()
@@ -515,6 +535,11 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var downY = 0f
     private var lastTouchX = 0f
     private var lastTouchY = 0f
+    private var quickSymbolCandidate = false
+    private var quickSymbolActive = false
+    private var quickSymbolPointer = -1
+    private var quickSymbolCancelled = false
+    private var w10SymbolMenu = false
     private var longPressFired = false
     private var alternates: List<String> = emptyList()
     private var alternateSel = 0
@@ -587,6 +612,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         edgeDir = dir
         handler.removeCallbacks(edgeRepeatRunnable)
         if (dir != EdgeDir.NONE) {
+            cursor.clearResidual()
             listener?.onDiag("cursor edge-repeat start dir=$dir " +
                 nubPosTag(x, y))
             buzz() // haptic tick at edge-repeat start
@@ -644,12 +670,15 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var spaceCandidate = false
     private var nubDownMsForSpace = 0L
     private fun cancelLayoutGesture() {
+        if (quickSymbolActive) page = Page.ALPHA
+        quickSymbolCandidate = false; quickSymbolActive = false
+        quickSymbolCancelled = false; quickSymbolPointer = -1; w10SymbolMenu = false
         handler.removeCallbacks(longPressRunnable)
         handler.removeCallbacks(stripLongRunnable)
         pressed = null; pressedToolbar = null; pressedPanelBtn = null
         alternates = emptyList(); stripDownEntry = null; stripLongAction = null
         resetSwipe()
-        spaceCandidate = false
+        spaceCandidate = false; spaceMoveActive = false; spaceHeld = false
         stopEdgeRepeat("layout-change")
         handler.removeCallbacks(nubEngageRunnable)
         cursor.reset()
@@ -847,11 +876,15 @@ class KeyboardView(ctx: Context) : View(ctx) {
 
     private fun alphaRows(): List<List<KeyDef>> {
         if (uiMode == KbUiMode.PC) return Layouts.pcRows(language)
-        if (archaeologyActive) return Archaeology.alpha(language, uiMode, multipleLanguages, emailField, archaeologyComma)
+        if (archaeologyActive) {
+            val base = Archaeology.alpha(language, uiMode, multipleLanguages, emailField, archaeologyComma)
+            return if (language == KbLanguage.EN) customLetters?.apply(base) ?: base else base
+        }
         // WP7 era: emoticon key on bottom row (non-flat layout),
         // no ENG slot, no mic. Other modes keep WP flat replica.
         val flat = isWpReplica() && !isWp7Era(uiMode)
-        val base = Layouts.alphaFor(language, flat, emailField)
+        val nativeBase = Layouts.alphaFor(language, flat, emailField)
+        val base = if (language == KbLanguage.EN) customLetters?.apply(nativeBase) ?: nativeBase else nativeBase
         return if (effectiveNumberRow)
             listOf(Layouts.numberRowFor(language)) + base else base
     }
@@ -922,9 +955,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
 
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
         val w = MeasureSpec.getSize(widthSpec)
-        measuredProfileWidthDp = oneHandGeometry(w.toFloat(), oneHand).first / density
+        val activeW = oneHandGeometry(w.toFloat(), oneHand).first
+        measuredProfileWidthDp = (if (w10ReferenceActive) activeW * Archaeology.w10SizeFraction(w10ReferenceSize) else activeW) / density
         stripHeight = dp(if (archaeologyActive && !isPanel)
-            Archaeology.referenceStripDp(uiMode, measuredProfileWidthDp, landscapeProfile(), adjStripDp.toFloat())
+            Archaeology.referenceStripDp(uiMode, if (w10ReferenceActive) activeW / density else measuredProfileWidthDp, landscapeProfile(), adjStripDp.toFloat())
             else adjStripDp.toFloat())
         val keysH = if (isPanel) {
             letterRowH() * 4f + if (effectiveNumberRow) numRowH() else 0f
@@ -968,16 +1002,18 @@ class KeyboardView(ctx: Context) : View(ctx) {
         val sig = "$width|$height|$page|$uiMode|$style|$oneHand|" +
             "$effectiveNumberRow|$language|$emailField|$keyHeightDp|" +
             "$archaeologyActive|$archaeologyComma|$multipleLanguages|" +
-            "$adjHeightPct|$adjGapDp|$adjBottomDp|$adjStripDp|${landscapeProfile()}|" +
+            "$adjHeightPct|$adjGapDp|$adjGapExact|$w10ReferenceSize|$adjBottomDp|$adjStripDp|${landscapeProfile()}|" +
             "$adjSpaceWide|$nubSide|$stripHeight|" +
-            "${keyOverrides.hashCode()}|${rowHeightPcts.hashCode()}"
+            "${keyOverrides.hashCode()}|${rowHeightPcts.hashCode()}|${customLetters?.encoded}"
         if (sig == layoutCacheKey && keyRects.isNotEmpty()) return
         layoutCacheKey = sig
         val (cw0, ox0) = oneHandGeometry(width.toFloat(), oneHand)
         // Modern/Material floating card margin (simulated, no blur).
         val margin = if (oneHand == 0) dp(styleFloatMarginDp(style))
             else 0f
-        contentW = cw0 - margin * 2; contentX = ox0 + margin
+        val (gridW,gridX) = if (w10ReferenceActive)
+            Archaeology.w10GridGeometry(cw0, ox0, w10ReferenceSize) else cw0 to ox0
+        contentW = gridW - margin * 2; contentX = gridX + margin
         val rects = ArrayList<KeyRect>()
         if (isPanel) {
             val rowH = dp(baseRowDp()) * 0.92f
@@ -1028,8 +1064,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
                        y: Float, rowH: Float, grid: Boolean = false) {
         val gapDp = max(adjGapDp.toFloat(), modeKeyGapDp(uiMode) - 1f)
         val classicGap = if (archaeologyActive && grid && !isPanel)
-            contentW / GRID_UNITS * Archaeology.gapFraction(uiMode, landscapeProfile()) else 0f
-        val gapX = max(dp(gapDp), classicGap); val gapY = max(dp(gapDp + 1f), classicGap)
+            (if (w10ReferenceActive) contentW / Archaeology.w10SizeFraction(w10ReferenceSize) else contentW) /
+                GRID_UNITS * Archaeology.gapFraction(uiMode, landscapeProfile()) else 0f
+        val gapX = if (adjGapExact) dp(adjGapDp.toFloat()) else max(dp(gapDp), classicGap)
+        val gapY = if (adjGapExact) dp(adjGapDp + 1f) else max(dp(gapDp + 1f), classicGap)
         fun wOf(def: KeyDef): Float = if (!adjSpaceWide) def.weight else when (def.code) {
             Layouts.SPACE -> def.weight + 1.6f
             ",", "." -> max(0.55f, def.weight - 0.25f)
@@ -1390,6 +1428,11 @@ class KeyboardView(ctx: Context) : View(ctx) {
             val cy = chip.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
             canvas.drawText("Undo  $revert", chip.centerX(), cy, textPaint)
             textPaint.typeface = lightTypeface
+            return
+        }
+        val screenshotHint = visibleScreenshotHint()
+        if (screenshotHint != null) {
+            drawClipChip(canvas, pal, area, screenshotHint)
             return
         }
         // Suggestions only, no keep slot. WP strip scrolls: swipe
@@ -2982,6 +3025,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
 
     // ---------- touch ----------
     private fun keyAt(x: Float, y: Float, tapHint: Boolean = false): KeyRect? {
+        if (w10ReferenceActive && (x < contentX || x > contentX + contentW)) return null
         keyRects.firstOrNull { it.rect.contains(x, y) }?.let { return it }
         val useHint = tapHint && archaeologyActive && !isWp7Era(uiMode) &&
             page == Page.ALPHA && !passwordField && suggestionsEnabled
@@ -3071,14 +3115,28 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 buzz(); listener?.onToolbar(TB_ENG_PICKER)
             }
             p.def.code == Layouts.SYM -> {
-                // Long-press &123: number pad (1.1.14). Tap still
-                // opens symbols; the pad's abc key returns.
-                buzz(); listener?.onKey(Layouts.NUMPAD)
+                quickSymbolCandidate = false
+                if (w10ReferenceActive && page == Page.ALPHA) {
+                    // Documented W10M &123 hold opens keyboard placement and settings.
+                    // Retain number pad as an independent utility entry.
+                    w10SymbolMenu = true
+                    alternates = listOf("123", "←", "↔", "→", "⚙")
+                    alternateSel = 0
+                    buzz(); invalidate()
+                } else if (archaeologyActive && Archaeology.isWp81Family(uiMode) && page == Page.ALPHA) {
+                    quickSymbolActive = true
+                    quickSymbolPointer = primaryPointerId
+                    quickSymbolCancelled = false
+                    page = Page.SYM; pressed = null
+                    layoutKeys(); claimTouch(); buzz()
+                } else {
+                    buzz(); listener?.onKey(Layouts.NUMPAD)
+                }
             }
             p.def.code == Layouts.SPACE -> {
-                if (spaceDragEnabled &&
-                    spacebarMode == SpacebarMode.CURSOR)
+                if (spaceDragEnabled && spacebarMode == SpacebarMode.CURSOR)
                     engageSpaceCursor(lastTouchX, lastTouchY)
+                else if (spaceDragEnabled) spaceHeld = true
             }
             p.def.code == Layouts.BACK -> {
                 backspaceRepeating = true
@@ -3137,7 +3195,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
 
     private fun feedCursorTo(x: Float, y: Float): Pair<Int, Int> {
         val (sx, sy) = cursor.move(x, y, System.currentTimeMillis(),
-            width.toFloat(), height.toFloat())
+            width.toFloat(), height.toFloat(), repeatOwnsFrame = edgeDir != EdgeDir.NONE)
         val steps = cursorBatchSteps(sx, sy)
         emitCursorSteps(steps.first, steps.second)
         return steps
@@ -3148,17 +3206,18 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private fun feedCursorEvent(event: MotionEvent,
                                 pointerIndex: Int): Pair<Int, Int> {
         var tx = 0; var ty = 0
+        val repeatOwnsFrame = edgeDir != EdgeDir.NONE
         val now = System.currentTimeMillis()
         for (h in 0 until event.historySize) {
             val (sx, sy) = cursor.move(
                 event.getHistoricalX(pointerIndex, h),
                 event.getHistoricalY(pointerIndex, h),
                 now - (event.eventTime - event.getHistoricalEventTime(h)),
-                width.toFloat(), height.toFloat())
+                width.toFloat(), height.toFloat(), repeatOwnsFrame)
             tx += sx; ty += sy
         }
         val (sx, sy) = cursor.move(event.getX(pointerIndex),
-            event.getY(pointerIndex), now, width.toFloat(), height.toFloat())
+            event.getY(pointerIndex), now, width.toFloat(), height.toFloat(), repeatOwnsFrame)
         val steps = cursorBatchSteps(tx + sx, ty + sy)
         emitCursorSteps(steps.first, steps.second)
         return steps
@@ -3172,6 +3231,59 @@ class KeyboardView(ctx: Context) : View(ctx) {
             event.actionMasked == MotionEvent.ACTION_DOWN) {
             lastTouchX = x; lastTouchY = y
         }
+        // Temporary symbol page is driven by the original &123 pointer.
+        // A second pointer, outside, or cancellation can never commit it.
+        if (spaceMoveActive && (event.actionMasked == MotionEvent.ACTION_OUTSIDE ||
+            event.actionMasked == MotionEvent.ACTION_POINTER_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_UP)) {
+            // A move transaction never leaks into rollover typing. Cancel
+            // the position and ignore remaining touch events until a new down.
+            adjBottomDp = spaceMoveStartBottom
+            spaceMoveActive = false; spaceCandidate = false; spaceHeld = false
+            pressed = null; longPressFired = true
+            handler.removeCallbacks(longPressRunnable)
+            releaseTouch(); invalidate(); return true
+        }
+        if (quickSymbolActive) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                    quickSymbolCancelled = true; pressed = null; invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val i = event.findPointerIndex(quickSymbolPointer)
+                    if (i < 0) quickSymbolCancelled = true
+                    pressed = if (!quickSymbolCancelled && i >= 0)
+                        keyAt(event.getX(i), event.getY(i))?.takeIf { quickSymbolEligible(it.def.code) }
+                        else null
+                    invalidate(); return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_OUTSIDE -> {
+                    val picked = if (!quickSymbolCancelled && event.actionMasked == MotionEvent.ACTION_UP &&
+                        x in contentX..(contentX+contentW) && y in stripHeight..(keyRects.maxOfOrNull { it.rect.bottom } ?: stripHeight))
+                        keyAt(x,y)?.def?.code?.takeIf(::quickSymbolEligible) else null
+                    quickSymbolActive = false; quickSymbolCandidate = false
+                    quickSymbolCancelled = false; quickSymbolPointer = -1
+                    pressed = null; longPressFired = false
+                    page = Page.ALPHA; releaseTouch(); invalidate()
+                    picked?.let { listener?.onText(it) }
+                    return true
+                }
+            }
+        }
+        if (quickSymbolCandidate && event.actionMasked == MotionEvent.ACTION_MOVE &&
+            event.pointerCount == 1 && !longPressFired &&
+            kotlin.math.hypot(x-downX,y-downY) >= dp(12f)) {
+            quickSymbolActive = true; quickSymbolCandidate = false
+            quickSymbolPointer = event.getPointerId(0)
+            handler.removeCallbacks(longPressRunnable)
+            resetSwipe(); pressed = null; page = Page.SYM
+            layoutKeys(); claimTouch()
+            pressed = keyAt(x,y)?.takeIf { quickSymbolEligible(it.def.code) }
+            invalidate(); return true
+        }
+        if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) quickSymbolCandidate = false
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL ||
+            event.actionMasked == MotionEvent.ACTION_OUTSIDE) quickSymbolCandidate = false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 primaryPointerId = event.getPointerId(0)
@@ -3180,6 +3292,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 downX = x; downY = y; lastTouchX = x; lastTouchY = y
                 nubDownMsForSpace = System.currentTimeMillis()
                 longPressFired = false
+                w10SymbolMenu = false; quickSymbolCandidate = false
+                spaceMoveActive = false; spaceHeld = false
                 alternates = emptyList()
                 resetSwipe()
                 spaceCandidate = false
@@ -3265,6 +3379,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
                                 else "CLIPCHIP"
                         }
                         else if (revertWord != null) pressedPanelBtn = "REVERT"
+                        else if (visibleScreenshotHint() != null) {
+                            val chip = clipChipRect(area)
+                            pressedPanelBtn = if (x >= chip.right - dp(36f)) "SHOT_ACCESS_X" else "SHOT_ACCESS"
+                        }
                         else if (suggestionsEnabled &&
                             (suggestions.isNotEmpty() || emojiSuggestions.isNotEmpty())) {
                             val entry = stripEntryAt(x)
@@ -3354,6 +3472,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 pressed = keyAt(x, y, tapHint = true)
                 pressed?.let { p ->
                     if (p.def.code == Layouts.BACK) { listener?.onKey(Layouts.BACK); buzz() }
+                    quickSymbolCandidate = archaeologyActive && Archaeology.heldSymbolGlide(uiMode) && page == Page.ALPHA && p.def.code == Layouts.SYM
                     handler.postDelayed(longPressRunnable, longPressDelayMs)
                     // Swipe candidate: letter key on the alpha page.
                     // Nub zone already returned above; spacebar is
@@ -3362,6 +3481,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         page == Page.ALPHA) {
                         spaceCandidate = true
                         spaceMoveStartBottom = adjBottomDp
+                        spaceDownRawY = event.rawY
+                        spaceMoveActive = false; spaceHeld = false
                         spaceLangFired = false
                     }
                     if (swipeEnabled && page == Page.ALPHA &&
@@ -3376,6 +3497,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                if (spaceMoveActive) { claimTouch(); return true }
                 if (nubPotential || spaceCursorMode) {
                     claimTouch()
                     listener?.onDiag("cursor extra pointer " +
@@ -3531,7 +3653,12 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         updateEdgeRepeat(x, y)
                         if (stepX != 0 || stepY != 0) invalidate()
                     }
-                    spaceCandidate && !longPressFired &&
+                    spaceMoveActive -> {
+                        claimTouch()
+                        adjBottomDp = spaceMoveOffsetDp(spaceMoveStartBottom, spaceDownRawY, event.rawY, density)
+                        invalidate()
+                    }
+                    spaceCandidate && (!longPressFired || spaceHeld) &&
                         alternates.isEmpty() -> {
                         val dx = x - downX; val dy = y - downY
                         val elapsed = System.currentTimeMillis() -
@@ -3546,16 +3673,18 @@ class KeyboardView(ctx: Context) : View(ctx) {
                             handler.removeCallbacks(longPressRunnable)
                             listener?.onKey(Layouts.ENG); buzz()
                             invalidate()
-                        } else if (spacebarMode == SpacebarMode.MOVE &&
+                        } else if ((spacebarMode == SpacebarMode.MOVE ||
+                            (w10ReferenceActive && spacebarMode == SpacebarMode.LANGUAGE)) &&
+                            (!w10ReferenceActive || spaceHeld || elapsed >= longPressDelayMs) &&
                             abs(dy) >= dp(10f) && abs(dy) > abs(dx)) {
                             // WP hold-space vertical move: drag up
                             // lifts keyboard (bottom padding grows).
                             longPressFired = true // no space commit
+                            spaceMoveActive = true
                             pressed = null
                             handler.removeCallbacks(longPressRunnable)
-                            adjBottomDp = Adjust.clampBottom(
-                                spaceMoveStartBottom -
-                                    (dy / density).toInt())
+                            claimTouch()
+                            adjBottomDp = spaceMoveOffsetDp(spaceMoveStartBottom, spaceDownRawY, event.rawY, density)
                             invalidate()
                         } else if (spacebarMode == SpacebarMode.CURSOR &&
                             elapsed >= 35L && abs(dx) >= dp(18f) &&
@@ -3800,8 +3929,16 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 releaseTouch()
                 if (!cancelled && !wasNub && !wasSpace && !wasSwipe) {
                     when {
-                        alternates.isNotEmpty() ->
-                            listener?.onText(alternates[alternateSel])
+                        alternates.isNotEmpty() -> {
+                            val selected = alternates[alternateSel]
+                            if (w10SymbolMenu) when (selected) {
+                                "123" -> listener?.onKey(Layouts.NUMPAD)
+                                "←" -> listener?.onKey("W10_PLACE_LEFT")
+                                "↔" -> listener?.onKey("W10_PLACE_CENTER")
+                                "→" -> listener?.onKey("W10_PLACE_RIGHT")
+                                "⚙" -> listener?.onToolbar(TB_SETTINGS)
+                            } else listener?.onText(selected)
+                        }
                         longPressFired -> Unit
                         pressedToolbar != null && !toolbarFiredOnDown -> {
                             val a = pressedToolbar!!
@@ -3822,6 +3959,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
                             listener?.onClipChip("PASTE")
                         pressedPanelBtn == "CLIPCHIP_X" ->
                             listener?.onClipChip("DISMISS")
+                        pressedPanelBtn == "SHOT_ACCESS" && !stripMoved ->
+                            listener?.onClipChip("PICK_SCREENSHOT")
+                        pressedPanelBtn == "SHOT_ACCESS_X" && !stripMoved ->
+                            listener?.onClipChip("DISMISS_SCREENSHOT_ACCESS")
                         pressedPanelBtn == "EMOJISUG" && !stripMoved ->
                             (stripDownEntry ?: emojiSuggestions.firstOrNull())?.let {
                                 listener?.onEmojiSuggestion(it); buzz()
@@ -3854,15 +3995,16 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         }
                     }
                 }
-                if (spacebarMode == SpacebarMode.MOVE &&
-                    adjBottomDp != spaceMoveStartBottom &&
-                    spaceCandidate)
-                    listener?.onKeyboardMove(adjBottomDp)
+                if (spaceMoveActive) {
+                    if (cancelled) adjBottomDp = spaceMoveStartBottom
+                    else if (adjBottomDp != spaceMoveStartBottom) listener?.onKeyboardMove(adjBottomDp)
+                }
+                spaceMoveActive = false; spaceHeld = false
                 pressed = null; pressedToolbar = null; pressedPanelBtn = null
                 toolbarFiredOnDown = false
                 spaceCandidate = false
                 panelDownItem = null; panelDownSection = -1
-                panelDownIndex = -1; alternates = emptyList()
+                panelDownIndex = -1; alternates = emptyList(); w10SymbolMenu = false
                 stripDownEntry = null; stripMoved = false
                 nubPointerId = -1
                 resetSwipe()

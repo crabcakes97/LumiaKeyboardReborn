@@ -811,7 +811,7 @@ object KeyboardAdjacency {
  * are cheap (common typos), other substitutions and insert/delete cost 1,
  * dropping a doubled letter is cheap.
  */
-fun weightedEditDistance(a: String, b: String): Double {
+fun weightedEditDistance(a: String, b: String, adjacent: (Char, Char) -> Boolean = KeyboardAdjacency::adjacent): Double {
     // Rolling rows (1.1.11): same DP and costs, no 2D array
     // allocation per correction candidate.
     val la = a.length; val lb = b.length
@@ -823,7 +823,7 @@ fun weightedEditDistance(a: String, b: String): Double {
         for (j in 1..lb) {
             val subCost = when {
                 a[i - 1] == b[j - 1] -> 0.0
-                KeyboardAdjacency.adjacent(a[i - 1], b[j - 1]) -> 0.5
+                adjacent(a[i - 1], b[j - 1]) -> 0.5
                 else -> 1.0
             }
             var best = minOf(
@@ -1206,7 +1206,8 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         allowOffensive: Boolean = true,
         allowSlang: Boolean = true,
         allowTech: Boolean = true,
-        allowSlurs: Boolean = false
+        allowSlurs: Boolean = false,
+        adjacent: (Char, Char) -> Boolean = KeyboardAdjacency::adjacent
     ): List<String> {
         val word = wordRaw.lowercase()
         if (word.length < 2) return emptyList()
@@ -1229,7 +1230,7 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         val threshold = if (word.length <= 3) 1.0 else 1.6
         val scored = ArrayList<Pair<Double, String>>()
         val bucketChars = ('a'..'z').filter {
-            it == word.first() || KeyboardAdjacency.adjacent(it, word.first())
+            it == word.first() || adjacent(it, word.first())
         }
         // Frequency tier always; extended tier only near-length on
         // longer words, so correction search stays fast and clean.
@@ -1252,9 +1253,9 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
             if (wl == word) continue
             if (kotlin.math.abs(wl.length - word.length) > 2) continue
             if (wl.first() != word.first() &&
-                !KeyboardAdjacency.adjacent(wl.first(), word.first())) continue
+                !adjacent(wl.first(), word.first())) continue
             if (!Profanity.predictionAllowed(wl, allowOffensive, allowSlurs)) continue
-            val dist = weightedEditDistance(word, wl)
+            val dist = weightedEditDistance(word, wl, adjacent)
             if (dist <= threshold) {
                 val effIdx = when {
                     wl in Profanity.set -> freqTier / 20
@@ -1284,7 +1285,8 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         allowOffensive: Boolean = true,
         allowSlang: Boolean = true,
         allowTech: Boolean = true,
-        allowSlurs: Boolean = false
+        allowSlurs: Boolean = false,
+        adjacent: (Char, Char) -> Boolean = KeyboardAdjacency::adjacent
     ): String? {
         // CRONCH is offered, never forced, even in auto-fix mode.
         if (wordRaw.lowercase() == "crunch" || wordRaw.lowercase() == "cronc")
@@ -1295,10 +1297,10 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         if (allowTech && TechDict.isTech(w0)) return null
         if (allowSlang && Slang.isSlang(w0)) return null
         val top = corrections(wordRaw, learned, 1, allowOffensive,
-            allowSlang, allowTech, allowSlurs).firstOrNull() ?: return null
+            allowSlang, allowTech, allowSlurs, adjacent).firstOrNull() ?: return null
         val word = wordRaw.lowercase()
         if (contractions.containsKey(word)) return top
-        return if (weightedEditDistance(word, top.lowercase()) <= 1.0) top else null
+        return if (weightedEditDistance(word, top.lowercase(), adjacent) <= 1.0) top else null
     }
 
     fun suggest(prefixRaw: String, limit: Int = 3): List<String> =
@@ -5073,7 +5075,7 @@ class CursorControl(
      * never types; clear movement intent engages and counts.
      */
     fun move(x: Float, y: Float, atMs: Long,
-             boundsW: Float, boundsH: Float): Pair<Int, Int> {
+             boundsW: Float, boundsH: Float, repeatOwnsFrame: Boolean = false): Pair<Int, Int> {
         if (!active) return 0 to 0
         moveCount++
         if (x < 0f) exitedSides.add("left")
@@ -5097,6 +5099,15 @@ class CursorControl(
                     return 0 to 0 }
             }
         }
+        // Once edge repeat owns the cursor, movement still updates the raw
+        // pointer/velocity reference but never banks or emits drag steps.
+        // The first frame leaving the edge also rebases, so stale residual
+        // travel cannot be emitted as a jump when direct drag resumes.
+        if (repeatOwnsFrame) {
+            pad.reset()
+            lastX = cx; lastY = cy; lastMoveMs = atMs
+            return 0 to 0
+        }
         // Move-intent: count travel from the down point so the
         // first character lands in this same event. Hold-engage
         // via timer: lastX already tracks the finger.
@@ -5118,6 +5129,8 @@ class CursorControl(
         lastX = cx; lastY = cy; lastMoveMs = atMs
         return if (horizontal) sx to 0 else 0 to sy
     }
+
+    fun clearResidual() = pad.reset()
 
     /** End touch. Returns hide-keyboard: always false. */
     fun end(kind: CursorDragEnd): Boolean {
@@ -5153,9 +5166,10 @@ class CursorControl(
 data class SwipePoint(val x: Float, val y: Float)
 
 /** Letter-key centers in grid units for a language layout. */
-fun swipeKeyCenters(lang: KbLanguage): Map<Char, SwipePoint> {
+fun swipeKeyCenters(lang: KbLanguage, custom: CustomLetters? = null): Map<Char, SwipePoint> {
     val out = LinkedHashMap<Char, SwipePoint>()
-    val rows = Layouts.alphaFor(lang, flat = true).take(3)
+    val original = Layouts.alphaFor(lang, flat = true)
+    val rows = (if (lang == KbLanguage.EN) custom?.apply(original) ?: original else original).take(3)
     for ((rowIdx, row) in rows.withIndex()) {
         var x = gridOffsetUnits(row.map { it.weight }.sum())
         for (def in row) {
@@ -5357,7 +5371,18 @@ fun swipePreviousWord(context: String): String? =
     context.trimEnd().takeLastWhile { it.isLetter() || it == '\'' }
         .takeIf { it.isNotEmpty() }?.lowercase()
 
-class SwipeEngine(candidates: List<Pair<String, Int>>) {
+/** Weights calibrate shape vs frequency; baseline retained for reproducible QA. */
+data class SwipeRanking(val frequency: Double = 0.20, val shape: Double = 1.0,
+                        val anchor: Double = 0.55, val missing: Double = 0.0,
+                        val shortlist: Int = 48, val offsetDepth: Double = 0.0,
+                        val flexible: Boolean = false, val endpointFan: Int = 3) {
+    companion object {
+        // Selected only on development paths; evaluated on untouched word and
+        // noise-seed partition. Keep legacy weights accessible for comparison.
+        val ENGLISH = SwipeRanking(0.04,2.0,0.50,0.1,64,0.45,true,4)
+    }
+}
+class SwipeEngine(candidates: List<Pair<String, Int>>, private val ranking: SwipeRanking = SwipeRanking.ENGLISH) {
     private data class Entry(val display: String, val form: String,
                              val rank: Int)
     private data class Scored(val score: Double, val entry: Entry,
@@ -5370,7 +5395,7 @@ class SwipeEngine(candidates: List<Pair<String, Int>>) {
     private fun robustShapeCost(user: List<SwipePoint>, userLen: Float,
                                 ideal: List<SwipePoint>, unit: Float): Double {
         var best = Double.POSITIVE_INFINITY
-        for (cut in listOf(0f, 0.18f, 0.32f)) {
+        for (cut in if (ranking.flexible) listOf(0f, 0.12f, 0.24f, 0.36f, 0.46f) else listOf(0f, 0.18f, 0.32f)) {
             val corners = ideal.mapIndexed { i, p ->
                 if (i == 0 || i == ideal.lastIndex) p else {
                     val a = ideal[i-1]; val b = ideal[i+1]
@@ -5384,7 +5409,7 @@ class SwipeEngine(candidates: List<Pair<String, Int>>) {
                 meanX += user[i].x - template[i].x
                 meanY += user[i].y - template[i].y
             }
-            val cap = 0.30f * unit
+            val cap = (if (ranking.flexible) 0.43f else 0.30f) * unit
             meanX = (meanX / user.size).coerceIn(-cap, cap)
             meanY = (meanY / user.size).coerceIn(-cap, cap)
             var location = 0.0; var relative = 0.0
@@ -5395,7 +5420,27 @@ class SwipeEngine(candidates: List<Pair<String, Int>>) {
                 val x = dx-meanX; val y = dy-meanY
                 relative += kotlin.math.sqrt((x*x+y*y).toDouble())
             }
-            val distance = (0.55*location + 0.45*relative)/(user.size*unit)
+            var distance = (0.55*location + 0.45*relative)/(user.size*unit)
+            if (ranking.flexible) {
+                // Banded elastic comparison allows local path phase differences
+                // while retaining the absolute position and endpoint evidence.
+                val n = user.size
+                var prev = DoubleArray(n + 1) { Double.POSITIVE_INFINITY }
+                prev[0] = 0.0
+                var cur = DoubleArray(n + 1)
+                for (i in 1..n) {
+                    java.util.Arrays.fill(cur, Double.POSITIVE_INFINITY)
+                    for (j in maxOf(1, i-2)..minOf(n,i+2)) {
+                        val xd=user[i-1].x-template[j-1].x-meanX
+                        val yd=user[i-1].y-template[j-1].y-meanY
+                        val d=kotlin.math.hypot(xd.toDouble(),yd.toDouble())
+                        cur[j]=d+minOf(prev[j-1],prev[j]+0.045*unit,cur[j-1]+0.045*unit)
+                    }
+                    val tmp = prev; prev = cur; cur = tmp
+                }
+                val elastic=prev[n]/(n*unit)
+                distance=0.50*distance+0.50*elastic
+            }
             val len = swipePathLength(corners)
             val lengthCost = kotlin.math.abs(kotlin.math.ln(
                 maxOf(userLen,0.1f*unit)/maxOf(len,0.1f*unit))).toDouble()
@@ -5453,7 +5498,7 @@ class SwipeEngine(candidates: List<Pair<String, Int>>) {
         fun near(p: SwipePoint): List<Char> = centers.entries
             .sortedBy { val dx = it.value.x - p.x; val dy = it.value.y - p.y
                 dx * dx + dy * dy }
-            .take(3).map { it.key }
+            .take(ranking.endpointFan).map { it.key }
         val extraEntries = extras.mapNotNull { (display, rank) ->
             val form = swipeKeyForm(display, centers) ?: return@mapNotNull null
             val collapsed = swipeCollapsed(form)
@@ -5494,10 +5539,16 @@ class SwipeEngine(candidates: List<Pair<String, Int>>) {
             dist /= userResampled.size * unit
             val first = centers[e.form.first()]!!
             val last = centers[e.form.last()]!!
-            val anchor = (kotlin.math.hypot(
-                (first.x - start.x).toDouble(), (first.y - start.y).toDouble()) +
-                kotlin.math.hypot(
-                (last.x - end.x).toDouble(), (last.y - end.y).toDouble())) / unit
+            val dStartX=first.x-start.x; val dStartY=first.y-start.y
+            val dEndX=last.x-end.x; val dEndY=last.y-end.y
+            val rawAnchor = (kotlin.math.hypot(dStartX.toDouble(),dStartY.toDouble()) +
+                kotlin.math.hypot(dEndX.toDouble(),dEndY.toDouble())) / unit
+            val cap=0.42f*unit
+            val dx=((dStartX+dEndX)/2f).coerceIn(-cap,cap)
+            val dy=((dStartY+dEndY)/2f).coerceIn(-cap,cap)
+            val alignedAnchor=(kotlin.math.hypot((dStartX-dx).toDouble(),(dStartY-dy).toDouble())+
+                kotlin.math.hypot((dEndX-dx).toDouble(),(dEndY-dy).toDouble()))/unit
+            val anchor=(1-ranking.offsetDepth)*rawAnchor+ranking.offsetDepth*alignedAnchor
             val idealLen = swipePathLength(idealPts)
             val lenPen = kotlin.math.abs(kotlin.math.ln(
                 maxOf(userLen, 0.1f * unit) / maxOf(idealLen, 0.1f * unit)
@@ -5505,9 +5556,11 @@ class SwipeEngine(candidates: List<Pair<String, Int>>) {
             // Tuned weights (synthetic-path grid search, 1.1.5):
             // shape dominates, rank breaks shape ties toward common
             // words, anchor punishes wrong start/end letters.
-            var score = 0.6 * dist +
-                0.2 * kotlin.math.log10(e.rank + 10.0) +
-                0.55 * anchor + 0.2 * lenPen
+            val shapeCost = 0.6 * dist + 0.2 * lenPen
+            var score = ranking.shape * shapeCost +
+                ranking.frequency * kotlin.math.log10(e.rank + 10.0) +
+                ranking.anchor * anchor +
+                ranking.missing * miss.toDouble() / e.form.length
             // 1.1.7 smarter swipe: turning-point key sequence
             // subsequence bonus, double-letter loop bonus, and
             // previous-word context (local bigram table).
@@ -5524,11 +5577,11 @@ class SwipeEngine(candidates: List<Pair<String, Int>>) {
             scored.add(Scored(score, e, 0.6 * dist + 0.2 * lenPen))
         }
         scored.sortBy { it.score }
-        val shortlist = scored.take(maxOf(48, limit)).map { candidate ->
+        val shortlist = scored.take(maxOf(ranking.shortlist, limit)).map { candidate ->
             val points = candidate.entry.form.map { centers.getValue(it) }
             val robust = robustShapeCost(userResampled, userLen, points, unit)
             candidate.copy(score = candidate.score +
-                (robust - candidate.shapeCost).coerceAtMost(0.0))
+                ranking.shape * (robust - candidate.shapeCost).coerceAtMost(0.0))
         }.sortedBy { it.score }
         val out = ArrayList<String>()
         val outSeen = HashSet<String>()
@@ -6355,3 +6408,28 @@ fun unfilteredMigration(oldOffensive: Boolean?, oldSlurs: Boolean?,
     existingNew != null -> existingNew
     else -> oldOffensive == true || oldSlurs == true
 }
+
+/** Permission capability, separate from whether the editor accepts image MIME. */
+enum class ScreenshotPhotoAccess { FULL, SELECTED_ONLY, DENIED }
+fun screenshotPhotoAccess(sdk: Int, imagePermission: Boolean, selectedPermission: Boolean): ScreenshotPhotoAccess = when {
+    sdk < 23 || imagePermission -> ScreenshotPhotoAccess.FULL
+    sdk >= 34 && selectedPermission -> ScreenshotPhotoAccess.SELECTED_ONLY
+    else -> ScreenshotPhotoAccess.DENIED
+}
+fun screenshotHint(access: ScreenshotPhotoAccess, enabled: Boolean, secureField: Boolean,
+                   modern: Boolean, dismissed: Boolean): String? =
+    if (!enabled || secureField || !modern || dismissed || access == ScreenshotPhotoAccess.FULL) null
+    else when (access) {
+        ScreenshotPhotoAccess.SELECTED_ONLY -> "Pick screenshot (selected photos)"
+        ScreenshotPhotoAccess.DENIED -> "Pick screenshot (no photo access)"
+        else -> null
+    }
+
+/** One-shot W10 symbol glide never emits control keys or letters. */
+fun quickSymbolEligible(code: String?): Boolean =
+    code?.length == 1 && !code[0].isLetter() && !code[0].isWhitespace()
+
+/** Absolute-screen movement keeps the position stable as the IME resizes. */
+fun spaceMoveOffsetDp(startBottom: Int, downRawY: Float, rawY: Float, density: Float): Int =
+    if (!density.isFinite() || density <= 0f || !rawY.isFinite() || !downRawY.isFinite()) Adjust.clampBottom(startBottom)
+    else Adjust.clampBottom(startBottom - ((rawY-downRawY)/density).toInt())

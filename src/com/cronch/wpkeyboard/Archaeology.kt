@@ -41,6 +41,19 @@ object Archaeology {
         else -> null
     }
 
+    // Original Lumia 950 Nov 2015 three-size comparison (2048px source):
+    // small pitch=56, medium=61.4, large=67.7; center within the active region.
+    // Measured normalized row heights are about 0.151 of occupied grid width.
+    fun w10SizeFraction(index: Int): Float = when (index.coerceIn(0,2)) {
+        0 -> 560f / 677f
+        1 -> 614f / 677f
+        else -> 1f
+    }
+    fun w10GridGeometry(width: Float, offset: Float, size: Int): Pair<Float,Float> {
+        val w = width * w10SizeFraction(size)
+        return w to (offset + (width-w)/2f)
+    }
+
     // Original responsive typography for historical suggestion strips. Scale
     // against actual keyboard pitch, not proprietary constants or hardware DPI.
     data class ClassicStripMetrics(val textDp: Float, val minCellDp: Float, val paddingDp: Float)
@@ -61,6 +74,8 @@ object Archaeology {
 
     fun contextualEmoji(mode: KbUiMode): Boolean = shapeWriting(mode)
 
+    fun heldSymbolGlide(mode: KbUiMode): Boolean = isWp81Family(mode) || isW10Mobile(mode)
+
     fun spaceMode(mode: KbUiMode, multi: Boolean, chosen: SpacebarMode): SpacebarMode =
         if (isW10Mobile(mode) && multi) SpacebarMode.LANGUAGE else chosen
 
@@ -75,6 +90,10 @@ object Archaeology {
         isWp7Era(mode) -> 0.085f
         isWp81Family(mode) -> if (landscape) 4.5f / 53f else 10f / 72f
         isWp8Era(mode) -> 0.075f
+        // Lumia 950 manual p50 diagram: approx 56px pitch, 5–6px horizontal
+        // gutter at 700dpi. Xiaomi QA showed .21 faces nearly touching.
+        // Diagram-informed candidate only; not an extracted Lumia constant.
+        isW10Mobile(mode) -> 0.10f
         else -> 0.055f
     }
 
@@ -86,6 +105,12 @@ object Archaeology {
 
     fun referenceRowDp(mode: KbUiMode, widthDp: Float, landscape: Boolean, userBaseDp: Float): Float {
         if (!widthDp.isFinite() || widthDp <= 0f) return userBaseDp
+        if (isW10Mobile(mode)) {
+            val reference = if (landscape) (widthDp * 0.095f).coerceIn(32f,52f)
+                else (widthDp * 102f / 677f).coerceIn(38f,72f)
+            return (reference * userBaseDp / 56f).coerceIn(if (landscape) 32f else 38f,
+                if (landscape) 52f else 78f)
+        }
         if (!isWp81Family(mode)) {
             if (!(isWp7Era(mode) || isWp8Era(mode) || isW10Mobile(mode))) return userBaseDp
             return if (landscape) userBaseDp.coerceAtMost(52f)
@@ -102,7 +127,8 @@ object Archaeology {
     fun referenceStripDp(mode: KbUiMode, widthDp: Float, landscape: Boolean, userDp: Float): Float {
         if (!widthDp.isFinite() || widthDp <= 0f || landscape || userDp != Adjust.STRIP_DEF.toFloat()) return userDp
         val reference = if (isWp81Family(mode)) widthDp * 98f / 720f
-            else if (isWp7Era(mode) || isWp8Era(mode) || isW10Mobile(mode)) userDp * adaptiveClassicScale(widthDp)
+            else if (isW10Mobile(mode)) widthDp * 88f / 677f
+            else if (isWp7Era(mode) || isWp8Era(mode)) userDp * adaptiveClassicScale(widthDp)
             else return userDp
         return reference.coerceIn(Adjust.STRIP_MIN.toFloat(), Adjust.STRIP_MAX.toFloat())
     }
@@ -112,6 +138,16 @@ object Archaeology {
                optionalComma: Boolean, symbols: Boolean = false): List<KeyDef> {
         val old = isWp7Era(mode)
         val modern = isW10Mobile(mode)
+        if (modern && email && !symbols) {
+            // Actual 2015 Lumia 950 Edge URL screenshot: &123, emoji/language,
+            // .com (hold for suffixes), short space, period, return; comma is absent.
+            return listOf(KeyDef("&123", Layouts.SYM, 1.5f),
+                if (multi) KeyDef(lang.keyLabel, Layouts.ENG, 1f) else KeyDef("", Layouts.EMOJI, 1f),
+                Layouts.dotComKey.copy(weight=1.5f),
+                KeyDef(lang.displayName, Layouts.SPACE, 3f),
+                KeyDef(".", ".", 1.5f, longPress = "," + Layouts.periodLongPress(lang)),
+                KeyDef("", Layouts.ENTER, 1.5f))
+        }
         val row = ArrayList<KeyDef>()
         row += if (symbols) KeyDef("abc", Layouts.ABC, 1.5f) else KeyDef("&123", Layouts.SYM, 1.5f)
         val emoji = KeyDef("", Layouts.EMOJI, 1f)
@@ -211,7 +247,38 @@ object Archaeology {
         "what do you" to listOf("think", "mean", "want"),
         "i am going to" to listOf("go", "try", "work"),
         "let me know" to listOf("if", "when", "how"),
-        "would you like" to listOf("to", "some", "a")
+        "would you like" to listOf("to", "some", "a"),
+        // Original common conversational continuations, independently authored.
+        "do you know" to listOf("where", "what", "how"),
+        "i do not know" to listOf("why", "what", "how"),
+        "i think we should" to listOf("go", "try", "wait"),
+        "i was wondering if" to listOf("you", "we", "it"),
+        "would it be possible to" to listOf("meet", "change", "try"),
+        "i wanted to ask you" to listOf("about", "something", "if"),
+        "i just wanted to let you" to listOf("know"),
+        "i am looking forward to" to listOf("seeing", "meeting", "hearing"),
+        "if you have any" to listOf("questions", "ideas", "time"),
+        "i will let you know" to listOf("when", "if", "soon"),
+        "i have been thinking about" to listOf("it", "this", "that"),
+        "is there anything else" to listOf("you", "we", "that"),
+        "i will be back in" to listOf("a", "an", "the"),
+        "please make sure that you" to listOf("have", "can", "are"),
+        "tell me what you think" to listOf("about", "of"),
+        "did not get a chance to" to listOf("see", "check", "reply"),
+        "i am not sure if" to listOf("i", "it", "we"),
+        "it would be nice to" to listOf("see", "meet", "have"),
+        "i can take a look" to listOf("at", "now", "later"),
+        "get back to me" to listOf("when", "if", "soon"),
+        "we will have to" to listOf("wait", "see", "check"),
+        "i do not think that" to listOf("is", "will", "was"),
+        "i have no idea" to listOf("what", "why", "how"),
+        "what are you going to" to listOf("do", "say", "eat"),
+        "do you want me to" to listOf("help", "call", "come"),
+        "i hope you are doing" to listOf("well", "okay", "fine"),
+        "i will see you" to listOf("later", "tomorrow", "soon"),
+        "can you tell me" to listOf("why", "what", "how"),
+        "thank you so much for" to listOf("helping", "coming", "sharing"),
+        "when you get a chance" to listOf("please", "let", "can")
     )
 
     fun contextWords(mode: KbUiMode, lang: KbLanguage, before: String, prefix: String): List<String> {
@@ -219,7 +286,7 @@ object Archaeology {
         val prior = if (prefix.isEmpty()) before else if (before.endsWith(prefix, true))
             before.dropLast(prefix.length) else return emptyList()
         if (prior.lastOrNull()?.isWhitespace() != true) return emptyList()
-        val words = contextTail(prior, 4)
+        val words = contextTail(prior, 6)
         if (words.isEmpty()) return emptyList()
         return (words.size downTo 1).flatMap { count -> contexts[words.takeLast(count).joinToString(" ")].orEmpty() }
             .distinct().filter { it.startsWith(prefix, true) && !it.equals(prefix, true) }.take(3)
@@ -270,14 +337,14 @@ private fun contextTail(prior: String, maxWords: Int): List<String> {
 
 /** Field-scoped contextual word ranking. Only dictionary-known letters are observed by the caller;
  * clear at editor/language change, when learning is disabled, and on input finish. */
-class LocalContextRanker(private val maxContexts: Int = 128, private val maxCandidates: Int = 5) {
+class LocalContextRanker(private val maxContexts: Int = 192, private val maxCandidates: Int = 5) {
     init { require(maxContexts > 0 && maxCandidates > 0) }
     private val counts = linkedMapOf<String, LinkedHashMap<String, Int>>()
     fun clear() = counts.clear()
 
     private fun keys(prior: String): List<String> {
         if (prior.lastOrNull()?.isWhitespace() != true) return emptyList()
-        val words = contextTail(prior, 4)
+        val words = contextTail(prior, 6)
         return (words.size downTo 1).map { words.takeLast(it).joinToString(" ") }
     }
 

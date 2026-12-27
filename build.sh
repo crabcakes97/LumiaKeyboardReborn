@@ -30,11 +30,11 @@ build_edition() {
     local ed="$1" pkg label minsdk outfile
     if [ "$ed" = modern ]; then
         pkg="com.cronch.wpkeyboard"; label="Lumia Keyboard Reborn"
-        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.21.apk"
+        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.22.apk"
     else
         pkg="com.cronch.wpkeyboard.legacy"
         label="Lumia Keyboard Reborn Legacy"
-        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.21.apk"
+        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.22.apk"
     fi
     echo "== $ed edition ($pkg, minSdk $minsdk) =="
     local B="build/$ed"
@@ -88,6 +88,10 @@ PYEOF
     if [ "$ed" = modern ]; then
         ASSETS="$B/assets"; mkdir -p "$ASSETS"
         cp -r assets/. "$ASSETS/"
+        for model in ggml-small-q5_1.bin ggml-base-q5_1.bin ggml-tiny-q5_1.bin; do
+            if [ -n "${LUMIA_MODEL_ASSETS:-}" ]; then cp "$LUMIA_MODEL_ASSETS/$model" "$ASSETS/$model"; fi
+            test -s "$ASSETS/$model" || { echo "Missing licensed offline model $model"; exit 1; }
+        done
         head -n 25025 assets/words.txt > "$ASSETS/words.txt"
         python3 tools/build-extended-blob.py assets/words.txt \
             "$ASSETS/extended_blob.bin" "$ASSETS/extended_offsets.bin"
@@ -96,6 +100,9 @@ PYEOF
             lexicon/english-supplemental.txt "$ASSETS/supplemental_blob.lxs" \
             "$ASSETS/supplemental_offsets.lxs"
         cp docs/SUPPLEMENTAL-LEXICON-ATTRIBUTION.txt "$ASSETS/supplemental-lexicon-attribution.txt"
+        test -f lexicon/context_en.ctx || { echo 'Modern offline context index missing'; exit 1; }
+        cp lexicon/context_en.ctx "$ASSETS/context_en.ctx"
+        cp docs/CONTEXT-MODEL-ATTRIBUTION.txt "$ASSETS/context-model-attribution.txt"
     fi
     if [ "$ed" = legacy ]; then
         ASSETS="$B/assets"; mkdir -p "$ASSETS"
@@ -126,7 +133,7 @@ PYEOF
     "$BT/aapt2" compile --dir "$B/res" -o "$B/res.zip"
     local EXTRA=()
     if [ "$ed" = modern ]; then
-        EXTRA=(--extra-packages androidx.autofill -0 lxs)
+        EXTRA=(--extra-packages androidx.autofill -0 lxs -0 ctx)
     fi
     "$BT/aapt2" link \
         -o "$B/unsigned.apk" \
@@ -182,15 +189,19 @@ PYEOF
 
     : "${LUMIA_SIGNING_PASSWORD:?Set LUMIA_SIGNING_PASSWORD locally for the dev keystore}"
     export LUMIA_SIGNING_PASSWORD
-    if [ ! -f wpkeyboard.keystore ]; then
+    local signing_key="${LUMIA_SIGNING_KEYSTORE:-wpkeyboard.keystore}"
+    if [ ! -f "$signing_key" ] && [ -n "${LUMIA_SIGNING_KEYSTORE:-}" ]; then
+        echo "Provided signing keystore not found"; exit 1
+    fi
+    if [ ! -f "$signing_key" ]; then
         echo "-- new dev keystore"
-        keytool -genkeypair -keystore wpkeyboard.keystore -alias wpkeyboard \
+        keytool -genkeypair -keystore "$signing_key" -alias wpkeyboard \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass:env LUMIA_SIGNING_PASSWORD -keypass:env LUMIA_SIGNING_PASSWORD \
             -dname "CN=WP Keyboard Dev, O=crabcakes97" >/dev/null 2>&1
     fi
     "$BT/apksigner" sign \
-        --ks wpkeyboard.keystore --ks-pass env:LUMIA_SIGNING_PASSWORD \
+        --ks "$signing_key" --ks-pass env:LUMIA_SIGNING_PASSWORD \
         --key-pass env:LUMIA_SIGNING_PASSWORD \
         --out "$outfile" "$B/aligned.apk"
     rm -f "$outfile.idsig"
@@ -211,6 +222,7 @@ with zipfile.ZipFile(p) as z:
         assert name in z.namelist(), "Supplemental asset missing from Modern APK"
         assert z.getinfo(name).compress_type == zipfile.ZIP_STORED, "Supplemental asset must be memory-mappable"
     assert z.getinfo("assets/supplemental_offsets.lxs").file_size == 12_000_004, "Expected exactly 3,000,000 extra entries"
+    assert z.getinfo("assets/context_en.ctx").compress_type == zipfile.ZIP_STORED, "Context asset must be memory-mappable"
 PYEOF
     fi
     ls -l "$outfile"
@@ -221,7 +233,7 @@ case "${1:-all}" in
     modern) build_edition modern ;;
     legacy) build_edition legacy ;;
     all) build_edition modern; build_edition legacy
-         cp -f LumiaKeyboardReborn-Modern-1.1.21.apk \
-             LumiaKeyboardReborn-1.1.21.apk ;;
+         cp -f LumiaKeyboardReborn-Modern-1.1.22.apk \
+             LumiaKeyboardReborn-1.1.22.apk ;;
     *) echo "usage: $0 [modern|legacy|all]"; exit 1 ;;
 esac

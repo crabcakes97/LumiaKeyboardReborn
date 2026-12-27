@@ -43,6 +43,7 @@ object Prefs {
     const val STYLE = "style"
     const val ADJ_HEIGHT = "adj_height_pct"
     const val ADJ_GAP = "adj_gap_dp"
+    const val ADJ_GAP_EXACT = "adj_gap_exact"
     const val ADJ_LABEL = "adj_label_pct"
     const val ADJ_BOTTOM = "adj_bottom_dp"
     const val ADJ_STRIP = "adj_strip_dp"
@@ -170,7 +171,7 @@ object Prefs {
     fun suggestions(p: SharedPreferences) = p.getBoolean(SUGGESTIONS, true)
     fun autocap(p: SharedPreferences) = p.getBoolean(AUTOCAP, true)
     fun autocorrect(p: SharedPreferences) = p.getBoolean(AUTOCORRECT, true)
-    fun cursorNub(p: SharedPreferences) = p.getBoolean(CURSOR_NUB, true)
+    fun cursorNub(p: SharedPreferences) = p.getBoolean(layoutReadKey(p, CURSOR_NUB), true)
     /**
      * Fixed nub side (1.1.2). One-time migration clears the 1.1.1
      * movable position so the nub is back at its anchor (Left by
@@ -178,7 +179,7 @@ object Prefs {
      */
     fun nubSide(p: SharedPreferences): NubSide {
         val (side, clearLegacy, mark) = nubFixedMigration(
-            p.getString(NUB_SIDE, null),
+            p.getString(layoutReadKey(p, NUB_SIDE), null),
             p.contains(NUB_FX) || p.contains(NUB_FY),
             p.getBoolean(NUB_FIXED_MIGRATED, false))
         if (clearLegacy || mark) {
@@ -190,11 +191,11 @@ object Prefs {
         return side
     }
     fun setNubSide(p: SharedPreferences, side: NubSide) {
-        p.edit().putString(NUB_SIDE, side.id)
+        p.edit().putString(layoutWriteKey(p, NUB_SIDE), side.id)
             .remove(NUB_FX).remove(NUB_FY)
             .putBoolean(NUB_FIXED_MIGRATED, true).apply()
     }
-    fun numberRow(p: SharedPreferences) = p.getBoolean(NUMBER_ROW, true)
+    fun numberRow(p: SharedPreferences) = p.getBoolean(layoutReadKey(p, NUMBER_ROW), true)
 
     /** One-time: number row on for existing installs, then toggle sticks. */
     fun ensureNumRowMigration(p: SharedPreferences) {
@@ -205,9 +206,9 @@ object Prefs {
                 .putBoolean(NUMROW_MIGRATED, true).apply()
         }
     }
-    fun oneHand(p: SharedPreferences) = p.getInt(ONE_HAND, 0).coerceIn(0, 2)
+    fun oneHand(p: SharedPreferences) = p.getInt(layoutReadKey(p, ONE_HAND), 0).coerceIn(0, 2)
     fun learn(p: SharedPreferences) = p.getBoolean(LEARN, true)
-    fun keyHeightDp(p: SharedPreferences) = when (p.getInt(KEY_HEIGHT, 1)) {
+    fun keyHeightDp(p: SharedPreferences) = when (p.getInt(layoutReadKey(p, KEY_HEIGHT), 1)) {
         0 -> 48; 2 -> 64; else -> 56
     }
 
@@ -272,45 +273,68 @@ object Prefs {
     fun style(p: SharedPreferences): KbStyle =
         KbStyle.fromId(p.getString(STYLE, KbStyle.WP.id))
 
+    private val profileKeys = setOf(ADJ_HEIGHT, ADJ_GAP, ADJ_GAP_EXACT, ADJ_LABEL, ADJ_BOTTOM, ADJ_STRIP, ADJ_TOOLBAR, ADJ_POPUP_ON, ADJ_POPUP, ADJ_BORDERS, ADJ_NUB_SIZE, ADJ_NUB_ALPHA, ADJ_SPACE_WIDE, ADJ_CURSOR_SPEED, KEY_OVERRIDES, ROW_HEIGHTS, KEY_HEIGHT, NUMBER_ROW, CURSOR_NUB, NUB_SIDE, ARCHAEOLOGY_COMMA, ONE_HAND, SPACEBAR_MODE)
+    const val CUSTOM_LETTERS = "custom_letters"
+    const val W10_REFERENCE_SIZE = "w10_reference_size"
+    fun layoutWriteKey(p: SharedPreferences, key: String): String =
+        if (key in profileKeys || key == CUSTOM_LETTERS || key == W10_REFERENCE_SIZE) LayoutProfiles.key(uiMode(p), key) else key
+    fun layoutReadKey(p: SharedPreferences, key: String): String {
+        val scoped = layoutWriteKey(p, key)
+        return if (p.contains(scoped)) scoped else key
+    }
+    fun w10ReferenceSize(p: SharedPreferences) = p.getInt(layoutWriteKey(p, W10_REFERENCE_SIZE), 2).coerceIn(0,2)
+    fun setW10ReferenceSize(p: SharedPreferences, size: Int) { p.edit().putInt(layoutWriteKey(p,W10_REFERENCE_SIZE),size.coerceIn(0,2)).apply() }
+    fun customLetters(p: SharedPreferences): CustomLetters? =
+        CustomLetters.parse(p.getString(layoutWriteKey(p, CUSTOM_LETTERS), null))
+    fun setCustomLetters(p: SharedPreferences, rows: String) {
+        require(CustomLetters.valid(rows))
+        p.edit().putString(layoutWriteKey(p, CUSTOM_LETTERS), CustomLetters.parse(rows)?.encoded ?: "").apply()
+    }
+    fun correctionAdjacency(p: SharedPreferences, lang: KbLanguage): (Char, Char) -> Boolean {
+        val custom = if (lang == KbLanguage.EN && uiMode(p) != KbUiMode.PC) customLetters(p) else null
+        return custom?.let { it::adjacent } ?: KeyboardAdjacency::adjacent
+    }
+
     // Size adjustments (see Adjust for ranges/defaults).
     fun adjHeight(p: SharedPreferences) =
-        Adjust.clampHeight(p.getInt(ADJ_HEIGHT, Adjust.HEIGHT_DEF))
+        Adjust.clampHeight(p.getInt(layoutReadKey(p, ADJ_HEIGHT), Adjust.HEIGHT_DEF))
     fun adjGap(p: SharedPreferences) =
-        Adjust.clampGap(p.getInt(ADJ_GAP, Adjust.GAP_DEF))
+        Adjust.clampGap(p.getInt(layoutReadKey(p, ADJ_GAP), Adjust.GAP_DEF))
+    fun adjGapExact(p: SharedPreferences) = p.getBoolean(layoutReadKey(p, ADJ_GAP_EXACT), false)
     fun adjLabel(p: SharedPreferences) =
-        Adjust.clampLabel(p.getInt(ADJ_LABEL, Adjust.LABEL_DEF))
+        Adjust.clampLabel(p.getInt(layoutReadKey(p, ADJ_LABEL), Adjust.LABEL_DEF))
     fun adjBottom(p: SharedPreferences) =
-        Adjust.clampBottom(p.getInt(ADJ_BOTTOM, Adjust.BOTTOM_DEF))
+        Adjust.clampBottom(p.getInt(layoutReadKey(p, ADJ_BOTTOM), Adjust.BOTTOM_DEF))
     fun adjStrip(p: SharedPreferences) =
-        Adjust.clampStrip(p.getInt(ADJ_STRIP, Adjust.STRIP_DEF))
-    fun adjToolbar(p: SharedPreferences) = p.getBoolean(ADJ_TOOLBAR, true)
-    fun adjPopupOn(p: SharedPreferences) = p.getBoolean(ADJ_POPUP_ON, true)
+        Adjust.clampStrip(p.getInt(layoutReadKey(p, ADJ_STRIP), Adjust.STRIP_DEF))
+    fun adjToolbar(p: SharedPreferences) = p.getBoolean(layoutReadKey(p, ADJ_TOOLBAR), true)
+    fun adjPopupOn(p: SharedPreferences) = p.getBoolean(layoutReadKey(p, ADJ_POPUP_ON), true)
     fun adjPopup(p: SharedPreferences) =
-        Adjust.clampPopup(p.getInt(ADJ_POPUP, Adjust.POPUP_DEF))
-    fun adjBorders(p: SharedPreferences) = p.getBoolean(ADJ_BORDERS, false)
+        Adjust.clampPopup(p.getInt(layoutReadKey(p, ADJ_POPUP), Adjust.POPUP_DEF))
+    fun adjBorders(p: SharedPreferences) = p.getBoolean(layoutReadKey(p, ADJ_BORDERS), false)
     fun adjNubSize(p: SharedPreferences) =
-        Adjust.clampNub(p.getInt(ADJ_NUB_SIZE, Adjust.NUB_DEF))
+        Adjust.clampNub(p.getInt(layoutReadKey(p, ADJ_NUB_SIZE), Adjust.NUB_DEF))
     fun adjNubAlpha(p: SharedPreferences) =
-        Adjust.clampNubAlpha(p.getInt(ADJ_NUB_ALPHA, Adjust.NUB_ALPHA_DEF))
-    fun adjSpaceWide(p: SharedPreferences) = p.getBoolean(ADJ_SPACE_WIDE, false)
+        Adjust.clampNubAlpha(p.getInt(layoutReadKey(p, ADJ_NUB_ALPHA), Adjust.NUB_ALPHA_DEF))
+    fun adjSpaceWide(p: SharedPreferences) = p.getBoolean(layoutReadKey(p, ADJ_SPACE_WIDE), false)
     fun adjCursorSpeed(p: SharedPreferences) =
-        Adjust.clampCursorSpeed(p.getInt(ADJ_CURSOR_SPEED,
+        Adjust.clampCursorSpeed(p.getInt(layoutReadKey(p, ADJ_CURSOR_SPEED),
             Adjust.CURSOR_SPEED_DEF))
 
     fun keyOverrides(p: SharedPreferences): Map<String, KeyOverride> =
-        KeyOverrides.decode(p.getString(KEY_OVERRIDES, null))
+        KeyOverrides.decode(p.getString(layoutReadKey(p, KEY_OVERRIDES), null))
     fun setKeyOverride(p: SharedPreferences, code: String, ov: KeyOverride) {
-        p.edit().putString(KEY_OVERRIDES,
+        p.edit().putString(layoutWriteKey(p, KEY_OVERRIDES),
             KeyOverrides.encode(KeyOverrides.with(keyOverrides(p), code, ov))).apply()
     }
     fun rowHeights(p: SharedPreferences): Map<String, Int> =
-        RowHeights.decode(p.getString(ROW_HEIGHTS, null))
+        RowHeights.decode(p.getString(layoutReadKey(p, ROW_HEIGHTS), null))
     fun setRowHeight(p: SharedPreferences, id: String, pct: Int) {
-        p.edit().putString(ROW_HEIGHTS,
+        p.edit().putString(layoutWriteKey(p, ROW_HEIGHTS),
             RowHeights.encode(RowHeights.with(rowHeights(p), id, pct))).apply()
     }
     fun resetKeyAdjustments(p: SharedPreferences) {
-        p.edit().remove(KEY_OVERRIDES).remove(ROW_HEIGHTS).apply()
+        p.edit().putString(layoutWriteKey(p, KEY_OVERRIDES), "").putString(layoutWriteKey(p, ROW_HEIGHTS), "").apply()
     }
 
     fun voiceEngine(p: SharedPreferences): VoiceEnginePref =
@@ -358,10 +382,10 @@ object Prefs {
 
     fun uiMode(p: SharedPreferences): KbUiMode =
         KbUiMode.fromId(p.getString(UI_MODE, KbUiMode.LUMIA.id))
-    fun archaeologyComma(p: SharedPreferences) = p.getBoolean(ARCHAEOLOGY_COMMA, false)
+    fun archaeologyComma(p: SharedPreferences) = p.getBoolean(layoutReadKey(p, ARCHAEOLOGY_COMMA), false)
     fun spacebarMode(p: SharedPreferences): SpacebarMode =
-        SpacebarMode.fromId(p.getString(SPACEBAR_MODE,
-            SpacebarMode.CURSOR.id))
+        SpacebarMode.fromId(p.getString(layoutReadKey(p, SPACEBAR_MODE),
+            if (isW10Mobile(uiMode(p)) && style(p) == KbStyle.WP) SpacebarMode.MOVE.id else SpacebarMode.CURSOR.id))
     fun toolbarStyle(p: SharedPreferences): ToolbarStyle =
         ToolbarStyle.fromId(p.getString(TOOLBAR_STYLE,
             ToolbarStyle.AUTO.id))
@@ -409,7 +433,7 @@ object Prefs {
     fun currentPresetSettings(p: SharedPreferences): PresetSettings =
         PresetSettings(
             heightPct = adjHeight(p), labelPct = adjLabel(p),
-            keyHeightIdx = p.getInt(KEY_HEIGHT, 1),
+            keyHeightIdx = p.getInt(layoutReadKey(p, KEY_HEIGHT), 1),
             stripDp = adjStrip(p), toolbar = adjToolbar(p),
             numberRow = numberRow(p),
             autocorrect = autocorrectMode(p),
@@ -424,12 +448,12 @@ object Prefs {
     fun applyPreset(p: SharedPreferences, preset: KbPreset) {
         val s = presetSettings(preset)
         p.edit()
-            .putInt(ADJ_HEIGHT, s.heightPct)
-            .putInt(ADJ_LABEL, s.labelPct)
-            .putInt(KEY_HEIGHT, s.keyHeightIdx)
-            .putInt(ADJ_STRIP, s.stripDp)
-            .putBoolean(ADJ_TOOLBAR, s.toolbar)
-            .putBoolean(NUMBER_ROW, s.numberRow)
+            .putInt(layoutWriteKey(p, ADJ_HEIGHT), s.heightPct)
+            .putInt(layoutWriteKey(p, ADJ_LABEL), s.labelPct)
+            .putInt(layoutWriteKey(p, KEY_HEIGHT), s.keyHeightIdx)
+            .putInt(layoutWriteKey(p, ADJ_STRIP), s.stripDp)
+            .putBoolean(layoutWriteKey(p, ADJ_TOOLBAR), s.toolbar)
+            .putBoolean(layoutWriteKey(p, NUMBER_ROW), s.numberRow)
             .putString(AUTOCORRECT_MODE, s.autocorrect.id)
             .putBoolean(AUTOCORRECT_MIGRATED, true)
             .putBoolean(SLANG_DICT, s.slang)
@@ -440,23 +464,23 @@ object Prefs {
             .putBoolean(ALLOW_OFFENSIVE, s.unfiltered)
             .putBoolean(RACIAL_SLUR_PREDICTIONS, s.unfiltered)
             .putBoolean(SWIPE_TYPING, s.swipe)
-            .putBoolean(CURSOR_NUB, s.nub)
+            .putBoolean(layoutWriteKey(p, CURSOR_NUB), s.nub)
             .apply()
     }
 
     fun resetAdjustments(p: SharedPreferences) {
         p.edit()
-            .putInt(ADJ_HEIGHT, Adjust.HEIGHT_DEF).putInt(ADJ_GAP, Adjust.GAP_DEF)
-            .putInt(ADJ_LABEL, Adjust.LABEL_DEF).putInt(ADJ_BOTTOM, Adjust.BOTTOM_DEF)
-            .putInt(ADJ_STRIP, Adjust.STRIP_DEF).putBoolean(ADJ_TOOLBAR, true)
-            .putBoolean(ADJ_POPUP_ON, true).putInt(ADJ_POPUP, Adjust.POPUP_DEF)
-            .putBoolean(ADJ_BORDERS, false).putInt(ADJ_NUB_SIZE, Adjust.NUB_DEF)
-            .putInt(ADJ_NUB_ALPHA, Adjust.NUB_ALPHA_DEF)
-            .putBoolean(ADJ_SPACE_WIDE, false)
-            .putInt(ADJ_CURSOR_SPEED, Adjust.CURSOR_SPEED_DEF)
-            .putString(NUB_SIDE, NubSide.LEFT.id)
+            .putInt(layoutWriteKey(p, ADJ_HEIGHT), Adjust.HEIGHT_DEF).putInt(layoutWriteKey(p, ADJ_GAP), Adjust.GAP_DEF).putBoolean(layoutWriteKey(p, ADJ_GAP_EXACT), false)
+            .putInt(layoutWriteKey(p, ADJ_LABEL), Adjust.LABEL_DEF).putInt(layoutWriteKey(p, ADJ_BOTTOM), Adjust.BOTTOM_DEF)
+            .putInt(layoutWriteKey(p, ADJ_STRIP), Adjust.STRIP_DEF).putBoolean(layoutWriteKey(p, ADJ_TOOLBAR), true)
+            .putBoolean(layoutWriteKey(p, ADJ_POPUP_ON), true).putInt(layoutWriteKey(p, ADJ_POPUP), Adjust.POPUP_DEF)
+            .putBoolean(layoutWriteKey(p, ADJ_BORDERS), false).putInt(layoutWriteKey(p, ADJ_NUB_SIZE), Adjust.NUB_DEF)
+            .putInt(layoutWriteKey(p, ADJ_NUB_ALPHA), Adjust.NUB_ALPHA_DEF)
+            .putBoolean(layoutWriteKey(p, ADJ_SPACE_WIDE), false)
+            .putInt(layoutWriteKey(p, ADJ_CURSOR_SPEED), Adjust.CURSOR_SPEED_DEF)
+            .putString(layoutWriteKey(p, NUB_SIDE), NubSide.LEFT.id)
             .remove(NUB_FX).remove(NUB_FY)
-            .remove(KEY_OVERRIDES).remove(ROW_HEIGHTS).apply()
+            .putString(layoutWriteKey(p, KEY_OVERRIDES), "").putString(layoutWriteKey(p, ROW_HEIGHTS), "").putString(layoutWriteKey(p, CUSTOM_LETTERS), "").putInt(layoutWriteKey(p, W10_REFERENCE_SIZE), 2).apply()
     }
 }
 

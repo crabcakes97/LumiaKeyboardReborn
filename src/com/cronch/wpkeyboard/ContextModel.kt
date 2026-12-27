@@ -1,0 +1,126 @@
+package com.cronch.wpkeyboard
+
+import java.nio.ByteBuffer
+import java.util.Locale
+
+/**
+ * Read-only compact English continuation index. The stored asset contains
+ * aggregate licensed corpus counts, not raw sentences or user data.
+ * Only the line offsets reside in managed memory. Lookups allocate at most
+ * one bounded row at each backoff depth. Asset initialization is off UI.
+ */
+class CorpusContextModel private constructor(private val data: ByteBuffer,
+                                              private val starts: IntArray) {
+    val contextCount: Int get() = starts.size
+    private fun compare(row: Int, key: String): Int {
+        val from = starts[row]
+        var j = 0
+        while (from + j < data.limit()) {
+            val b = data.get(from + j).toInt() and 255
+            if (b == 9 || b == 10) return if (j == key.length) 0 else -1
+            if (j >= key.length) return 1
+            val d = b - key[j].code
+            if (d != 0) return d
+            j++
+        }
+        return 1
+    }
+
+    private fun row(key: String): List<String> {
+        var low = 0; var high = starts.lastIndex
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            val c = compare(mid, key)
+            if (c < 0) low = mid + 1
+            else if (c > 0) high = mid - 1
+            else {
+                val begin = starts[mid] + key.length + 1
+                val end = if (mid == starts.lastIndex) data.limit() else starts[mid+1]
+                if (end - begin !in 1..512) return emptyList()
+                val bytes = ByteArray(end - begin)
+                val copy = data.duplicate()
+                copy.position(begin); copy.get(bytes)
+                return String(bytes, Charsets.US_ASCII).trim().split(' ').mapNotNull { token ->
+                    val word = token.substringBefore(':', "")
+                    val count = token.substringAfter(':', "").toIntOrNull()
+                    word.takeIf { count != null && count > 0 && trustedContextToken(it) }
+                }.take(8)
+            }
+        }
+        return emptyList()
+    }
+
+    /** Longest available context first, then shorter contexts with distinct candidates. */
+    fun suggestions(before: String, prefix: String, limit: Int = 5): List<String> {
+        if (limit <= 0 || prefix.length > 32) return emptyList()
+        val p = prefix.lowercase(Locale.ROOT)
+        val prior = if (p.isEmpty()) before
+            else if (before.endsWith(prefix, ignoreCase = true)) before.dropLast(prefix.length)
+            else return emptyList()
+        val history = corpusContextTail(prior, 5)
+        val out = LinkedHashSet<String>()
+        for (n in history.size downTo 1) {
+            for (candidate in row(history.takeLast(n).joinToString(" "))) {
+                if (candidate.startsWith(p) && candidate != p) out.add(candidate)
+                if (out.size >= limit.coerceAtMost(12)) return out.toList()
+            }
+        }
+        return out.toList()
+    }
+    companion object {
+        fun fromBuffer(input: ByteBuffer): CorpusContextModel {
+            val bytes = input.asReadOnlyBuffer()
+            bytes.position(0)
+            require(bytes.limit() in 1..16_000_000)
+            val found = ArrayList<Int>()
+            var begin = 0
+            var tab = false
+            for (i in 0 until bytes.limit()) {
+                when (val b = bytes.get(i).toInt() and 255) {
+                    9 -> { require(!tab && i > begin); tab = true }
+                    10 -> {
+                        require(tab && i - begin <= 512)
+                        found.add(begin); begin=i+1; tab=false
+                    }
+                    in 32..126 -> Unit
+                    else -> throw IllegalArgumentException("bad context byte $b")
+                }
+            }
+            require(begin == bytes.limit() && found.isNotEmpty() && found.size <= 150_000)
+            // Enforce sorted keys, no duplicate contexts. Only compare the keys,
+            // not continuation strings, and discard temporary strings promptly.
+            var previous = ""
+            for (pos in found) {
+                var end = pos
+                while (bytes.get(end).toInt() != 9) end++
+                val key = ByteArray(end - pos)
+                val copy = bytes.duplicate(); copy.position(pos); copy.get(key)
+                val now = String(key, Charsets.US_ASCII)
+                require(now > previous && now.split(' ').all(::trustedContextToken))
+                previous = now
+            }
+            return CorpusContextModel(bytes, found.toIntArray())
+        }
+    }
+}
+
+private fun trustedContextToken(word: String): Boolean =
+    word.length in 1..32 && word.first() in 'a'..'z' && word.last() in 'a'..'z' &&
+        word.all { it in 'a'..'z' || it == '\'' }
+
+/** No crossing names, punctuation, invalid tokens or editor/sentence boundaries. */
+fun corpusContextTail(prior: String, maxWords: Int): List<String> {
+    if (prior.lastOrNull()?.isWhitespace() != true ||
+        prior.lastOrNull() == '\n' || prior.lastOrNull() == '\r') return emptyList()
+    val sentence = prior.trimEnd().takeLastWhile { it !in ".!?;,:\n\r" }
+    return sentence.lowercase(Locale.ROOT).replace('’','\'').split(Regex("\\s+"))
+        .takeLast(maxWords.coerceIn(1,6)).takeLastWhile(::trustedContextToken)
+}
+
+/** Follow user context first, then aggregate corpus, then independent curated fallback. */
+fun mergeContextSuggestions(learned: List<String>, corpus: List<String>,
+                            curated: List<String>, prefix: String, limit: Int,
+                            allowed: (String) -> Boolean): List<String> =
+    (learned + corpus + curated).asSequence()
+        .filter { it.startsWith(prefix, ignoreCase = true) && !it.equals(prefix, ignoreCase = true) && allowed(it) }
+        .distinctBy { it.lowercase(Locale.ROOT) }.take(limit.coerceIn(0,12)).toList()

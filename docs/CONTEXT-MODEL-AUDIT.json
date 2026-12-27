@@ -1,0 +1,47 @@
+{
+  "data_source": "https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences.tsv.bz2",
+  "license": "Tatoeba contributors CC BY 2.0 FR, https://tatoeba.org/en/downloads",
+  "raw_rows": 2044152,
+  "deduplicated": 2043841,
+  "training_sentences": 2023648,
+  "heldout_events": 15003,
+  "model_contexts": 129864,
+  "context_counts": {
+    "1": 17864,
+    "2": 46000,
+    "3": 44000,
+    "4": 16000,
+    "5": 6000
+  },
+  "candidate_pairs": 553750,
+  "model_bytes": 5674004,
+  "source_sha256": "97eeb4cdb9ea60c4c90501fbf50b39896e2effa99bf44690da876e5b74f83ebf",
+  "model_sha256": "c71cc51c1d9b09e60a6f816ec6913f394f21c040893c5b94fcb8170342220706",
+  "holdout_results_columns": [
+    "evaluated",
+    "unigram_top1",
+    "context_top1",
+    "context_top3"
+  ],
+  "heldout_by_prefix_length": {
+    "0": [
+      15003,
+      787,
+      3263,
+      5502
+    ],
+    "1": [
+      14456,
+      2471,
+      6595,
+      8101
+    ],
+    "2": [
+      11636,
+      3727,
+      5674,
+      7519
+    ]
+  },
+  "limitations": "Synthetic corpus split, vocabulary-restricted; translations may repeat concepts; no physical-device/person-level prediction claim."
+}

@@ -1,4 +1,4 @@
-CRONCH LABS — supplemental lexical data (1.1.21)
+CRONCH LABS — supplemental lexical data (private QA)
 New entries are independently sourced dictionary word forms and geographical
 proper names. They are not all everyday English words.
 
