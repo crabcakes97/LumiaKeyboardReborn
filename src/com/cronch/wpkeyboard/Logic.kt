@@ -977,9 +977,28 @@ class ExtendedLexicon private constructor(
     /** Approximate RAM: blob bytes + offset table. */
     val memoryBytes: Int get() = blob.size + offsets.size * 4
 
+    // UTF-8 byte counts upper-bound the decoded lowercase UTF-16 lengths.
+    // Cache the maximum once at construction, not in the key-tap path.
+    private val maxEntryBytes: Int = run {
+        var longest = 0
+        for (i in 0 until size) longest = maxOf(longest, offsets[i+1] - offsets[i])
+        longest
+    }
+
     private fun lowerAt(i: Int): String =
         String(blob, offsets[i], offsets[i + 1] - offsets[i],
             Charsets.UTF_8).lowercase()
+
+    private fun mayMatchLength(i: Int, minLen: Int, maxLen: Int): Boolean {
+        val start = offsets[i]; val end = offsets[i+1]
+        val bytes = end - start
+        if (bytes < minLen) return false
+        if (bytes <= maxLen) return true
+        // ASCII length is exact; non-ASCII still uses the existing decoded
+        // lowercase length check, preserving accented and other words.
+        for (j in start until end) if (blob[j] < 0) return true
+        return false
+    }
 
     fun wordAt(i: Int): String =
         String(blob, offsets[i], offsets[i + 1] - offsets[i],
@@ -1036,23 +1055,30 @@ class ExtendedLexicon private constructor(
         // neighbor letter, so an s-word only searched a-words,
         // and gathered 12,000 to keep 600. Round-robin quotas
         // per letter, cap is the real cap.
-        if (size == 0 || cap <= 0) return emptyList()
+        if (size == 0 || cap <= 0 || minLen > maxEntryBytes) return emptyList()
         val chars = firstChars.distinct()
         if (chars.isEmpty()) return emptyList()
         val quota = maxOf(1, (cap + chars.size - 1) / chars.size)
         val perChar = chars.map { ArrayList<String>() }
         val index = IntArray(chars.size) { lowerBound(chars[it].toString()) }
+        // Correction callers use a..z. Binary-search each contiguous letter
+        // range's end, avoiding a String allocation for every skipped entry.
+        val end = IntArray(chars.size) {
+            val c = chars[it]
+            if (c in 'a'..'z') lowerBound((c + 1).toString()) else size
+        }
         val done = BooleanArray(chars.size)
         fun fill(ci: Int, want: Int) {
             val c = chars[ci]
             while (!done[ci] && perChar[ci].size < want) {
                 val i = index[ci]
-                if (i >= size) { done[ci] = true; break }
+                if (i >= end[ci]) { done[ci] = true; break }
+                index[ci] = i + 1
+                if (c in 'a'..'z' && !mayMatchLength(i, minLen, maxLen)) continue
                 val lower = lowerAt(i)
                 if (lower.isEmpty() || lower.first() != c) {
                     done[ci] = true; break
                 }
-                index[ci] = i + 1
                 if (lower.length in minLen..maxLen)
                     perChar[ci].add(wordAt(i))
             }
@@ -1260,6 +1286,17 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         return l in freqSet || extended.contains(l) || supplemental?.contains(l) == true
     }
 
+    fun isFrequentWord(word: String): Boolean = word.lowercase() in freqSet
+    fun explicitCorrection(word: String): Boolean {
+        val lower = word.lowercase()
+        return lower in standardTypos || lower in contractions || lower == "crunch" || lower == "cronc"
+    }
+
+    fun isSupplementalOnly(word: String): Boolean {
+        val lower = word.lowercase()
+        return lower !in freqSet && !extended.contains(lower) && supplemental?.contains(lower) == true
+    }
+
     /**
      * Swipe candidate pool: frequency tier with rank (Modern's
      * extended 200k tier stays out of glide decoding — shape
@@ -1321,7 +1358,7 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         if (hasInternalCaps(wordRaw)) return emptyList()
         if (word in learned) return emptyList()
         // Typed profanity/tech/slang is never "corrected" away.
-        if (Profanity.isProfane(word)) return emptyList()
+        if (Profanity.deliberateOnly(word)) return emptyList()
         if (allowTech && TechDict.isTech(word)) return emptyList()
         if (allowSlang && Slang.isSlang(word)) return emptyList()
         val out = ArrayList<String>()
@@ -1350,10 +1387,6 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         else emptyList()
         val pool: List<Pair<Int, String>> =
             bucketChars.flatMap { freqByFirst[it].orEmpty() } + extendedPool +
-            (if (allowOffensive) Profanity.singleWords
-                .filter { it !in freqSet &&
-                    Profanity.predictionAllowed(it, true, allowSlurs) }
-                .map { freqTier / 20 to it } else emptyList()) +
             (if (allowSlang) Slang.singleWords.filter { it !in freqSet &&
                 it.all { c -> c.isLetter() || c == '\'' } }
                 .map { freqTier / 8 to it } else emptyList()) +
@@ -1406,7 +1439,7 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
             return null
         // Tech/slang/profanity exact words are never auto-fixed away.
         val w0 = wordRaw.lowercase()
-        if (Profanity.isProfane(w0)) return null
+        if (Profanity.deliberateOnly(w0)) return null
         if (allowTech && TechDict.isTech(w0)) return null
         if (allowSlang && Slang.isSlang(w0)) return null
         val word = wordRaw.lowercase()
@@ -1420,7 +1453,7 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         val ranked = corrections(wordRaw, learned, 6, allowOffensive,
             allowSlang, allowTech, allowSlurs, adjacent)
         val top = ranked.firstOrNull() ?: return null
-        if (MatureLexicon.containsToken(top)) return null
+        if (Profanity.deliberateOnly(top)) return null
         if (contractions.containsKey(word))
             return top.takeIf { ' ' !in it }
         val distance = weightedEditDistance(word, top.lowercase(), adjacent)
@@ -1466,13 +1499,23 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         val prefix = prefixRaw.lowercase()
         if (prefix.isEmpty() || limit <= 0) return emptyList()
         val out = ArrayList<String>(limit)
+        val deliberateTail = ArrayList<String>(2)
         fun add(w: String) {
-            // Offensive toggle off filters profanity from every
-            // source, including dictionary entries themselves.
-            if (!Profanity.predictionAllowed(w, allowOffensive, allowSlurs) ||
+            // Offensive toggle off filters profanity from every source.
+            if (!Profanity.predictionAllowed(w, allowOffensive, allowSlurs, prefix) ||
                 !MatureLexicon.manualAllowed(w,prefix,allowOffensive)) return
+            if (Profanity.deliberateOnly(w)) {
+                if (w.length > prefix.length && deliberateTail.size < 2 &&
+                    deliberateTail.none { it.equals(w, ignoreCase = true) }) deliberateTail.add(w)
+                return
+            }
             if (out.size < limit && w.isNotBlank() &&
                 out.none { it.equals(w, ignoreCase = true) }) out.add(w)
+        }
+        if (allowOffensive && prefix.length >= 2) {
+            // Collect explicit completions independently of the normal slots.
+            for (w in Profanity.singleWords) if (w.startsWith(prefix) &&
+                Profanity.deliberateOnly(w)) add(w)
         }
         for (w in learnedOrdered) {
             if (w.length > prefix.length && w.startsWith(prefix)) add(w)
@@ -1481,22 +1524,6 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         if (allowTech) TechDict.canonical(prefix)?.let { add(it) }
         if (allowTech) TechDict.aliases[prefix]?.let { add(it) }
         if (prefix in topSet && prefix.length >= 2) add(prefix)
-        // Strong profanity/slang prefix matches rank before general
-        // completions (fu/fuc -> fuck), capped so normal typing
-        // stays clean. Manual tap only, never forced. From a
-        // 2-letter prefix (1.1.14): at 3+ the toggle looked dead
-        // while typing fu/sh/bi. Only successful adds count, so a
-        // gated entry never eats the cap.
-        if (allowOffensive && prefix.length >= 2) {
-            var added = 0
-            for (w in Profanity.singleWords) {
-                if (out.size >= limit || added >= if (limit <= 3) 1 else 2) break
-                if (!MatureLexicon.exact(w) && w.length >= prefix.length && w.startsWith(prefix)) {
-                    val before = out.size; add(w)
-                    if (out.size > before) added++
-                }
-            }
-        }
         if (prefix.length >= 4) {
             for (w in Profanity.legitCompletions(prefix)) add(w)
         }
@@ -1517,10 +1544,6 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         }
         if (allowTech) {
             for (w in TechDict.completions(prefix, 4)) add(w)
-        }
-        if (allowOffensive && prefix.length >= 2) {
-            MatureLexicon.words.filter { it.startsWith(prefix) && it.length > prefix.length }
-                .take(2).forEach { add(it) }
         }
         // Extended 1M tier: longer prefixes only, binary-search
         // prefix range in the blob, profanity/slur gating in add().
@@ -1546,14 +1569,18 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         // At most two slots, and never before the existing dictionary results.
         if (prefix.length >= 5 && out.size < limit) {
             var added = 0
-            for (word in supplemental?.prefixMatches(prefix, 12).orEmpty()) {
+            // Bounded look-ahead before trimming the rare-word fallback.
+            // Shorter completions are more actionable than alphabetical variants.
+            for (word in rankSupplementalCompletions(prefixRaw,
+                supplemental?.prefixMatches(prefix, 64, 64).orEmpty())) {
                 if (out.size >= limit || added >= 2) break
                 val before = out.size
                 add(word)
                 if (out.size > before) added++
             }
         }
-        return out
+        val visibleTail = deliberateTail.take(if (out.isEmpty()) minOf(2, limit) else minOf(2, maxOf(0, limit - 1)))
+        return out.take(limit - visibleTail.size) + visibleTail
     }
 
     /** Legacy single correction, now capitalization-preserving. */
@@ -2188,29 +2215,22 @@ fun stripSuggestions(corrections: List<String>, completions: List<String>,
 }
 
 /**
- * Strip merge with the Unfiltered dictionary on (1.1.14). Root
- * cause of "turning it on does nothing": corrections filled the
- * visible strip first (fuc -> fun/fix/bus), burying the profane
- * completion the user was typing toward in 4th place, off the
- * visible strip. When a profane completion matches the typed
- * prefix and would land past the first three slots, it moves to
- * the front. Everything else keeps correction-first order.
+ * Normal corrections and completions always precede deliberately typed
+ * offensive words. No short-prefix promotion or fuzzy offensive correction.
  */
 fun stripSuggestionsUnfiltered(corrections: List<String>,
                                completions: List<String>,
                                typedWord: String,
                                limit: Int = 10,
                                unfiltered: Boolean): List<String> {
-    val merged = stripSuggestions(corrections, completions,
-        typedWord, limit).toMutableList()
-    if (!unfiltered || typedWord.length < 2) return merged
-    val prefix = typedWord.lowercase()
-    val idx = merged.indexOfFirst {
-        it.lowercase().startsWith(prefix) &&
-            Profanity.isProfaneVariant(it) && !MatureLexicon.containsToken(it)
-    }
-    if (idx >= 3) merged.add(0, merged.removeAt(idx))
-    return merged
+    if (limit <= 0) return emptyList()
+    val ordinary = (corrections + completions).filterNot(Profanity::deliberateOnly)
+    val tail = completions.filter {
+        Profanity.deliberateOnly(it) &&
+            Profanity.predictionAllowed(it, unfiltered, unfiltered, typedWord)
+    }.filterNot { it.equals(typedWord, true) }.distinctBy { it.lowercase() }
+        .take(if (ordinary.isEmpty()) minOf(2, limit) else minOf(2, maxOf(0, limit - 1)))
+    return stripSuggestions(ordinary, emptyList(), typedWord, limit-tail.size) + tail
 }
 
 /**
@@ -3379,7 +3399,8 @@ object Profanity {
         "redskin", "towelhead", "honky", "cracker")
     private val legitExceptions = setOf("niggle", "niggling",
         "niggles", "niggard", "niggardly", "snigger", "sniggered",
-        "sniggering", "sniggers", "shiitake", "cocktail", "dickens")
+        "sniggering", "sniggers", "shiitake", "cocktail", "dickens",
+        "spice", "spices", "spiced", "spicing", "spicy", "spicier", "spiciest")
 
     fun isLegitException(word: String): Boolean =
         word.lowercase() in legitExceptions
@@ -3410,11 +3431,26 @@ object Profanity {
      *  offensive OFF, slurs OFF -> neither
      * Non-offensive words always allowed.
      */
+    // All entries already classified as offensive remain in the dictionary;
+    // they cannot be unsolicited predictions, fuzzy corrections or automatic
+    // swipe commits. Only near-complete literal input unlocks manual completion.
+    fun deliberateOnly(word: String): Boolean =
+        isRacialSlurVariant(word) || isProfaneVariant(word)
+
+    private fun deliberatePrefix(word: String, prefix: String?): Boolean {
+        val w = word.lowercase(java.util.Locale.ROOT)
+        val p = prefix?.lowercase(java.util.Locale.ROOT) ?: return false
+        val minimum = if (w.length <= 3) maxOf(2, w.length - 1) else maxOf(3, w.length - 2, (w.length * 7 + 9) / 10,
+            if (w.startsWith("nigger")) 5 else 0)
+        return w.all { it.isLetter() || it == '\'' } &&
+            p.length >= minimum && w.startsWith(p)
+    }
+
     fun predictionAllowed(word: String, allowOffensive: Boolean,
-                          allowSlurs: Boolean): Boolean = when {
-        isRacialSlurVariant(word) -> allowOffensive && allowSlurs
-        isProfaneVariant(word) -> allowOffensive
-        else -> true
+                          allowSlurs: Boolean, explicitPrefix: String? = null): Boolean {
+        if (!deliberateOnly(word)) return true
+        return allowOffensive && explicitPrefix != null &&
+            (!isRacialSlurVariant(word) || allowSlurs) && deliberatePrefix(word, explicitPrefix)
     }
     /** Single-word entries (phrase entries suggest via phrase path). */
     val singleWords: List<String> = words.filter { ' ' !in it }
@@ -3430,9 +3466,11 @@ object Profanity {
         val w = word.lowercase()
         if (w in rootExceptions) return false
         // Any token counts, so profanity slang phrases gate too.
-        return isProfane(w) || MatureLexicon.containsToken(w) || w.split(' ', '-').any { tok ->
-            tok !in rootExceptions && roots.any { tok.startsWith(it) }
-        }
+        if (w in set) return true
+        fun flagged(tok: String) = tok !in rootExceptions &&
+            (tok in set || roots.any { tok.startsWith(it) })
+        if (w.all { it.isLetter() || it == '\'' }) return flagged(w)
+        return w.split(Regex("[^\\p{L}']+")).any(::flagged)
     }
 }
 
@@ -5560,6 +5598,20 @@ data class SwipeRanking(val frequency: Double = 0.20, val shape: Double = 1.0,
         val ENGLISH = SwipeRanking(0.04,2.0,0.50,0.1,64,0.45,true,4)
     }
 }
+/** Case is useful evidence for explicit rare-word/name completions, never a forced replacement. */
+fun rankSupplementalCompletions(prefixRaw: String, candidates: List<String>): List<String> {
+    val wantsName = prefixRaw.firstOrNull()?.isUpperCase() == true
+    return candidates.take(64).sortedWith(compareBy<String>(
+        { if ((it.firstOrNull()?.isUpperCase() == true) == wantsName) 0 else 1 },
+        { it.length }, { it.lowercase(java.util.Locale.ROOT) }))
+}
+
+fun swipeContextTieBonus(scoreGap: Double, shapeGap: Double, inBigram: Boolean, contextualIndex: Int?): Double {
+    if (scoreGap > .15 || shapeGap > .075) return 0.0
+    val local = contextualIndex?.takeIf { it in 0..4 }?.let { .12 / (1 + it * .35) } ?: 0.0
+    return maxOf(if (inBigram) .15 else 0.0, local)
+}
+
 class SwipeEngine(candidates: List<Pair<String, Int>>, private val ranking: SwipeRanking = SwipeRanking.ENGLISH) {
     private data class Entry(val display: String, val form: String,
                              val rank: Int)
@@ -5748,22 +5800,30 @@ class SwipeEngine(candidates: List<Pair<String, Int>>, private val ranking: Swip
             for (c in loopLetters) {
                 if (displayLower.contains("$c$c")) score -= 0.12
             }
-            if (displayLower in staticContext) score -= 0.15
-            // Bounded local context helps resolve near-identical shapes.
-            // It cannot add an out-of-dictionary or disallowed word.
-            contextual[displayLower]?.let { score -= 0.12 / (1 + it * 0.35) }
             scored.add(Scored(score, e, 0.6 * dist + 0.2 * lenPen))
         }
         scored.sortBy { it.score }
-        val shortlist = scored.take(maxOf(ranking.shortlist, limit)).map { candidate ->
+        // Geometry/frequency/anchors and actual loop evidence choose the
+        // robust shortlist; duplicate extras cannot waste shortlist slots.
+        val unique = scored.distinctBy { it.entry.display.lowercase() }
+        val robustShortlist = unique.take(maxOf(ranking.shortlist, limit)).map { candidate ->
             val points = candidate.entry.form.map { centers.getValue(it) }
-            val robust = robustShapeCost(userResampled, userLen, points, unit)
-            candidate.copy(score = candidate.score +
-                ranking.shape * (robust - candidate.shapeCost).coerceAtMost(0.0))
+            val robust = minOf(candidate.shapeCost, robustShapeCost(userResampled, userLen, points, unit))
+            candidate.copy(score = candidate.score + ranking.shape * (robust - candidate.shapeCost),
+                shapeCost = robust)
+        }.sortedBy { it.score }
+        val best = robustShortlist.firstOrNull()
+        // One capped context adjustment, after the actual robust shape score.
+        // Strong clear paths cannot be overturned by a misleading phrase.
+        val shortlist = if (best == null || (staticContext.isEmpty() && contextual.isEmpty())) robustShortlist
+        else robustShortlist.map { candidate ->
+            val displayLower = candidate.entry.display.lowercase()
+            candidate.copy(score = candidate.score - swipeContextTieBonus(candidate.score - best.score,
+                candidate.shapeCost - best.shapeCost, displayLower in staticContext, contextual[displayLower]))
         }.sortedBy { it.score }
         val out = ArrayList<String>()
         val outSeen = HashSet<String>()
-        for (candidate in shortlist + scored.drop(shortlist.size)) {
+        for (candidate in shortlist + unique.drop(shortlist.size)) {
             val display = candidate.entry.display
             if (outSeen.add(display.lowercase())) out.add(display)
             if (out.size >= limit) break
@@ -5818,12 +5878,12 @@ fun swipeExtras(learned: List<String>, cronchMode: Boolean,
                 if (!MatureLexicon.containsToken(w) && Profanity.predictionAllowed(w, true, allowSlurs))
                     w to 1800 + i * 2 else null
             } else emptyList()
-        return learned.filterNot(MatureLexicon::containsToken).mapIndexed { i, w -> w to 30 + i } +
+        return learned.filter { !MatureLexicon.containsToken(it) && Profanity.predictionAllowed(it, allowOffensive, allowSlurs) }.mapIndexed { i, w -> w to 30 + i } +
             common + profane
     }
     val out = ArrayList<Pair<String, Int>>()
     if (cronchMode) out.add("CRONCH" to 5)
-    learned.filterNot(MatureLexicon::containsToken).forEachIndexed { i, w -> out.add(w to 30 + i) }
+    learned.filter { !MatureLexicon.containsToken(it) && Profanity.predictionAllowed(it, allowOffensive, allowSlurs) }.forEachIndexed { i, w -> out.add(w to 30 + i) }
     if (allowOffensive) {
         Profanity.singleWords.forEachIndexed { i, w ->
             if (!MatureLexicon.containsToken(w) && Profanity.predictionAllowed(w, true, allowSlurs))
@@ -6660,3 +6720,72 @@ fun wordFlowSelectionCase(text: String, localeCode: String, secondTap: Boolean):
     }
     return out.toString()
 }
+
+
+/** Delay learning a proposed swipe until the next deliberate edit keeps it.
+ * Exact snapshot and originating editor, never a mutable/stale suffix alone. */
+class DeferredSwipeLearning {
+    private data class Pending(val editor: String,val word: String,val before: String)
+    private var pending: Pending? = null
+    val hasPending: Boolean get() = pending != null
+    fun propose(editor: String, word: String, before: String, allowed: Boolean) {
+        val trimmed = if (before.endsWith(" ")) before.dropLast(1) else before
+        val left = if (trimmed.endsWith(word)) trimmed.dropLast(word.length).lastOrNull() else null
+        pending = if (allowed && word.isNotBlank() && trimmed.endsWith(word) &&
+            (left == null || (!left.isLetterOrDigit() && left != '\''))) Pending(editor, word, before) else null
+    }
+    fun discard() { pending = null }
+    fun accept(editor: String, activeWord: String?, before: String, allowed: Boolean): String? {
+        val value = pending; pending = null
+        return value?.word?.takeIf { allowed && value.editor == editor && value.word == activeWord && value.before == before }
+    }
+}
+
+fun predictionCase(typed: String, candidate: String, shift: ShiftMode, locale: java.util.Locale): String {
+    // Canonical mixed-case names and deliberate uppercase acronyms stay intact.
+    if (candidate.isEmpty() || candidate != candidate.lowercase(locale) || !candidate.first().isLetter()) return candidate
+    val allCaps = typed.count { it.isLetter() } >= 2 && typed.filter { it.isLetter() }.all { it.isUpperCase() }
+    return when {
+        shift == ShiftMode.LOCK || allCaps -> candidate.uppercase(locale)
+        typed.firstOrNull()?.isUpperCase() == true || (typed.isEmpty() && shift == ShiftMode.ONCE) ->
+            candidate.substring(0,1).uppercase(locale) + candidate.substring(1)
+        else -> candidate
+    }
+}
+
+
+/** When a partial non-word has actual common continuations, don't let fuzzy
+ * typo candidates crowd them out. Preserve literal and correction choices. */
+fun preferLiteralCompletions(
+    prefix: String, ranked: List<String>, completions: List<String>,
+    validLiteral: Boolean, explicitCorrection: Boolean,
+    familiar: (String) -> Boolean
+): List<String> {
+    if (prefix.length < 3 || validLiteral || explicitCorrection || !prefix.all { it.isLetter() || it == '\'' })
+        return ranked
+    val exact = completions.asSequence()
+        .filter { it.length > prefix.length && it.startsWith(prefix,true) &&
+            it.none(Char::isWhitespace) && familiar(it) }
+        .distinctBy { it.lowercase(java.util.Locale.ROOT) }.take(2).toList()
+    if (exact.isEmpty()) return ranked
+    return (exact + ranked).distinctBy { it.lowercase(java.util.Locale.ROOT) }
+}
+
+
+/** Fingerprint only, never persisted; avoids repeating a full suggestion pass
+ * when the editor acknowledges a keyboard-initiated edit. */
+fun editorPredictionStamp(text: String): Long =
+    (text.length.toLong() shl 32) or (text.hashCode().toLong() and 0xffffffffL)
+
+const val MAX_STRIP_SUGGESTIONS = 20
+
+enum class EditorPredictionRefresh { KEEP, CLEAR, RECOMPUTE }
+
+fun editorPredictionRefresh(enabled: Boolean, sameText: Boolean,
+                            selected: Boolean, staleAlternative: Boolean): EditorPredictionRefresh =
+    when {
+        selected -> EditorPredictionRefresh.RECOMPUTE
+        sameText && !staleAlternative -> EditorPredictionRefresh.KEEP
+        !enabled -> EditorPredictionRefresh.CLEAR
+        else -> EditorPredictionRefresh.RECOMPUTE
+    }

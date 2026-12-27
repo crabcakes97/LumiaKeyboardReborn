@@ -22,6 +22,7 @@ object Prefs {
     const val SOUND_VOLUME = "sound_volume" // percent 0-100
     const val VIBRATE = "vibrate"
     const val SUGGESTIONS = "suggestions"
+    const val APP_TEXT_SUGGESTIONS = "app_text_suggestions"
     const val AUTOCAP = "autocap"
     const val AUTOCORRECT = "autocorrect" // legacy boolean, superseded by mode
     const val AUTOCORRECT_MODE = "autocorrect_mode"
@@ -110,6 +111,7 @@ object Prefs {
     const val GRADIENT_CUSTOM = "gradient_custom"
     const val CUSTOM_COLORS = "custom_colors"
     const val DIAGNOSTICS = "diagnostics"
+    const val SETTINGS_RESET_EPOCH = "settings_reset_epoch"
 
     fun get(ctx: Context): SharedPreferences = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -378,6 +380,21 @@ object Prefs {
         val saved = if (sameName == null) existing + NamedCustomLayout(name, rows) else existing
         return writeCustomLayouts(p, saved, rows)
     }
+    fun editAndApplyCustomLayout(p: SharedPreferences, originalName: String, nameInput: String, raw: String): String? {
+        val rows = CustomLetters.canonical(raw) ?: return CustomLetters.validationError(raw) ?: "Invalid layout."
+        if (CustomLayoutCatalog.builtinName(rows) != null)
+            return "This matches a built-in layout; select that layout instead."
+        CustomLayoutCatalog.validateName(nameInput)?.let { return it }
+        val existing = customLayoutPresets(p)
+        val original = existing.firstOrNull { CustomLayoutCatalog.nameKey(it.name) == CustomLayoutCatalog.nameKey(originalName) }
+            ?: return "That saved layout no longer exists."
+        val name = nameInput.trim()
+        if (existing.any { it != original && CustomLayoutCatalog.nameKey(it.name) == CustomLayoutCatalog.nameKey(name) })
+            return "Another layout already uses that name."
+        if (existing.any { it != original && it.rows == rows }) return "Another saved layout already uses those letters."
+        return writeCustomLayouts(p, existing.map { if (it == original) NamedCustomLayout(name, rows) else it }, rows)
+    }
+
     private fun applyCustomLayoutRows(p: SharedPreferences, rows: String): String? =
         writeCustomLayouts(p, customLayoutPresets(p), rows)
     /** Only select built-ins or a preset that still exists in this mode. */
@@ -606,8 +623,8 @@ object Prefs {
             .apply()
     }
 
-    fun resetAdjustments(p: SharedPreferences) {
-        p.edit()
+    private fun defaultAdjustments(p: SharedPreferences, editor: SharedPreferences.Editor): SharedPreferences.Editor =
+        editor
             .putInt(layoutWriteKey(p, KEY_HEIGHT), 1)
             .putInt(layoutWriteKey(p, ONE_HAND), 0)
             .putBoolean(layoutWriteKey(p, CURSOR_NUB), true)
@@ -621,7 +638,82 @@ object Prefs {
             .putInt(layoutWriteKey(p, ADJ_CURSOR_SPEED), Adjust.CURSOR_SPEED_DEF)
             .putString(layoutWriteKey(p, NUB_SIDE), NubSide.LEFT.id)
             .remove(NUB_FX).remove(NUB_FY)
-            .putString(layoutWriteKey(p, KEY_OVERRIDES), "").putString(layoutWriteKey(p, ROW_HEIGHTS), "").putInt(layoutWriteKey(p, W10_REFERENCE_SIZE), 2).apply()
+            .putString(layoutWriteKey(p, KEY_OVERRIDES), "").putString(layoutWriteKey(p, ROW_HEIGHTS), "").putInt(layoutWriteKey(p, W10_REFERENCE_SIZE), 2)
+
+    fun resetAdjustments(p: SharedPreferences) { defaultAdjustments(p, p.edit()).apply() }
+
+    /** Restore every settings-controlled preference for the selected mode, including
+     * the active English letter choice. Saved named layouts are data, not settings. */
+    fun resetCurrentKeyboard(p: SharedPreferences): String? {
+        val mode = uiMode(p)
+        val e = p.edit()
+        preserveActiveLayout(p, e, mode)?.let { return it }
+        defaultAdjustments(p, e)
+            .putBoolean(layoutWriteKey(p, NUMBER_ROW), true)
+            .putBoolean(layoutWriteKey(p, ARCHAEOLOGY_COMMA), false)
+            .putString(layoutWriteKey(p, SPACEBAR_MODE),
+                if (isW10Mobile(mode) && style(p) == KbStyle.WP) SpacebarMode.MOVE.id else SpacebarMode.CURSOR.id)
+            .remove(layoutWriteKey(p, BOTTOM_EMOJI_KEY))
+            .remove(layoutWriteKey(p, CUSTOM_LETTERS))
+            .putLong(SETTINGS_RESET_EPOCH, p.getLong(SETTINGS_RESET_EPOCH, 0L) + 1L)
+        return if (e.commit()) null else "Could not save the reset. Try again."
+    }
+
+    /** Preserve an older imported custom layout before restoring QWERTY. */
+    private fun preserveActiveLayout(p: SharedPreferences, e: SharedPreferences.Editor, mode: KbUiMode): String? {
+        val key = LayoutProfiles.key(mode, CUSTOM_LAYOUT_CATALOG)
+        val active = CustomLetters.canonical(p.getString(LayoutProfiles.key(mode, CUSTOM_LETTERS), null))
+            ?: CustomLayoutCatalog.qwerty
+        if (CustomLayoutCatalog.builtinName(active) != null) return null
+        val existing = CustomLayoutCatalog.decode(p.getString(key, null))
+        if (existing.any { it.rows == active }) return null
+        val imported = CustomLayoutCatalog.withImportedActive(existing, active)
+        if (imported == existing) return "Save or remove a layout in ${mode.displayName} before resetting; the current layout is not in its saved list."
+        e.putString(key, CustomLayoutCatalog.encode(imported))
+        return null
+    }
+
+    /**
+     * Complete factory SETTINGS reset, not a data wipe. Both scoped keys and
+     * legacy fallback keys are removed. Keep language dictionaries, clipboard,
+     * recent/pinned content, custom swatches, named catalog and internal records.
+     * Explicit allow-list prevents deleting new kinds of personal data by accident.
+     */
+    private val resetGlobalSettings = setOf(
+        DARK, THEME, ACCENT, ACCENT_CUSTOM, LAST_NORMAL_THEME, STYLE, UI_MODE,
+        SOUND, SOUND_VOLUME, SOUND_PACK, VIBRATE, VIBRATE_STRENGTH, SUGGESTIONS, APP_TEXT_SUGGESTIONS,
+        AUTOCAP, AUTOCORRECT, AUTOCORRECT_MODE, LEARN, LONG_PRESS, SPACE_DRAG,
+        DOUBLE_SPACE, RETURN_AFTER_PUNCT, CLIP_HISTORY_ON, CLIP_PHOTO_GRID,
+        ALLOW_OFFENSIVE, RACIAL_SLUR_PREDICTIONS, UNFILTERED_DICTIONARY,
+        EMOJI_SUGGESTIONS, CRONCH_MODE, VOICE_ENGINE, VOICE_MODEL,
+        "voice_gpu_experimental", SLANG_DICT, TECH_DICT, LANGUAGE_ACTIVE,
+        LANGUAGES_ENABLED, CLIP_SUGGESTIONS, SCREENSHOT_CHIP, EMOTICON_SWITCH_BACK,
+        AUTOFILL_SUGGESTIONS, SWIPE_TYPING, TOOLBAR_STYLE, TOOLBAR_EMOJI,
+        TOOLBAR_MASTER, TOOLBAR_ORDER, TOOLBAR_HIDDEN, METRO_ANIM, TTS_READBACK,
+        LIVE_TRANSCRIPTION, UNICODE_PANEL, VOICE_FORMATTING, SILENCE_AUTO_STOP,
+        GRADIENT_ACCENT, GRADIENT_PAIR, GRADIENT_CUSTOM, DIAG_LOG, DIAGNOSTICS,
+        NUB_FX, NUB_FY, "live_translate", "translate_target"
+    )
+
+    fun resetAllKeyboardSettings(p: SharedPreferences): String? {
+        val e = p.edit()
+        for (mode in KbUiMode.values()) {
+            preserveActiveLayout(p, e, mode)?.let { return it }
+        }
+        val resetProfileKeys = profileKeys + setOf(CUSTOM_LETTERS, W10_REFERENCE_SIZE, BOTTOM_EMOJI_KEY)
+        for (k in resetProfileKeys) {
+            e.remove(k)
+            for (mode in KbUiMode.values()) e.remove(LayoutProfiles.key(mode, k))
+        }
+        for (k in resetGlobalSettings) e.remove(k)
+        for (lang in KbLanguage.values()) e.remove(languageSuggestionKey(lang))
+        // Mark migrations as completed so legacy values never reappear later.
+        e.putBoolean(BLUE_MIGRATED, true)
+            .putBoolean(AUTOCORRECT_MIGRATED, true).putBoolean(UNFILTERED_MIGRATED, true)
+            .putBoolean(NUMROW_MIGRATED, true).putBoolean(NUB_FIXED_MIGRATED, true)
+            .putBoolean(VOICE_MODEL_MIGRATED, true)
+            .putLong(SETTINGS_RESET_EPOCH, p.getLong(SETTINGS_RESET_EPOCH, 0L) + 1L)
+        return if (e.commit()) null else "Could not save the reset. Try again."
     }
 }
 

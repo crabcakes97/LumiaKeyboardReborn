@@ -147,10 +147,25 @@ fun corpusContextTail(prior: String, maxWords: Int): List<String> {
 /** Follow user context first, then aggregate corpus, then independent curated fallback. */
 fun mergeContextSuggestions(learned: List<String>, corpus: List<String>,
                             curated: List<String>, prefix: String, limit: Int,
-                            allowed: (String) -> Boolean): List<String> =
-    (learned + corpus + curated).asSequence()
-        .filter { it.startsWith(prefix, ignoreCase = true) && !it.equals(prefix, ignoreCase = true) && allowed(it) }
-        .distinctBy { it.lowercase(Locale.ROOT) }.take(limit.coerceIn(0,12)).toList()
+                            specificCurated: List<String> = emptyList(),
+                            allowed: (String) -> Boolean): List<String> {
+    val cap = limit.coerceIn(0,12)
+    fun eligible(word: String) = word.startsWith(prefix, true) && !word.equals(prefix,true) && allowed(word)
+    val candidates = (learned + corpus + curated).asSequence().filter(::eligible)
+        .distinctBy { it.lowercase(Locale.ROOT) }.toMutableList()
+    // Retain both leading candidates; only a specific phrase may reserve
+    // third position. Never evict a deliberate locally learned choice.
+    if (cap >= 3 && candidates.size >= 3 &&
+        learned.none { it.equals(candidates[2],true) }) {
+        val preferred = specificCurated.filter(::eligible)
+        if (preferred.isNotEmpty() && candidates.take(3).none { c -> preferred.any { it.equals(c,true) } }) {
+            val choice = preferred.first()
+            candidates.removeAll { it.equals(choice,true) }
+            candidates.add(2,choice)
+        }
+    }
+    return candidates.take(cap)
+}
 
 
 /** Context can resolve near-tied manual corrections, never invent a correction

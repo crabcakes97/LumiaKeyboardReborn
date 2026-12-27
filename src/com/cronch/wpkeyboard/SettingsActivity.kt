@@ -81,6 +81,7 @@ class SettingsActivity : Activity() {
     private lateinit var headerRow: LinearLayout
     private lateinit var headerScroll: HorizontalScrollView
     private lateinit var contentFrame: FrameLayout
+    private lateinit var resetSettingsButton: TextView
     private val pages = ArrayList<ScrollView>()
     private val headerViews = ArrayList<TextView>()
 
@@ -228,6 +229,15 @@ class SettingsActivity : Activity() {
             headerRow.addView(tv)
         }
 
+        // Permanently visible on settings pivots, outside the scrolling content.
+        resetSettingsButton = flatButton("Reset to defaults") { showResetSettingsDialog() }.apply {
+            contentDescription = "Reset keyboard settings to defaults"
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            minHeight = dp(48)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { setMargins(dp(20), dp(4), dp(20), dp(4)) }
+        }
+        outer.addView(resetSettingsButton)
         contentFrame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
@@ -348,6 +358,8 @@ class SettingsActivity : Activity() {
     private fun showPage(index: Int, animate: Boolean = true) {
         val old = pageIndex
         pageIndex = index
+        if (::resetSettingsButton.isInitialized)
+            resetSettingsButton.visibility = if (index in 1..3) View.VISIBLE else View.GONE
         pages.forEachIndexed { i, page ->
             // Rapid pivot changes must not leave a partially translated or faded page.
             page.animate().cancel(); page.translationX = 0f; page.alpha = 1f
@@ -1060,128 +1072,178 @@ class SettingsActivity : Activity() {
         val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panel.addView(labelText("English letter layouts"))
         if (Prefs.uiMode(prefs) == KbUiMode.PC) {
-            panel.addView(bodyText("Full PC uses its original physical letter layout. Choose another keyboard mode to customize English letters."))
+            panel.addView(bodyText("Full PC uses its fixed physical layout."))
             return panel
         }
-        panel.addView(bodyText("Saved independently for " + Prefs.uiMode(prefs).displayName +
-            ". Built-in QWERTY and Colemak are always available. Other languages keep their own layouts."))
-        if (Prefs.activeLanguage(prefs) != KbLanguage.EN) panel.addView(bodyText(
-            "Your current keyboard language is " + Prefs.activeLanguage(prefs).displayName + ". Switch to English to use the selected layout."))
+        val activeStatus = bodyText("")
+        panel.addView(activeStatus)
+        panel.addView(bodyText("Layouts are saved for ${Prefs.uiMode(prefs).displayName}."))
+        if (Prefs.activeLanguage(prefs) != KbLanguage.EN)
+            panel.addView(bodyText("Switch to English to use these layouts."))
+
         val savedList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panel.addView(savedList)
-        panel.addView(labelText("Save a custom layout"))
-        panel.addView(bodyText("Enter all 26 English letters exactly once. Top and home rows take 9–10 keys; bottom takes 7. Spaces and capitals are accepted. One semicolon is optional in either of the first two rows."))
-        val nameField = EditText(this).apply {
-            setSingleLine(true)
-            hint = "Layout name (up to 40 characters)"
-            contentDescription = "Custom layout name"
-            setTextColor(fgColor); setHintTextColor(subColor)
-            textSize = 17f
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI or android.view.inputmethod.EditorInfo.IME_ACTION_NEXT
-        }
-        panel.addView(nameField)
-        val rowLabels = listOf("Top letter row", "Home letter row", "Bottom letter row")
-        val letterFields = Prefs.activeCustomRows(prefs).split('/').mapIndexed { i, value ->
-            panel.addView(labelText(rowLabels[i]))
-            EditText(this).apply {
-                setSingleLine(true)
-                setText(value)
-                contentDescription = rowLabels[i]
-                setTextColor(fgColor)
-                textSize = 18f
-                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI or
-                    (if (i == 2) android.view.inputmethod.EditorInfo.IME_ACTION_DONE else android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
-            }.also { panel.addView(it) }
-        }
-        val status = bodyText("Applied: " + Prefs.activeCustomLayoutName(prefs))
+        val status = bodyText("")
         panel.addView(status)
-        fun populateApplied() {
-            val rows = Prefs.activeCustomRows(prefs)
-            val preset = Prefs.activeCustomLayoutName(prefs)
-            nameField.setText(if (CustomLayoutCatalog.builtinName(rows) == null) preset else "")
-            rows.split('/').forEachIndexed { i, row -> letterFields[i].setText(row) }
-            nameField.error = null
-            letterFields.forEach { it.error = null }
-            refreshPreview(); tile?.invalidate()
+        val editor = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
         }
+        val draft = CustomLayoutDraft(Prefs.activeCustomRows(prefs))
+        var editing: String? = null
+        val editorTitle = labelText("New layout")
+        editor.addView(editorTitle)
+        val name = EditText(this).apply {
+            setSingleLine(true); hint = "Layout name"; contentDescription = "Layout name"
+            setTextColor(fgColor); setHintTextColor(subColor); textSize = 17f
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        }
+        editor.addView(name)
+        editor.addView(bodyText("Tap two letter tiles to swap them. Changes stay in the preview until you save."))
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        editor.addView(grid)
+
+        fun drawDraft() {
+            grid.removeAllViews()
+            draft.encoded.split('/').forEachIndexed { r, letters ->
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                letters.forEachIndexed { c, letter ->
+                    val chosen = draft.selected == (r to c)
+                    val tile = TextView(this).apply {
+                        text = letter.uppercase()
+                        contentDescription = "${letter.uppercase()}, row ${r+1}, position ${c+1}" +
+                            if (chosen) ", selected" else ""
+                        typeface = regular; textSize = 16f; gravity = Gravity.CENTER
+                        minHeight = dp(48)
+                        setTextColor(if (chosen) Color.WHITE else fgColor)
+                        background = GradientDrawable().apply {
+                            setColor(if (chosen) effectiveAccent else bgColor)
+                            setStroke(dp(1), if (chosen) fgColor else subColor)
+                        }
+                        layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
+                            .apply { setMargins(dp(1), dp(2), dp(1), dp(2)) }
+                        setOnClickListener {
+                            if (!draft.tap(r, c)) status.text = "The semicolon must stay in the top or home row."
+                            else status.text = ""
+                            drawDraft()
+                        }
+                    }
+                    row.addView(tile)
+                }
+                grid.addView(row)
+            }
+        }
+
+        fun startEditor(rows: String, original: String?) {
+            draft.load(rows); editing = original
+            editorTitle.text = if (original == null) "New layout" else "Edit ${original}"
+            name.setText(original.orEmpty()); name.error = null
+            status.text = ""; editor.visibility = View.VISIBLE; drawDraft()
+            editor.post {
+                if (editor.visibility == View.VISIBLE)
+                    editor.requestRectangleOnScreen(android.graphics.Rect(0,0,editor.width,minOf(editor.height,dp(180))),false)
+            }
+        }
+
+        fun openEditor(rows: String, original: String?) {
+            if (editor.visibility == View.VISIBLE) {
+                android.app.AlertDialog.Builder(this).setTitle("Replace current draft?")
+                    .setMessage("Unsaved changes will be discarded.")
+                    .setNegativeButton("Cancel",null)
+                    .setPositiveButton("Continue") { _, _ -> startEditor(rows,original) }.show()
+            } else startEditor(rows,original)
+        }
+
         fun refreshList() {
             val active = Prefs.activeCustomRows(prefs)
+            activeStatus.text = "Active: " + Prefs.activeCustomLayoutName(prefs)
             savedList.removeAllViews()
-            savedList.addView(labelText("Saved layouts"))
-            val entries = listOf(
-                NamedCustomLayout("QWERTY", CustomLayoutCatalog.qwerty),
-                NamedCustomLayout("Colemak", CustomLayoutCatalog.colemak)
-            ) + Prefs.customLayoutPresets(prefs)
-            for (entry in entries) {
+            val builtins = listOf(NamedCustomLayout("QWERTY", CustomLayoutCatalog.qwerty),
+                NamedCustomLayout("Colemak", CustomLayoutCatalog.colemak))
+            fun action(text: String, description: String, click: () -> Unit): TextView =
+                flatButton(text, click).apply {
+                    contentDescription = description
+                    setPadding(dp(4),dp(8),dp(4),dp(8)); minHeight = dp(48)
+                    layoutParams = LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f)
+                        .apply { setMargins(dp(2),dp(3),dp(2),dp(3)) }
+                }
+            fun applyEntry(entry: NamedCustomLayout) {
+                val error = Prefs.applySavedCustomLayout(prefs,entry.name)
+                status.text = error ?: "Applied: ${entry.name}"
+                refreshPreview(); tile?.invalidate(); refreshList()
+            }
+            savedList.addView(labelText("Built-in"))
+            val builtinRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (entry in builtins) {
+                builtinRow.addView(action(entry.name + if (active == entry.rows) " ✓" else "",
+                    if (active == entry.rows) "${entry.name}, active" else "Use ${entry.name}") { applyEntry(entry) })
+            }
+            savedList.addView(builtinRow)
+            savedList.addView(labelText("My layouts"))
+            val saved = Prefs.customLayoutPresets(prefs)
+            if (saved.isEmpty()) savedList.addView(bodyText("No custom layouts yet."))
+            for (entry in saved) {
+                savedList.addView(labelText(entry.name + if (entry.rows == active) " · Active" else ""))
+                savedList.addView(bodyText(entry.rows.replace('/', ' ')))
                 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                row.addView(flatButton(entry.name + if (entry.rows == active) " · Active" else "") {
-                    val error = Prefs.applySavedCustomLayout(prefs, entry.name)
-                    if (error == null) {
-                        populateApplied()
-                        status.text = "Applied: " + Prefs.activeCustomLayoutName(prefs)
-                    } else status.text = error
-                    refreshList()
-                }.apply {
-                    contentDescription = if (entry.rows == active) "${entry.name}, active layout" else "Apply ${entry.name}"
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                        .apply { setMargins(0, dp(6), 0, dp(6)) }
-                })
-                if (CustomLayoutCatalog.builtinName(entry.rows) == null) row.addView(flatButton("Delete") {
-                    android.app.AlertDialog.Builder(this)
-                        .setTitle("Delete layout?")
-                        .setMessage("Delete ${entry.name} from this keyboard mode?" +
-                            if (entry.rows == Prefs.activeCustomRows(prefs)) " QWERTY will be applied." else "")
-                        .setNegativeButton("Cancel", null)
+                row.addView(action(if (entry.rows == active) "Active" else "Use", "Apply ${entry.name}") { applyEntry(entry) })
+                row.addView(action("Edit","Edit ${entry.name}") { openEditor(entry.rows,entry.name) })
+                row.addView(action("Delete","Delete ${entry.name}") {
+                    android.app.AlertDialog.Builder(this).setTitle("Delete ${entry.name}?")
+                        .setMessage(if (entry.rows == Prefs.activeCustomRows(prefs)) "QWERTY will be applied." else "Only this saved layout is removed.")
+                        .setNegativeButton("Cancel",null)
                         .setPositiveButton("Delete") { _, _ ->
-                            val wasActive = entry.rows == Prefs.activeCustomRows(prefs)
-                            val error = Prefs.deleteSavedCustomLayout(prefs, entry.name)
-                            if (error == null) {
-                                if (wasActive) populateApplied()
-                                status.text = "Deleted ${entry.name}. Applied: " + Prefs.activeCustomLayoutName(prefs)
-                            } else status.text = error
-                            refreshList()
+                            val error = Prefs.deleteSavedCustomLayout(prefs,entry.name)
+                            status.text = error ?: "Deleted ${entry.name}"
+                            refreshPreview(); tile?.invalidate(); refreshList()
                         }.show()
-                }.apply {
-                    contentDescription = "Delete ${entry.name}"
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                        .apply { setMargins(dp(8), dp(6), 0, dp(6)) }
                 })
                 savedList.addView(row)
             }
         }
-        panel.addView(flatButton("Save and apply custom layout") {
-            val raw = letterFields.joinToString("/") { it.text.toString() }
-            val validation = CustomLetters.validationError(raw)
-            val canonical = CustomLetters.canonical(raw)
-            nameField.error = null; letterFields.forEach { it.error = null }
-            if (validation != null || canonical == null) {
-                val error = validation ?: "Invalid letter layout."
-                status.text = error
-                val field = when {
-                    error.startsWith("Top row") -> letterFields[0]
-                    error.startsWith("Home row") -> letterFields[1]
-                    else -> letterFields[2]
-                }
-                field.error = error
-                field.requestFocus()
-            } else {
-                val nameError = if (CustomLayoutCatalog.builtinName(canonical) == null)
-                    CustomLayoutCatalog.validateName(nameField.text.toString()) else null
-                val error = nameError ?: Prefs.saveAndApplyCustomLayout(prefs, nameField.text.toString(), raw)
-                if (error == null) {
-                    populateApplied()
-                    refreshList()
-                    status.text = "Saved and applied: " + Prefs.activeCustomLayoutName(prefs)
-                } else {
-                    status.text = error
-                    nameField.error = error
-                    nameField.requestFocus()
+
+        panel.addView(flatButton("+ New layout") { openEditor(Prefs.activeCustomRows(prefs),null) }, panel.indexOfChild(savedList))
+        panel.addView(editor)
+        editor.addView(flatButton("Use QWERTY as starting point") {
+            draft.load(CustomLayoutCatalog.qwerty); drawDraft(); status.text = ""
+        })
+        editor.addView(flatButton("Use Colemak as starting point") {
+            draft.load(CustomLayoutCatalog.colemak); drawDraft(); status.text = ""
+        })
+        editor.addView(flatButton("Enter rows manually") {
+            val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20),0,dp(20),0) }
+            val rowFields = draft.encoded.split('/').mapIndexed { i, value ->
+                EditText(this).apply {
+                    setSingleLine(true); setText(value)
+                    contentDescription = listOf("Top row","Home row","Bottom row")[i]
+                    inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                }.also { fields.addView(it) }
+            }
+            val dialog = android.app.AlertDialog.Builder(this).setTitle("Edit letter rows")
+                .setMessage("All 26 letters exactly once; 9–10, 9–10 and 7 keys. Optional semicolon on top or home row.")
+                .setView(fields).setNegativeButton("Cancel",null).setPositiveButton("Apply",null).create()
+            dialog.setOnShowListener {
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val raw = rowFields.joinToString("/") { it.text.toString() }
+                    val error = CustomLetters.validationError(raw)
+                    if (error == null && draft.load(raw)) { drawDraft(); dialog.dismiss() }
+                    else rowFields.first().error = error ?: "Invalid rows"
                 }
             }
+            dialog.show()
         })
-        populateApplied()
+        editor.addView(flatButton("Save and apply") {
+            val n = name.text.toString()
+            val error = if (editing != null) Prefs.editAndApplyCustomLayout(prefs,editing!!,n,draft.encoded)
+                else Prefs.saveAndApplyCustomLayout(prefs,n,draft.encoded)
+            if (error != null) { status.text = error; name.error = error }
+            else {
+                status.text = (if (CustomLayoutCatalog.builtinName(draft.encoded) != null) "Applied: " else "Saved and applied: ") + Prefs.activeCustomLayoutName(prefs)
+                name.error = null; editor.visibility = View.GONE; editing = null
+                refreshPreview(); tile?.invalidate(); refreshList()
+            }
+        })
+        editor.addView(flatButton("Cancel editing") { editor.visibility = View.GONE; editing = null; status.text = "" })
         refreshList()
         return panel
     }
@@ -1189,11 +1251,8 @@ class SettingsActivity : Activity() {
     private fun buildAdjustPage(): LinearLayout {
         val root = pageRoot()
         root.addView(bodyText("Preview. Adjustments are saved independently for " + Prefs.uiMode(prefs).displayName + "."))
-        root.addView(flatButton("Reset to default adjustments") {
-            Prefs.resetAdjustments(prefs)
-            recreateWithPage(2)
-        })
-        root.addView(bodyText("Resets this mode's reference spacing, geometry, height, labels, nub and physical adjustments. Saved/custom letter layouts and key choices stay intact."))
+        // The fixed Reset to defaults button remains reachable while scrolling.
+        root.addView(bodyText("Tap Reset to defaults above to restore this profile or all settings."))
         val pv = KeyboardView(this)
         val host = KeyboardPreviewHost(this, pv).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -1327,10 +1386,6 @@ class SettingsActivity : Activity() {
             prefs.getInt(Prefs.LONG_PRESS, 1).coerceIn(0, 2)) { i ->
             prefs.edit().putInt(Prefs.LONG_PRESS, i).apply()
         })
-        root.addView(flatButton("Reset to default adjustments") {
-            Prefs.resetAdjustments(prefs)
-            recreateWithPage(2)
-        })
         return root
     }
 
@@ -1373,6 +1428,9 @@ class SettingsActivity : Activity() {
         })
         root.addView(bodyText(
             "Suggest only: space keeps your word. Tap a suggestion to use it."))
+        root.addView(settingRow("Suggestions for app-entered text",
+            "Refresh suggestions as the active app enters text, including dictation. Off keeps regular keyboard typing predictions.",
+            Prefs.APP_TEXT_SUGGESTIONS, true))
         root.addView(settingRow("Auto-capitalize", null, Prefs.AUTOCAP, true))
         root.addView(settingRow("Double-space period", null, Prefs.DOUBLE_SPACE, true))
         root.addView(settingRow("Return to letters after punctuation", null, Prefs.RETURN_AFTER_PUNCT, false))
@@ -1381,8 +1439,7 @@ class SettingsActivity : Activity() {
             Prefs.SWIPE_TYPING, true))
         Prefs.ensureUnfilteredMigration(prefs)
         root.addView(settingRow("Unfiltered dictionary",
-            "Suggests every word in the dictionary, " +
-            "including offensive ones.",
+            "Includes offensive words as manual completions only when almost spelled out.",
             Prefs.UNFILTERED_DICTIONARY, false) {
             val on = prefs.getBoolean(Prefs.UNFILTERED_DICTIONARY, false)
             prefs.edit().putBoolean(Prefs.UNFILTERED_MIGRATED, true)
@@ -1620,6 +1677,10 @@ class SettingsActivity : Activity() {
             "Autofill suggestions come from your provider; credentials " +
             "never pass through this keyboard. Neither edition requests internet access. " +
             "System speech is on-device only; app cloud backup is disabled."))
+        root.addView(bodyText(
+            "Suggestions can follow text inserted by other apps, including their dictation. " +
+            "Lumia does not record audio for this feature; its own microphone starts only when you start voice typing. " +
+            "Turn off Suggestions for app-entered text in Typing. Other apps govern their own dictation privacy."))
         root.addView(section("Keyboard log"))
         root.addView(bodyText(
             "Events only, tagged by part: cursor, swipe, voice, " +
@@ -1806,6 +1867,38 @@ class SettingsActivity : Activity() {
     private fun queueProfileRefresh() {
         contentFrame.removeCallbacks(refreshProfilePages)
         contentFrame.post(refreshProfilePages)
+    }
+
+    private fun showResetSettingsDialog() {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Reset to defaults")
+            .setMessage("Restore this keyboard profile or all keyboard settings? Saved layouts, learned words, clipboard history and saved custom colors are kept.")
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("This profile") { _, _ -> confirmResetSettings(false) }
+            .setPositiveButton("All settings") { _, _ -> confirmResetSettings(true) }
+            .show()
+    }
+
+    private fun confirmResetSettings(all: Boolean) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle(if (all) "Reset all settings?" else "Reset this profile?")
+            .setMessage(if (all)
+                "Restores every profile, toolbar, theme, typing, language, privacy and voice option to app defaults. Your saved layouts, dictionary, clipboard and saved colors stay."
+                else "Restores ${Prefs.uiMode(prefs).displayName} height, spacing, padding, toolbar height and visibility, key/row sizing, nub, number row and original letter layout. Other profiles and shared settings stay unchanged.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Reset") { _, _ ->
+                val error = if (all) Prefs.resetAllKeyboardSettings(prefs)
+                    else Prefs.resetCurrentKeyboard(prefs)
+                if (error != null) {
+                    android.widget.Toast.makeText(this,error,android.widget.Toast.LENGTH_LONG).show()
+                } else {
+                    selectedKeyCode = "q"
+                    android.widget.Toast.makeText(this,"Defaults restored",android.widget.Toast.LENGTH_SHORT).show()
+                    // Theme and chrome also depend on global defaults.
+                    if (all) recreateWithPage(pageIndex)
+                    else queueProfileRefresh()
+                }
+            }.show()
     }
 
     private fun recreateWithPage(page: Int) {
