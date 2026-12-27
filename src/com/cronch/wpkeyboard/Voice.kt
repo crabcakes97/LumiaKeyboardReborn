@@ -275,7 +275,7 @@ object Diag {
 
     /** Extractable export: header + events, contents never logged. */
     fun exportText(ctx: Context): String = diagExport(
-        version = "1.1.14", edition = Edition.NAME,
+        version = installedVersionName(ctx), edition = Edition.NAME,
         api = android.os.Build.VERSION.SDK_INT,
         device = android.os.Build.MODEL ?: "unknown",
         logText = text(ctx))
@@ -362,3 +362,9 @@ object ScreenshotMark {
     fun lastScreenshotAt(ctx: Context): Long =
         Prefs.get(ctx).getLong(Prefs.SCREENSHOT_AT, -1L)
 }
+
+
+/** Actual installed package version, shared by About and diagnostics. */
+fun installedVersionName(ctx: Context): String = try {
+    ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "unknown"
+} catch (_: Exception) { "unknown" }

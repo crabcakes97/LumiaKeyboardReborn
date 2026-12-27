@@ -32,6 +32,40 @@ import android.content.res.ColorStateList
 import android.widget.TextView
 import java.io.File
 
+/** Adjust-page preview: own the measured, scaled footprint while the child retains
+ * its natural Canvas and hitboxes. ViewGroup dispatch inverse-maps the transform. */
+private class KeyboardPreviewHost(ctx: android.content.Context,
+                                  private val keyboard: KeyboardView) : ViewGroup(ctx) {
+    private var fit = KeyboardPreviewFit(1f, 0, 0)
+    init {
+        clipChildren = false
+        clipToPadding = false
+        addView(keyboard, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    }
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val screenWidth = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        val availableWidth = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED)
+            screenWidth else MeasureSpec.getSize(widthMeasureSpec)
+        val maxHeightPx = (320f * resources.displayMetrics.density).toInt()
+        val availableHeight = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED)
+            maxHeightPx else minOf(maxHeightPx, MeasureSpec.getSize(heightMeasureSpec))
+        val naturalWidth = maxOf(availableWidth, screenWidth)
+        keyboard.measure(MeasureSpec.makeMeasureSpec(naturalWidth, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        fit = keyboardPreviewFit(keyboard.measuredWidth, keyboard.measuredHeight,
+            availableWidth, availableHeight)
+        // The parent holds the transformed rectangle, not a clipped child.
+        setMeasuredDimension(resolveSize(availableWidth, widthMeasureSpec),
+            resolveSize(fit.height, heightMeasureSpec))
+    }
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val left = ((width - fit.width) / 2).coerceAtLeast(0)
+        keyboard.layout(left, 0, left + keyboard.measuredWidth, keyboard.measuredHeight)
+        keyboard.pivotX = 0f; keyboard.pivotY = 0f
+        keyboard.scaleX = fit.scale; keyboard.scaleY = fit.scale
+    }
+}
+
 /**
  * Windows 10 Mobile style settings: pivot headers (setup / keyboard /
  * typing / about), black or blue chrome, thin light type, flat accent
@@ -65,7 +99,7 @@ class SettingsActivity : Activity() {
     private var editorLabel: TextView? = null
     private val editorUpdaters = ArrayList<() -> Unit>()
 
-    private val toggles = ArrayList<WpToggle>()
+    private val toggles = ArrayList<Triple<WpToggle, String, Boolean>>()
     private val accentSquares = ArrayList<Pair<Int, FrameLayout>>()
     private val segmentedUpdaters = ArrayList<() -> Unit>()
     private val radioUpdaters = ArrayList<() -> Unit>()
@@ -250,6 +284,8 @@ class SettingsActivity : Activity() {
             selected -> "Photo access: selected photos only. New screenshots cannot be detected automatically."
             else -> "Photo access is off. Enable it for automatic screenshot paste."
         }
+        if (full) Prefs.get(this).getString("screenshot_detector_status", null)
+            ?.takeIf { it.isNotBlank() }?.let { screenshotAccessStatus?.append("\nLast detector check: $it") }
         screenshotAccessButton?.visibility = if (full) View.GONE else View.VISIBLE
         screenshotAppSettingsButton?.visibility = if (full) View.GONE else View.VISIBLE
     }
@@ -564,6 +600,7 @@ class SettingsActivity : Activity() {
         root.addView(settingRow("Classic comma key",
             "Show comma in WP8 modes when multiple languages are installed. Always available in symbols.",
             Prefs.ARCHAEOLOGY_COMMA, false) { refreshPreview() })
+        root.addView(section("Toolbar"))
         root.addView(labelText("Toolbar style"))
         root.addView(segmented(listOf("Auto", "Modern", "8.1 Circles"),
             Prefs.toolbarStyle(prefs).ordinal) { i ->
@@ -574,6 +611,10 @@ class SettingsActivity : Activity() {
             "8.1 Circles: round copy, paste and edit buttons. " +
             "Tap the three dots for more. Auto turns it on " +
             "in Windows Phone 8 modes."))
+        root.addView(settingRow("Toolbar Emoji button",
+            "Show the Emoji icon in the toolbar. Emoji suggestions and the Emoji panel stay available.", Prefs.TOOLBAR_EMOJI, true) {
+            refreshPreview()
+        })
         root.addView(settingRow("Metro animations",
             "Page slide and key press movement",
             Prefs.METRO_ANIM, true))
@@ -609,21 +650,22 @@ class SettingsActivity : Activity() {
             "Modern 2026 floats with rounded keys and pills."))
         root.addView(settingRow("Gradient accent",
             "Visible two-color key faces, pressed keys, cursor nub and suggestion highlights in all styles. " +
-            "Turn off to use a solid accent.", Prefs.GRADIENT_ACCENT, false) {
+            "Choose a pair to override the theme; turn off for a solid accent.", Prefs.GRADIENT_ACCENT, false) {
             applyAccent(); refreshPreview()
         })
         root.addView(labelText("Gradient pair"))
-        fun selectedGradient(start: Int) = gradientRowSelection(prefs.getInt(Prefs.GRADIENT_PAIR, 0), start, 4)
+        fun selectedGradient(start: Int) = if (Prefs.gradientAccent(prefs))
+            gradientRowSelection(Prefs.gradientIndex(prefs), start, 4) else -1
         root.addView(segmented(
             Accents.gradientPairs.take(4).map { it.first }, selectedGradient(0),
             sync = { selectedGradient(0) }) { i ->
-            prefs.edit().putInt(Prefs.GRADIENT_PAIR, i).apply()
+            Prefs.setGradientPair(prefs, i)
             applyAccent(); refreshPreview()
         })
         root.addView(segmented(
             Accents.gradientPairs.drop(4).map { it.first }, selectedGradient(4),
             sync = { selectedGradient(4) }) { i ->
-            prefs.edit().putInt(Prefs.GRADIENT_PAIR, i + 4).apply()
+            Prefs.setGradientPair(prefs, i + 4)
             applyAccent(); refreshPreview()
         })
         root.addView(section("Accent"))
@@ -637,7 +679,7 @@ class SettingsActivity : Activity() {
         }
         root.addView(accentName)
         root.addView(bodyText("The nub, suggestion accents and highlights follow this color. " +
-            Accents.all.size + " colors. Choose one to override the theme."))
+            Accents.all.size + " colors. Pick a theme to match its palette; choose a solid accent or gradient afterwards to override it."))
         root.addView(flatButton("Use theme accent") {
             Prefs.useThemeAccent(prefs)
             accentColor = Prefs.accent(prefs)
@@ -705,6 +747,15 @@ class SettingsActivity : Activity() {
         }
         root.addView(settingRow("Number row", "Extra row on top in modern styles (flat phone profiles use four rows)",
             Prefs.NUMBER_ROW, true))
+        root.addView(buildCustomLayoutPanel())
+        root.addView(labelText("Bottom-row Emoji key"))
+        val emojiKeys = BottomEmojiKey.values().toList()
+        root.addView(radioList(emojiKeys.map { it.displayName },
+            emojiKeys.indexOf(Prefs.bottomEmojiKey(prefs))) { i ->
+            Prefs.setBottomEmojiKey(prefs, emojiKeys[i])
+            refreshPreview()
+        })
+        root.addView(bodyText("Replaces the original Emoji key only, on the main letter layout for this keyboard. Language and .com slots stay unchanged. Hold the replacement key for Emoji."))
         root.addView(labelText("Key height"))
         root.addView(segmented(listOf("Compact", "Normal", "Tall"),
             prefs.getInt(Prefs.layoutReadKey(prefs, Prefs.KEY_HEIGHT), 1).coerceIn(0, 2)) { i ->
@@ -827,15 +878,20 @@ class SettingsActivity : Activity() {
         pv.nubSide = Prefs.nubSide(prefs)
         pv.uiMode = Prefs.uiMode(prefs)
         pv.archaeologyComma = Prefs.archaeologyComma(prefs)
-        pv.multipleLanguages = Prefs.enabledLanguages(prefs).size > 1
+        pv.enabledLanguageChoices = Prefs.enabledLanguages(prefs)
+        pv.multipleLanguages = pv.enabledLanguageChoices.size > 1
         pv.spaceLangLabel = if (pv.multipleLanguages) Prefs.activeLanguage(prefs).displayName else null
         pv.toolbarStyle = Prefs.toolbarStyle(prefs)
-        pv.spacebarMode = Prefs.spacebarMode(prefs)
+        pv.toolbarEmojiVisible = Prefs.toolbarEmoji(prefs)
+        pv.bottomEmojiKey = Prefs.bottomEmojiKey(prefs)
+        pv.spacebarMode = if (Archaeology.active(pv.uiMode, pv.style))
+            Archaeology.spaceMode(pv.uiMode, pv.multipleLanguages, Prefs.spacebarMode(prefs))
+            else Prefs.spacebarMode(prefs)
         pv.metroAnim = Prefs.metroAnim(prefs)
         pv.language = Prefs.activeLanguage(prefs)
         pv.editorMode = true
         pv.selectedKeyCode = selectedKeyCode
-        pv.oneHand = 0
+        pv.oneHand = Prefs.oneHand(prefs)
         pv.suggestionsEnabled = true
         pv.suggestions = listOf("the", "them", "then")
         pv.applyAdjustments(prefs)
@@ -944,6 +1000,7 @@ class SettingsActivity : Activity() {
         Layouts.SYM2 -> "Symbols"
         Layouts.ABC -> "abc"
         Layouts.EMOJI -> "Emoji"
+        Layouts.BOTTOM_EMOJI_SLOT -> "Bottom-row " + Prefs.bottomEmojiKey(prefs).displayName
         Layouts.ENG -> "ENG"
         "," -> "Comma"
         "." -> "Period"
@@ -1011,48 +1068,148 @@ class SettingsActivity : Activity() {
         return root
     }
 
-    private fun buildAdjustPage(): LinearLayout {
-        val root = pageRoot()
-        root.addView(bodyText("Preview. Adjustments are saved independently for " + Prefs.uiMode(prefs).displayName + "."))
-        root.addView(section("Custom English letters"))
-        root.addView(bodyText("Enter 9–10, 9–10 and 7 characters, with each A–Z exactly once and optional semicolon in the first two rows. Tap and swipe use the same positions. Non-English and Full PC remain unchanged."))
-        val letterFields = (Prefs.customLetters(prefs)?.rows ?: CustomLetters.defaultRows).map { value ->
+    /** Keyboard → Layout: named, independently saved English letter presets.
+     * Adjust continues to control only size, spacing and physical appearance. */
+    private fun buildCustomLayoutPanel(): LinearLayout {
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panel.addView(labelText("English letter layouts"))
+        if (Prefs.uiMode(prefs) == KbUiMode.PC) {
+            panel.addView(bodyText("Full PC uses its original physical letter layout. Choose another keyboard mode to customize English letters."))
+            return panel
+        }
+        panel.addView(bodyText("Saved independently for " + Prefs.uiMode(prefs).displayName +
+            ". Built-in QWERTY and Colemak are always available. Other languages keep their own layouts."))
+        if (Prefs.activeLanguage(prefs) != KbLanguage.EN) panel.addView(bodyText(
+            "Your current keyboard language is " + Prefs.activeLanguage(prefs).displayName + ". Switch to English to use the selected layout."))
+        val savedList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panel.addView(savedList)
+        panel.addView(labelText("Save a custom layout"))
+        panel.addView(bodyText("Enter all 26 English letters exactly once. Top and home rows take 9–10 keys; bottom takes 7. Spaces and capitals are accepted. One semicolon is optional in either of the first two rows."))
+        val nameField = EditText(this).apply {
+            setSingleLine(true)
+            hint = "Layout name (up to 40 characters)"
+            contentDescription = "Custom layout name"
+            setTextColor(fgColor); setHintTextColor(subColor)
+            textSize = 17f
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI or android.view.inputmethod.EditorInfo.IME_ACTION_NEXT
+        }
+        panel.addView(nameField)
+        val rowLabels = listOf("Top letter row", "Home letter row", "Bottom letter row")
+        val letterFields = Prefs.activeCustomRows(prefs).split('/').mapIndexed { i, value ->
+            panel.addView(labelText(rowLabels[i]))
             EditText(this).apply {
                 setSingleLine(true)
                 setText(value)
+                contentDescription = rowLabels[i]
                 setTextColor(fgColor)
                 textSize = 18f
-            }.also { root.addView(it) }
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+                    (if (i == 2) android.view.inputmethod.EditorInfo.IME_ACTION_DONE else android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+            }.also { panel.addView(it) }
         }
-        val letterStatus = bodyText("")
-        root.addView(letterStatus)
-        root.addView(flatButton("Save custom letter layout") {
+        val status = bodyText("Applied: " + Prefs.activeCustomLayoutName(prefs))
+        panel.addView(status)
+        fun populateApplied() {
+            val rows = Prefs.activeCustomRows(prefs)
+            val preset = Prefs.activeCustomLayoutName(prefs)
+            nameField.setText(if (CustomLayoutCatalog.builtinName(rows) == null) preset else "")
+            rows.split('/').forEachIndexed { i, row -> letterFields[i].setText(row) }
+            nameField.error = null
+            letterFields.forEach { it.error = null }
+            refreshPreview(); tile?.invalidate()
+        }
+        fun refreshList() {
+            val active = Prefs.activeCustomRows(prefs)
+            savedList.removeAllViews()
+            savedList.addView(labelText("Saved layouts"))
+            val entries = listOf(
+                NamedCustomLayout("QWERTY", CustomLayoutCatalog.qwerty),
+                NamedCustomLayout("Colemak", CustomLayoutCatalog.colemak)
+            ) + Prefs.customLayoutPresets(prefs)
+            for (entry in entries) {
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(flatButton(entry.name + if (entry.rows == active) " · Active" else "") {
+                    val error = Prefs.applySavedCustomLayout(prefs, entry.name)
+                    if (error == null) {
+                        populateApplied()
+                        status.text = "Applied: " + Prefs.activeCustomLayoutName(prefs)
+                    } else status.text = error
+                    refreshList()
+                }.apply {
+                    contentDescription = if (entry.rows == active) "${entry.name}, active layout" else "Apply ${entry.name}"
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        .apply { setMargins(0, dp(6), 0, dp(6)) }
+                })
+                if (CustomLayoutCatalog.builtinName(entry.rows) == null) row.addView(flatButton("Delete") {
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("Delete layout?")
+                        .setMessage("Delete ${entry.name} from this keyboard mode?" +
+                            if (entry.rows == Prefs.activeCustomRows(prefs)) " QWERTY will be applied." else "")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Delete") { _, _ ->
+                            val wasActive = entry.rows == Prefs.activeCustomRows(prefs)
+                            val error = Prefs.deleteSavedCustomLayout(prefs, entry.name)
+                            if (error == null) {
+                                if (wasActive) populateApplied()
+                                status.text = "Deleted ${entry.name}. Applied: " + Prefs.activeCustomLayoutName(prefs)
+                            } else status.text = error
+                            refreshList()
+                        }.show()
+                }.apply {
+                    contentDescription = "Delete ${entry.name}"
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                        .apply { setMargins(dp(8), dp(6), 0, dp(6)) }
+                })
+                savedList.addView(row)
+            }
+        }
+        panel.addView(flatButton("Save and apply custom layout") {
             val raw = letterFields.joinToString("/") { it.text.toString() }
-            if (!CustomLetters.valid(raw)) letterStatus.text = "Use all 26 English letters once, with rows of 9–10, 9–10 and 7. A semicolon is optional in the first two rows."
-            else {
-                Prefs.setCustomLetters(prefs, raw)
-                letterStatus.text = "Saved for this keyboard."
-                refreshPreview()
+            val validation = CustomLetters.validationError(raw)
+            val canonical = CustomLetters.canonical(raw)
+            nameField.error = null; letterFields.forEach { it.error = null }
+            if (validation != null || canonical == null) {
+                val error = validation ?: "Invalid letter layout."
+                status.text = error
+                val field = when {
+                    error.startsWith("Top row") -> letterFields[0]
+                    error.startsWith("Home row") -> letterFields[1]
+                    else -> letterFields[2]
+                }
+                field.error = error
+                field.requestFocus()
+            } else {
+                val nameError = if (CustomLayoutCatalog.builtinName(canonical) == null)
+                    CustomLayoutCatalog.validateName(nameField.text.toString()) else null
+                val error = nameError ?: Prefs.saveAndApplyCustomLayout(prefs, nameField.text.toString(), raw)
+                if (error == null) {
+                    populateApplied()
+                    refreshList()
+                    status.text = "Saved and applied: " + Prefs.activeCustomLayoutName(prefs)
+                } else {
+                    status.text = error
+                    nameField.error = error
+                    nameField.requestFocus()
+                }
             }
         })
-        root.addView(flatButton("Use Colemak (English)") {
-            Prefs.setCustomLetters(prefs, CustomLetters.colemakRows.joinToString("/"))
-            letterFields.forEachIndexed { i, field -> field.setText(CustomLetters.colemakRows[i]) }
-            letterStatus.text = "Colemak saved for this keyboard."
-            refreshPreview()
+        populateApplied()
+        refreshList()
+        return panel
+    }
+
+    private fun buildAdjustPage(): LinearLayout {
+        val root = pageRoot()
+        root.addView(bodyText("Preview. Adjustments are saved independently for " + Prefs.uiMode(prefs).displayName + "."))
+        root.addView(flatButton("Reset to default adjustments") {
+            Prefs.resetAdjustments(prefs)
+            recreateWithPage(2)
         })
-        root.addView(flatButton("Restore original letter layout") {
-            Prefs.setCustomLetters(prefs, CustomLetters.defaultRows.joinToString("/"))
-            letterFields.forEachIndexed { i, field -> field.setText(CustomLetters.defaultRows[i]) }
-            letterStatus.text = "Original English layout restored."
-            refreshPreview()
-        })
-        val pv = KeyboardView(this).apply {
-            // Auto-scale to the container: aspect preserved, height
-            // capped, no clipping or peeking under the pivot header
-            // on any screen size or orientation.
-            autoScaleToContainer = true
-            previewMaxHeightDp = 320
+        root.addView(bodyText("Resets this mode's reference spacing, geometry, height, labels, nub and physical adjustments. Saved/custom letter layouts and key choices stay intact."))
+        val pv = KeyboardView(this)
+        val host = KeyboardPreviewHost(this, pv).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -1065,7 +1222,7 @@ class SettingsActivity : Activity() {
             refreshKeyEditor()
             refreshPreview()
         }
-        root.addView(pv)
+        root.addView(host)
         refreshPreview()
 
         // Keys editor: tap a key in the preview, size it on its own.
@@ -1184,7 +1341,7 @@ class SettingsActivity : Activity() {
             prefs.getInt(Prefs.LONG_PRESS, 1).coerceIn(0, 2)) { i ->
             prefs.edit().putInt(Prefs.LONG_PRESS, i).apply()
         })
-        root.addView(flatButton("Reset adjustments") {
+        root.addView(flatButton("Reset to default adjustments") {
             Prefs.resetAdjustments(prefs)
             recreateWithPage(2)
         })
@@ -1200,7 +1357,7 @@ class SettingsActivity : Activity() {
         root.addView(settingRow("Emoji suggestions",
             "Type crunch, tap the chicken",
             Prefs.EMOJI_SUGGESTIONS, true))
-        val cronchStatus = bodyText("")
+        val cronchStatus = bodyText(cronchModeStatus(Prefs.cronchMode(prefs)))
         root.addView(settingRow("CRONCH Mode",
             "Poultry Prediction Engine, CRONCH suggestions " +
             "and CRONCH themes.",
@@ -1210,9 +1367,7 @@ class SettingsActivity : Activity() {
             cronchStatus.text = when {
                 fallback != null -> "CRONCH Mode off. Theme switched to " +
                     themeLabel(fallback) + "."
-                on -> "CRONCH Mode on. CRONCH themes are back in " +
-                    "the theme list."
-                else -> "CRONCH Mode off. CRONCH themes are hidden."
+                else -> cronchModeStatus(on)
             }
             if (fallback != null) {
                 theme = fallback; recreateWithPage(3)
@@ -1316,10 +1471,28 @@ class SettingsActivity : Activity() {
         root.addView(settingRow("Clipboard history", "Text and images, on this phone",
             Prefs.CLIP_HISTORY_ON, true))
         root.addView(flatButton("Clear clipboard history") {
-            prefs.edit().remove(Prefs.CLIP_HISTORY).remove(Prefs.CLIP_IMAGES).apply()
-            File(filesDir, "clip_images").listFiles()?.forEach { it.delete() }
+            // Reset the live IME as well as persisted history. Keep temporary
+            // transfer URIs separate from history entries.
+            val ids = ImageHistory.decode(prefs.getString(Prefs.CLIP_IMAGES,null))
+                .ordered().map { it.id }.toSet()
+            Prefs.resetClipHistory(prefs)
+            File(filesDir, "clip_images").listFiles()?.filter { it.name.substringBefore('.') in ids }
+                ?.forEach { it.delete() }
             recreateWithPage(3)
         })
+        root.addView(flatButton("Clear temporary photo transfers") {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Clear temporary photo transfers?")
+                .setMessage("Other apps may still be using selected or converted photos. Clear only if those transfers are finished; you may need to select the photo again. Clipboard history is kept.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Clear") { _, _ ->
+                    File(filesDir, "clip_images").listFiles()?.filter {
+                        it.name.startsWith("picked-") || it.name.startsWith("converted-")
+                    }?.forEach { it.delete() }
+                    android.widget.Toast.makeText(this,"Temporary transfers cleared.",android.widget.Toast.LENGTH_SHORT).show()
+                }.show()
+        })
+        root.addView(bodyText("Temporary picker photos and JPEG conversions are bounded and are not silently evicted while another app may have a URI grant."))
         root.addView(bodyText("Image paste works in apps that accept images."))
 
         root.addView(section("Language"))
@@ -1371,7 +1544,7 @@ class SettingsActivity : Activity() {
             val baseVerified =
                 VoiceModelsStore.bundledVerified(this, VoiceModels.small)
             root.addView(bodyText(
-                "Whisper runs on this phone. Audio is not saved or sent. " +
+                "Whisper runs on this phone. Audio is not saved or sent. Transcription time depends on recording length, model and device. Auto prefers available on-device Android speech. " +
                 if (baseVerified)
                     "Small, base and tiny models are built in. " +
                     "Tiny shows live text. Small writes the final text."
@@ -1414,7 +1587,7 @@ class SettingsActivity : Activity() {
             includeFontPadding = true
         })
         root.addView(bodyText(
-            "Lumia Keyboard Reborn 1.1.20 · " + Edition.NAME + " Edition"))
+            "Lumia Keyboard Reborn " + installedVersionName(this) + " · " + Edition.NAME + " Edition"))
         root.addView(bodyText(if (Edition.MODERN)
             "Android 8 or newer. Whisper voice, inline autofill, " +
             "image paste, Material You, big dictionary."
@@ -1887,8 +2060,26 @@ class SettingsActivity : Activity() {
                 prefs.edit().putBoolean(Prefs.layoutWriteKey(prefs, key), checked).apply(); extra?.invoke()
             }
         }
-        toggles.add(toggle)
+        toggles.add(Triple(toggle, key, default))
         row.addView(toggle)
+        // Tapping the label or anywhere in the row is the same action as
+        // the small toggle. Keep a single checkable accessibility target.
+        if (Build.VERSION.SDK_INT >= 16) {
+            texts.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            toggle.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        row.isFocusable = true
+        row.setOnClickListener { toggle.performClick() }
+        row.setAccessibilityDelegate(object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View,
+                info: android.view.accessibility.AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = "android.widget.Switch"
+                info.isCheckable = true
+                info.isChecked = toggle.checked
+                info.text = if (desc == null) label else "$label. $desc"
+            }
+        })
         return row
     }
 
@@ -1924,7 +2115,13 @@ class SettingsActivity : Activity() {
         for (v in sliderValues) v.setTextColor(effectiveAccent)
         headerViews.forEach { it.invalidate() }
         tile?.invalidate()
-        for (t in toggles) { t.accent = effectiveAccent; t.invalidate() }
+        for ((t, key, default) in toggles) {
+            // Some palette actions change another setting (solid overrides
+            // disable gradients). Keep every visible switch synchronized.
+            t.checked = prefs.getBoolean(Prefs.layoutReadKey(prefs, key), default)
+            t.accent = effectiveAccent
+            t.invalidate()
+        }
         for ((color, frame) in accentSquares) {
             frame.setBackgroundColor(
                 if (color == accentColor) fgColor else Color.TRANSPARENT)

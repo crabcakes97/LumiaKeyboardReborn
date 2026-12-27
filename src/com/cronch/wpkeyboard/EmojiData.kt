@@ -1,79 +1,52 @@
 package com.cronch.wpkeyboard
 
 /**
- * Broad modern emoji set (Unicode 15.1 / 16 era included), original
- * arrangement by category. Glyphs render with the system emoji font, so
- * the newest Android emojis appear on new phones; the view filters with
- * Paint.hasGlyph so unsupported glyphs are hidden instead of tofu.
- * No emoji font and no Microsoft assets are bundled.
+ * Offline Unicode 18.0 RGI emoji catalog, generated from the official
+ * fully-qualified entries plus RGI components, with CLDR 49 English names.
+ * Unicode License V3 and exact input hashes in docs/EMOJI-CATALOG-PROVENANCE.md.
+ * Device font support can differ; no OEM artwork or stickers are bundled.
  */
 object EmojiData {
-
     data class Category(val id: String, val label: String, val emojis: List<String>)
+    const val unicodeVersion = "18.0"
+    const val rgiCount = 3972
+    private fun glyphs(vararg chunks: String): List<String> =
+        chunks.flatMap { it.trim().split(' ') }.filter { it.isNotEmpty() }
 
-    private fun list(s: String): List<String> =
-        s.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.distinct()
+    private val smileys by lazy { glyphs(
+        """😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 🫠 🫫 😉 😊 😇 🥰 😍 🤩 😘 😗 ☺️ 😚 😙 🥲 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🫢 🫣 🤫 🤔 🫡 🤐 🤨 😐 😑 😶 🫥 😶‍🌫️ 😏 😒 🙄 😬 😮‍💨 🤥 🫨 🙂‍↔️ 🙂‍↕️ 😌 😔 😪 🤤 😴 🫩 😷 🤒 🤕 🤢 🤮 🤧 🥵 🥶 🥴 😵 😵‍💫 🤯 🤠 🥳 🥸 😎 🤓 🧐 😕 🫤 😟 🙁 ☹️ 😮 😯 😲 😳 🫪 🥺 🥹 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 👿 💀 ☠️ 💩 🤡 👹 👺 👻 👽 👾 🤖 😺 😸 😹 😻 😼 😽 🙀 😿 😾 🙈 🙉 🙊 💌 💘 💝 💖 💗 💓 💞 💕 💟 ❣️ 💔 ❤️‍🔥 ❤️‍🩹 ❤️ 🩷 🧡 💛 💚 💙 🩵 💜 🤎 🖤 🩶 🤍 💋 💯 💢 🫯 💥 💫 💦 💨 🕳️ 💬 👁️‍🗨️ 🗨️ 🗯️ 💭 💤""",
+    ) }
 
-    private val smileys = list(
-        """
-        😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 🫠 😉 😊 😇 🥰 😍 🤩 😘 😗 ☺️ 😚 😙 🥲 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🫢 🫣 🤫 🤔 🫡 🤐 🤨 😐 😑 😶 🫥 😶‍🌫️ 😏 😒 🙄 😬 😮‍💨 🤥 🫨 🙂‍↔️ 🙂‍↕️ 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🤧 🥵 🥶 🥴 😵 😵‍💫 🤯 🤠 🥳 🥸 😎 🤓 🧐 😕 🫤 😟 🙁 ☹️ 😮 😯 😲 😳 🥺 🥹 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 👿 💀 ☠️ 💩 🤡 👹 👺 👻 👽 👾 🤖 😺 😸 😹 😻 😼 😽 🙀 😿 😾 🫩 🫆 🫟
-        """
-    )
+    private val animals by lazy { glyphs(
+        """🐵 🐒 🦍 🦧 🐶 🐕 🦮 🐕‍🦺 🐩 🐺 🦊 🦝 🐱 🐈 🐈‍⬛ 🦁 🐯 🐅 🐆 🐴 🫎 🫏 🐎 🦄 🦓 🦌 🦬 🐮 🐂 🐃 🐄 🐷 🐖 🐗 🐽 🐏 🐑 🐐 🐪 🐫 🦙 🦒 🐘 🦣 🦏 🦛 🐭 🐁 🐀 🐹 🐰 🐇 🐿️ 🦫 🦔 🦇 🐻 🐻‍❄️ 🐨 🐼 🦥 🦦 🦨 🦘 🦡 🐾 🦃 🐔 🐓 🐣 🐤 🐥 🐦 🐧 🕊️ 🦅 🦆 🦢 🦉 🦤 🪶 🦩 🦚 🦜 🪽 🐦‍⬛ 🪿 🐦‍🔥 🐸 🐊 🐢 🦎 🐍 🐲 🐉 🦕 🦖 🐳 🐋 🐬 🫍 🦭 🐟 🐠 🐡 🦈 🐙 🐚 🪸 🪼 🦀 🦞 🦐 🦑 🦪 🐌 🦋 🫌 🐛 🐜 🐝 🪲 🐞 🦗 🪳 🕷️ 🕸️ 🦂 🦟 🪰 🪱 🦠 💐 🌸 💮 🪷 🏵️ 🌹 🥀 🌺 🌻 🌼 🌷 🪻 🌱 🪴 🌲 🌳 🌴 🌵 🌾 🌿 ☘️ 🍀 🍁 🍂 🍃 🪹 🪺 🍄 🪾""",
+    ) }
 
-    private val peopleBase = list(
-        """
-        👋 🤚 🖐️ ✋ 🖖 🫱 🫲 🫳 🫴 👌 🤌 🤏 ✌️ 🤞 🫰 🤟 🤘 🤙 👈 👉 👆 🖕 👇 ☝️ 🫵 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 🫶 👐 🤲 🤝 🙏 ✍️ 💅 🤳 💪 🦾 🦿 🦵 🦶 👂 🦻 👃 🧠 🫀 🫁 🦷 🦴 👀 👁️ 👅 👄 🫦 👶 🧒 👦 👧 🧑 👱 👨 🧔 👨‍🦰 👨‍🦱 👨‍🦳 👨‍🦲 👩 👩‍🦰 🧑‍🦰 👩‍🦱 🧑‍🦱 👩‍🦳 🧑‍🦳 👩‍🦲 🧑‍🦲 👱‍♀️ 👱‍♂️ 🧓 👴 👵 🙍 🙍‍♂️ 🙍‍♀️ 🙎 🙎‍♂️ 🙎‍♀️ 🙅 🙅‍♂️ 🙅‍♀️ 🙆 🙆‍♂️ 🙆‍♀️ 💁 💁‍♂️ 💁‍♀️ 🙋 🙋‍♂️ 🙋‍♀️ 🧏 🧏‍♂️ 🧏‍♀️ 🙇 🙇‍♂️ 🙇‍♀️ 🤦 🤦‍♂️ 🤦‍♀️ 🤷 🤷‍♂️ 🤷‍♀️ 🧑‍⚕️ 👨‍⚕️ 👩‍⚕️ 🧑‍🎓 👨‍🎓 👩‍🎓 🧑‍🏫 👨‍🏫 👩‍🏫 🧑‍⚖️ 👨‍⚖️ 👩‍⚖️ 🧑‍🌾 👨‍🌾 👩‍🌾 🧑‍🍳 👨‍🍳 👩‍🍳 🧑‍🔧 👨‍🔧 👩‍🔧 🧑‍🏭 👨‍🏭 👩‍🏭 🧑‍💼 👨‍💼 👩‍💼 🧑‍🔬 👨‍🔬 👩‍🔬 🧑‍💻 👨‍💻 👩‍💻 🧑‍🎤 👨‍🎤 👩‍🎤 🧑‍🎨 👨‍🎨 👩‍🎨 🧑‍✈️ 👨‍✈️ 👩‍✈️ 🧑‍🚀 👨‍🚀 👩‍🚀 🧑‍🚒 👨‍🚒 👩‍🚒 👮 👮‍♂️ 👮‍♀️ 🕵️ 🕵️‍♂️ 🕵️‍♀️ 💂 💂‍♂️ 💂‍♀️ 🥷 👷 👷‍♂️ 👷‍♀️ 🫅 🤴 👸 👳 👳‍♂️ 👳‍♀️ 👲 🧕 🤵 🤵‍♂️ 🤵‍♀️ 👰 👰‍♂️ 👰‍♀️ 🤰 🫃 🫄 🤱 👩‍🍼 👨‍🍼 🧑‍🍼 👼 🎅 🤶 🧑‍🎄 🦸 🦸‍♂️ 🦸‍♀️ 🦹 🦹‍♂️ 🦹‍♀️ 🧙 🧙‍♂️ 🧙‍♀️ 🧚 🧚‍♂️ 🧚‍♀️ 🧛 🧛‍♂️ 🧛‍♀️ 🧜 🧜‍♂️ 🧜‍♀️ 🧝 🧝‍♂️ 🧝‍♀️ 🧞 🧞‍♂️ 🧞‍♀️ 🧟 🧟‍♂️ 🧟‍♀️ 🧌 💆 💆‍♂️ 💆‍♀️ 💇 💇‍♂️ 💇‍♀️ 🚶 🚶‍♂️ 🚶‍♀️ 🧍 🧍‍♂️ 🧍‍♀️ 🧎 🧎‍♂️ 🧎‍♀️ 🧑‍🦯 👨‍🦯 👩‍🦯 🧑‍🦼 👨‍🦼 👩‍🦼 🧑‍🦽 👨‍🦽 👩‍🦽 🏃 🏃‍♂️ 🏃‍♀️ 💃 🕺 🕴️ 👯 👯‍♂️ 👯‍♀️ 🧖 🧖‍♂️ 🧖‍♀️ 🧗 🧗‍♂️ 🧗‍♀️ 🤺 🏇 ⛷️ 🏂 🏌️ 🏌️‍♂️ 🏌️‍♀️ 🏄 🏄‍♂️ 🏄‍♀️ 🚣 🚣‍♂️ 🚣‍♀️ 🏊 🏊‍♂️ 🏊‍♀️ ⛹️ ⛹️‍♂️ ⛹️‍♀️ 🏋️ 🏋️‍♂️ 🏋️‍♀️ 🚴 🚴‍♂️ 🚴‍♀️ 🚵 🚵‍♂️ 🚵‍♀️ 🤸 🤸‍♂️ 🤸‍♀️ 🤼 🤼‍♂️ 🤼‍♀️ 🤽 🤽‍♂️ 🤽‍♀️ 🤾 🤾‍♂️ 🤾‍♀️ 🤹 🤹‍♂️ 🤹‍♀️ 🧘 🧘‍♂️ 🧘‍♀️ 🛀 🛌 🧑‍🤝‍🧑 👭 👫 👬 💏 💑 👪 🗣️ 👤 👥 🫂
-        """
-    )
+    private val people by lazy { glyphs(
+        """👀 👁️ 👋 🤚 🖐️ ✋ 🖖 🫱 🫲 🫳 🫴 🫷 🫸 👌 🤌 🤏 ✌️ 🤞 🫰 🤟 🤘 🤙 👈 👉 👆 🖕 👇 ☝️ 🫵 👍 👎 🫹 🫺 ✊ 👊 🤛 🤜 👏 🙌 🫶 👐 🤲 🤝 🙏 ✍️ 💅 🤳 💪 🦾 🦿 🦵 🦶 👂 🦻 👃 🧠 🫀 🫁 🦷 🦴 👅 👄 🫦 👶 🧒 👦 👧 🧑 👱 👨 🧔 🧔‍♂️ 🧔‍♀️ 👨‍🦰 👨‍🦱 👨‍🦳 👨‍🦲 👩 👩‍🦰 🧑‍🦰 👩‍🦱 🧑‍🦱 👩‍🦳 🧑‍🦳 👩‍🦲 🧑‍🦲 👱‍♀️ 👱‍♂️ 🧓 👴 👵 🙍 🙍‍♂️ 🙍‍♀️ 🙎 🙎‍♂️ 🙎‍♀️ 🙅 🙅‍♂️ 🙅‍♀️ 🙆 🙆‍♂️ 🙆‍♀️ 💁 💁‍♂️ 💁‍♀️ 🙋 🙋‍♂️ 🙋‍♀️ 🧏 🧏‍♂️ 🧏‍♀️ 🙇 🙇‍♂️ 🙇‍♀️ 🤦 🤦‍♂️ 🤦‍♀️ 🤷 🤷‍♂️ 🤷‍♀️ 🧑‍⚕️ 👨‍⚕️ 👩‍⚕️ 🧑‍🎓 👨‍🎓 👩‍🎓 🧑‍🏫 👨‍🏫 👩‍🏫 🧑‍⚖️ 👨‍⚖️ 👩‍⚖️ 🧑‍🌾 👨‍🌾 👩‍🌾 🧑‍🍳 👨‍🍳 👩‍🍳 🧑‍🔧 👨‍🔧 👩‍🔧 🧑‍🏭 👨‍🏭 👩‍🏭 🧑‍💼 👨‍💼 👩‍💼 🧑‍🔬 👨‍🔬 👩‍🔬 🧑‍💻 👨‍💻 👩‍💻 🧑‍🎤 👨‍🎤 👩‍🎤 🧑‍🎨 👨‍🎨 👩‍🎨 🧑‍✈️ 👨‍✈️ 👩‍✈️ 🧑‍🚀 👨‍🚀 👩‍🚀 🧑‍🚒 👨‍🚒 👩‍🚒 👮 👮‍♂️ 👮‍♀️ 🕵️ 🕵️‍♂️ 🕵️‍♀️ 💂 💂‍♂️ 💂‍♀️ 🥷 👷 👷‍♂️ 👷‍♀️ 🫅 🤴 👸 👳 👳‍♂️ 👳‍♀️ 👲 🧕 🤵 🤵‍♂️ 🤵‍♀️ 👰 👰‍♂️ 👰‍♀️ 🤰 🫃 🫄 🤱 👩‍🍼 👨‍🍼 🧑‍🍼 👼 🎅 🤶 🧑‍🎄 🦸 🦸‍♂️ 🦸‍♀️ 🦹 🦹‍♂️ 🦹‍♀️ 🧙 🧙‍♂️ 🧙‍♀️ 🧚 🧚‍♂️ 🧚‍♀️ 🧛 🧛‍♂️ 🧛‍♀️ 🧜 🧜‍♂️ 🧜‍♀️ 🧝 🧝‍♂️ 🧝‍♀️ 🧞 🧞‍♂️ 🧞‍♀️ 🧟 🧟‍♂️ 🧟‍♀️ 🧌 🫈 💆 💆‍♂️ 💆‍♀️ 💇 💇‍♂️ 💇‍♀️ 🚶 🚶‍♂️ 🚶‍♀️ 🚶‍➡️ 🚶‍♀️‍➡️ 🚶‍♂️‍➡️ 🧍 🧍‍♂️ 🧍‍♀️ 🧎 🧎‍♂️ 🧎‍♀️ 🧎‍➡️ 🧎‍♀️‍➡️ 🧎‍♂️‍➡️ 🧑‍🦯 🧑‍🦯‍➡️ 👨‍🦯 👨‍🦯‍➡️ 👩‍🦯 👩‍🦯‍➡️ 🧑‍🦼 🧑‍🦼‍➡️ 👨‍🦼 👨‍🦼‍➡️ 👩‍🦼 👩‍🦼‍➡️ 🧑‍🦽 🧑‍🦽‍➡️ 👨‍🦽 👨‍🦽‍➡️ 👩‍🦽 👩‍🦽‍➡️ 🏃 🏃‍♂️ 🏃‍♀️ 🏃‍➡️ 🏃‍♀️‍➡️ 🏃‍♂️‍➡️ 🧑‍🩰 💃 🕺 🕴️ 👯 👯‍♂️ 👯‍♀️ 🧖 🧖‍♂️ 🧖‍♀️ 🧗 🧗‍♂️ 🧗‍♀️ 🤺 🏇 ⛷️ 🏂 🏌️ 🏌️‍♂️ 🏌️‍♀️ 🏄 🏄‍♂️ 🏄‍♀️ 🚣 🚣‍♂️ 🚣‍♀️ 🏊 🏊‍♂️ 🏊‍♀️ ⛹️ ⛹️‍♂️ ⛹️‍♀️ 🏋️ 🏋️‍♂️ 🏋️‍♀️ 🚴 🚴‍♂️ 🚴‍♀️ 🚵 🚵‍♂️ 🚵‍♀️ 🤸 🤸‍♂️ 🤸‍♀️ 🤼 🤼‍♂️ 🤼‍♀️ 🤽 🤽‍♂️ 🤽‍♀️ 🤾 🤾‍♂️ 🤾‍♀️ 🤹 🤹‍♂️ 🤹‍♀️ 🧘 🧘‍♂️ 🧘‍♀️ 🛀 🛌 🧑‍🤝‍🧑 👭 👫 👬 💏 👩‍❤️‍💋‍👨 👨‍❤️‍💋‍👨 👩‍❤️‍💋‍👩 💑 👩‍❤️‍👨 👨‍❤️‍👨 👩‍❤️‍👩 👨‍👩‍👦 👨‍👩‍👧 👨‍👩‍👧‍👦 👨‍👩‍👦‍👦 👨‍👩‍👧‍👧 👨‍👨‍👦 👨‍👨‍👧 👨‍👨‍👧‍👦 👨‍👨‍👦‍👦 👨‍👨‍👧‍👧 👩‍👩‍👦 👩‍👩‍👧 👩‍👩‍👧‍👦 👩‍👩‍👦‍👦 👩‍👩‍👧‍👧 👨‍👦 👨‍👦‍👦 👨‍👧 👨‍👧‍👦 👨‍👧‍👧 👩‍👦 👩‍👦‍👦 👩‍👧 👩‍👧‍👦 👩‍👧‍👧 🗣️ 👤 👥 🫂 👪 🧑‍🧑‍🧒 🧑‍🧑‍🧒‍🧒 🧑‍🧒 🧑‍🧒‍🧒 👣 🫆 🦰 🦱 🦳 🦲 👋🏻 👋🏼 👋🏽 👋🏾 👋🏿 🤚🏻 🤚🏼 🤚🏽 🤚🏾 🤚🏿 🖐🏻 🖐🏼 🖐🏽 🖐🏾 🖐🏿 ✋🏻 ✋🏼 ✋🏽 ✋🏾 ✋🏿 🖖🏻 🖖🏼 🖖🏽 🖖🏾 🖖🏿 🫱🏻 🫱🏼 🫱🏽 🫱🏾 🫱🏿 🫲🏻 🫲🏼 🫲🏽 🫲🏾 🫲🏿 🫳🏻 🫳🏼 🫳🏽 🫳🏾 🫳🏿 🫴🏻 🫴🏼 🫴🏽 🫴🏾 🫴🏿 🫷🏻 🫷🏼 🫷🏽 🫷🏾 🫷🏿 🫸🏻 🫸🏼 🫸🏽 🫸🏾 🫸🏿 👌🏻 👌🏼 👌🏽 👌🏾 👌🏿 🤌🏻 🤌🏼 🤌🏽 🤌🏾 🤌🏿 🤏🏻 🤏🏼 🤏🏽 🤏🏾 🤏🏿 ✌🏻 ✌🏼 ✌🏽 ✌🏾 ✌🏿 🤞🏻 🤞🏼 🤞🏽 🤞🏾 🤞🏿 🫰🏻 🫰🏼 🫰🏽 🫰🏾 🫰🏿 🤟🏻 🤟🏼 🤟🏽 🤟🏾 🤟🏿 🤘🏻 🤘🏼 🤘🏽 🤘🏾 🤘🏿 🤙🏻 🤙🏼 🤙🏽 🤙🏾 🤙🏿 👈🏻 👈🏼 👈🏽 👈🏾 👈🏿 👉🏻 👉🏼 👉🏽 👉🏾 👉🏿 👆🏻 👆🏼 👆🏽 👆🏾 👆🏿 🖕🏻 🖕🏼 🖕🏽 🖕🏾 🖕🏿 👇🏻 👇🏼 👇🏽 👇🏾 👇🏿 ☝🏻 ☝🏼 ☝🏽 ☝🏾 ☝🏿 🫵🏻 🫵🏼 🫵🏽 🫵🏾 🫵🏿 👍🏻 👍🏼 👍🏽 👍🏾 👍🏿 👎🏻 👎🏼 👎🏽 👎🏾 👎🏿 🫹🏻 🫹🏼 🫹🏽 🫹🏾 🫹🏿 🫺🏻 🫺🏼 🫺🏽 🫺🏾 🫺🏿 ✊🏻 ✊🏼 ✊🏽 ✊🏾 ✊🏿 👊🏻 👊🏼 👊🏽 👊🏾 👊🏿 🤛🏻 🤛🏼 🤛🏽 🤛🏾 🤛🏿 🤜🏻 🤜🏼 🤜🏽 🤜🏾 🤜🏿 👏🏻 👏🏼 👏🏽 👏🏾 👏🏿 🙌🏻 🙌🏼 🙌🏽 🙌🏾 🙌🏿 🫶🏻 🫶🏼 🫶🏽 🫶🏾 🫶🏿 👐🏻 👐🏼 👐🏽 👐🏾 👐🏿 🤲🏻 🤲🏼 🤲🏽 🤲🏾 🤲🏿 🤝🏻 🤝🏼 🤝🏽 🤝🏾 🤝🏿 🫱🏻‍🫲🏼 🫱🏻‍🫲🏽 🫱🏻‍🫲🏾 🫱🏻‍🫲🏿 🫱🏼‍🫲🏻 🫱🏼‍🫲🏽 🫱🏼‍🫲🏾 🫱🏼‍🫲🏿 🫱🏽‍🫲🏻 🫱🏽‍🫲🏼 🫱🏽‍🫲🏾 🫱🏽‍🫲🏿 🫱🏾‍🫲🏻 🫱🏾‍🫲🏼 🫱🏾‍🫲🏽 🫱🏾‍🫲🏿 🫱🏿‍🫲🏻 🫱🏿‍🫲🏼 🫱🏿‍🫲🏽 🫱🏿‍🫲🏾 🙏🏻 🙏🏼 🙏🏽 🙏🏾 🙏🏿 ✍🏻 ✍🏼 ✍🏽 ✍🏾 ✍🏿 💅🏻 💅🏼 💅🏽 💅🏾 💅🏿 🤳🏻 🤳🏼 🤳🏽 🤳🏾 🤳🏿 💪🏻 💪🏼 💪🏽 💪🏾 💪🏿 🦵🏻 🦵🏼 🦵🏽 🦵🏾 🦵🏿 🦶🏻 🦶🏼 🦶🏽 🦶🏾 🦶🏿 👂🏻 👂🏼 👂🏽 👂🏾 👂🏿 🦻🏻 🦻🏼 🦻🏽 🦻🏾 🦻🏿 👃🏻 👃🏼 👃🏽 👃🏾 👃🏿 👶🏻 👶🏼 👶🏽 👶🏾 👶🏿 🧒🏻 🧒🏼 🧒🏽 🧒🏾 🧒🏿 👦🏻 👦🏼 👦🏽 👦🏾 👦🏿 👧🏻 👧🏼 👧🏽 👧🏾 👧🏿 🧑🏻 🧑🏼 🧑🏽 🧑🏾 🧑🏿 👱🏻 👱🏼 👱🏽 👱🏾 👱🏿 👨🏻 👨🏼 👨🏽 👨🏾 👨🏿 🧔🏻 🧔🏼 🧔🏽 🧔🏾 🧔🏿 🧔🏻‍♂️ 🧔🏼‍♂️ 🧔🏽‍♂️ 🧔🏾‍♂️ 🧔🏿‍♂️ 🧔🏻‍♀️ 🧔🏼‍♀️ 🧔🏽‍♀️ 🧔🏾‍♀️ 🧔🏿‍♀️ 👨🏻‍🦰 👨🏼‍🦰 👨🏽‍🦰 👨🏾‍🦰 👨🏿‍🦰 👨🏻‍🦱 👨🏼‍🦱 👨🏽‍🦱 👨🏾‍🦱 👨🏿‍🦱 👨🏻‍🦳 👨🏼‍🦳 👨🏽‍🦳 👨🏾‍🦳 👨🏿‍🦳 👨🏻‍🦲 👨🏼‍🦲 👨🏽‍🦲 👨🏾‍🦲 👨🏿‍🦲 👩🏻 👩🏼 👩🏽 👩🏾 👩🏿 👩🏻‍🦰 👩🏼‍🦰 👩🏽‍🦰 👩🏾‍🦰 👩🏿‍🦰 🧑🏻‍🦰 🧑🏼‍🦰 🧑🏽‍🦰 🧑🏾‍🦰 🧑🏿‍🦰 👩🏻‍🦱 👩🏼‍🦱 👩🏽‍🦱 👩🏾‍🦱 👩🏿‍🦱 🧑🏻‍🦱 🧑🏼‍🦱 🧑🏽‍🦱 🧑🏾‍🦱 🧑🏿‍🦱 👩🏻‍🦳 👩🏼‍🦳 👩🏽‍🦳 👩🏾‍🦳 👩🏿‍🦳 🧑🏻‍🦳 🧑🏼‍🦳 🧑🏽‍🦳 🧑🏾‍🦳 🧑🏿‍🦳 👩🏻‍🦲 👩🏼‍🦲 👩🏽‍🦲 👩🏾‍🦲 👩🏿‍🦲 🧑🏻‍🦲 🧑🏼‍🦲 🧑🏽‍🦲 🧑🏾‍🦲 🧑🏿‍🦲 👱🏻‍♀️ 👱🏼‍♀️ 👱🏽‍♀️ 👱🏾‍♀️ 👱🏿‍♀️ 👱🏻‍♂️ 👱🏼‍♂️ 👱🏽‍♂️ 👱🏾‍♂️ 👱🏿‍♂️ 🧓🏻 🧓🏼 🧓🏽 🧓🏾 🧓🏿 👴🏻 👴🏼 👴🏽 👴🏾 👴🏿 👵🏻 👵🏼 👵🏽 👵🏾 👵🏿 🙍🏻 🙍🏼 🙍🏽 🙍🏾 🙍🏿 🙍🏻‍♂️ 🙍🏼‍♂️ 🙍🏽‍♂️ 🙍🏾‍♂️ 🙍🏿‍♂️ 🙍🏻‍♀️ 🙍🏼‍♀️ 🙍🏽‍♀️ 🙍🏾‍♀️ 🙍🏿‍♀️ 🙎🏻 🙎🏼 🙎🏽 🙎🏾 🙎🏿 🙎🏻‍♂️ 🙎🏼‍♂️ 🙎🏽‍♂️ 🙎🏾‍♂️ 🙎🏿‍♂️ 🙎🏻‍♀️ 🙎🏼‍♀️ 🙎🏽‍♀️ 🙎🏾‍♀️ 🙎🏿‍♀️ 🙅🏻 🙅🏼 🙅🏽 🙅🏾 🙅🏿 🙅🏻‍♂️ 🙅🏼‍♂️ 🙅🏽‍♂️ 🙅🏾‍♂️ 🙅🏿‍♂️ 🙅🏻‍♀️ 🙅🏼‍♀️ 🙅🏽‍♀️ 🙅🏾‍♀️ 🙅🏿‍♀️ 🙆🏻 🙆🏼 🙆🏽 🙆🏾 🙆🏿 🙆🏻‍♂️ 🙆🏼‍♂️ 🙆🏽‍♂️ 🙆🏾‍♂️ 🙆🏿‍♂️ 🙆🏻‍♀️ 🙆🏼‍♀️ 🙆🏽‍♀️ 🙆🏾‍♀️ 🙆🏿‍♀️ 💁🏻 💁🏼 💁🏽 💁🏾 💁🏿 💁🏻‍♂️ 💁🏼‍♂️ 💁🏽‍♂️ 💁🏾‍♂️ 💁🏿‍♂️ 💁🏻‍♀️ 💁🏼‍♀️ 💁🏽‍♀️ 💁🏾‍♀️ 💁🏿‍♀️ 🙋🏻 🙋🏼""",
+        """🙋🏽 🙋🏾 🙋🏿 🙋🏻‍♂️ 🙋🏼‍♂️ 🙋🏽‍♂️ 🙋🏾‍♂️ 🙋🏿‍♂️ 🙋🏻‍♀️ 🙋🏼‍♀️ 🙋🏽‍♀️ 🙋🏾‍♀️ 🙋🏿‍♀️ 🧏🏻 🧏🏼 🧏🏽 🧏🏾 🧏🏿 🧏🏻‍♂️ 🧏🏼‍♂️ 🧏🏽‍♂️ 🧏🏾‍♂️ 🧏🏿‍♂️ 🧏🏻‍♀️ 🧏🏼‍♀️ 🧏🏽‍♀️ 🧏🏾‍♀️ 🧏🏿‍♀️ 🙇🏻 🙇🏼 🙇🏽 🙇🏾 🙇🏿 🙇🏻‍♂️ 🙇🏼‍♂️ 🙇🏽‍♂️ 🙇🏾‍♂️ 🙇🏿‍♂️ 🙇🏻‍♀️ 🙇🏼‍♀️ 🙇🏽‍♀️ 🙇🏾‍♀️ 🙇🏿‍♀️ 🤦🏻 🤦🏼 🤦🏽 🤦🏾 🤦🏿 🤦🏻‍♂️ 🤦🏼‍♂️ 🤦🏽‍♂️ 🤦🏾‍♂️ 🤦🏿‍♂️ 🤦🏻‍♀️ 🤦🏼‍♀️ 🤦🏽‍♀️ 🤦🏾‍♀️ 🤦🏿‍♀️ 🤷🏻 🤷🏼 🤷🏽 🤷🏾 🤷🏿 🤷🏻‍♂️ 🤷🏼‍♂️ 🤷🏽‍♂️ 🤷🏾‍♂️ 🤷🏿‍♂️ 🤷🏻‍♀️ 🤷🏼‍♀️ 🤷🏽‍♀️ 🤷🏾‍♀️ 🤷🏿‍♀️ 🧑🏻‍⚕️ 🧑🏼‍⚕️ 🧑🏽‍⚕️ 🧑🏾‍⚕️ 🧑🏿‍⚕️ 👨🏻‍⚕️ 👨🏼‍⚕️ 👨🏽‍⚕️ 👨🏾‍⚕️ 👨🏿‍⚕️ 👩🏻‍⚕️ 👩🏼‍⚕️ 👩🏽‍⚕️ 👩🏾‍⚕️ 👩🏿‍⚕️ 🧑🏻‍🎓 🧑🏼‍🎓 🧑🏽‍🎓 🧑🏾‍🎓 🧑🏿‍🎓 👨🏻‍🎓 👨🏼‍🎓 👨🏽‍🎓 👨🏾‍🎓 👨🏿‍🎓 👩🏻‍🎓 👩🏼‍🎓 👩🏽‍🎓 👩🏾‍🎓 👩🏿‍🎓 🧑🏻‍🏫 🧑🏼‍🏫 🧑🏽‍🏫 🧑🏾‍🏫 🧑🏿‍🏫 👨🏻‍🏫 👨🏼‍🏫 👨🏽‍🏫 👨🏾‍🏫 👨🏿‍🏫 👩🏻‍🏫 👩🏼‍🏫 👩🏽‍🏫 👩🏾‍🏫 👩🏿‍🏫 🧑🏻‍⚖️ 🧑🏼‍⚖️ 🧑🏽‍⚖️ 🧑🏾‍⚖️ 🧑🏿‍⚖️ 👨🏻‍⚖️ 👨🏼‍⚖️ 👨🏽‍⚖️ 👨🏾‍⚖️ 👨🏿‍⚖️ 👩🏻‍⚖️ 👩🏼‍⚖️ 👩🏽‍⚖️ 👩🏾‍⚖️ 👩🏿‍⚖️ 🧑🏻‍🌾 🧑🏼‍🌾 🧑🏽‍🌾 🧑🏾‍🌾 🧑🏿‍🌾 👨🏻‍🌾 👨🏼‍🌾 👨🏽‍🌾 👨🏾‍🌾 👨🏿‍🌾 👩🏻‍🌾 👩🏼‍🌾 👩🏽‍🌾 👩🏾‍🌾 👩🏿‍🌾 🧑🏻‍🍳 🧑🏼‍🍳 🧑🏽‍🍳 🧑🏾‍🍳 🧑🏿‍🍳 👨🏻‍🍳 👨🏼‍🍳 👨🏽‍🍳 👨🏾‍🍳 👨🏿‍🍳 👩🏻‍🍳 👩🏼‍🍳 👩🏽‍🍳 👩🏾‍🍳 👩🏿‍🍳 🧑🏻‍🔧 🧑🏼‍🔧 🧑🏽‍🔧 🧑🏾‍🔧 🧑🏿‍🔧 👨🏻‍🔧 👨🏼‍🔧 👨🏽‍🔧 👨🏾‍🔧 👨🏿‍🔧 👩🏻‍🔧 👩🏼‍🔧 👩🏽‍🔧 👩🏾‍🔧 👩🏿‍🔧 🧑🏻‍🏭 🧑🏼‍🏭 🧑🏽‍🏭 🧑🏾‍🏭 🧑🏿‍🏭 👨🏻‍🏭 👨🏼‍🏭 👨🏽‍🏭 👨🏾‍🏭 👨🏿‍🏭 👩🏻‍🏭 👩🏼‍🏭 👩🏽‍🏭 👩🏾‍🏭 👩🏿‍🏭 🧑🏻‍💼 🧑🏼‍💼 🧑🏽‍💼 🧑🏾‍💼 🧑🏿‍💼 👨🏻‍💼 👨🏼‍💼 👨🏽‍💼 👨🏾‍💼 👨🏿‍💼 👩🏻‍💼 👩🏼‍💼 👩🏽‍💼 👩🏾‍💼 👩🏿‍💼 🧑🏻‍🔬 🧑🏼‍🔬 🧑🏽‍🔬 🧑🏾‍🔬 🧑🏿‍🔬 👨🏻‍🔬 👨🏼‍🔬 👨🏽‍🔬 👨🏾‍🔬 👨🏿‍🔬 👩🏻‍🔬 👩🏼‍🔬 👩🏽‍🔬 👩🏾‍🔬 👩🏿‍🔬 🧑🏻‍💻 🧑🏼‍💻 🧑🏽‍💻 🧑🏾‍💻 🧑🏿‍💻 👨🏻‍💻 👨🏼‍💻 👨🏽‍💻 👨🏾‍💻 👨🏿‍💻 👩🏻‍💻 👩🏼‍💻 👩🏽‍💻 👩🏾‍💻 👩🏿‍💻 🧑🏻‍🎤 🧑🏼‍🎤 🧑🏽‍🎤 🧑🏾‍🎤 🧑🏿‍🎤 👨🏻‍🎤 👨🏼‍🎤 👨🏽‍🎤 👨🏾‍🎤 👨🏿‍🎤 👩🏻‍🎤 👩🏼‍🎤 👩🏽‍🎤 👩🏾‍🎤 👩🏿‍🎤 🧑🏻‍🎨 🧑🏼‍🎨 🧑🏽‍🎨 🧑🏾‍🎨 🧑🏿‍🎨 👨🏻‍🎨 👨🏼‍🎨 👨🏽‍🎨 👨🏾‍🎨 👨🏿‍🎨 👩🏻‍🎨 👩🏼‍🎨 👩🏽‍🎨 👩🏾‍🎨 👩🏿‍🎨 🧑🏻‍✈️ 🧑🏼‍✈️ 🧑🏽‍✈️ 🧑🏾‍✈️ 🧑🏿‍✈️ 👨🏻‍✈️ 👨🏼‍✈️ 👨🏽‍✈️ 👨🏾‍✈️ 👨🏿‍✈️ 👩🏻‍✈️ 👩🏼‍✈️ 👩🏽‍✈️ 👩🏾‍✈️ 👩🏿‍✈️ 🧑🏻‍🚀 🧑🏼‍🚀 🧑🏽‍🚀 🧑🏾‍🚀 🧑🏿‍🚀 👨🏻‍🚀 👨🏼‍🚀 👨🏽‍🚀 👨🏾‍🚀 👨🏿‍🚀 👩🏻‍🚀 👩🏼‍🚀 👩🏽‍🚀 👩🏾‍🚀 👩🏿‍🚀 🧑🏻‍🚒 🧑🏼‍🚒 🧑🏽‍🚒 🧑🏾‍🚒 🧑🏿‍🚒 👨🏻‍🚒 👨🏼‍🚒 👨🏽‍🚒 👨🏾‍🚒 👨🏿‍🚒 👩🏻‍🚒 👩🏼‍🚒 👩🏽‍🚒 👩🏾‍🚒 👩🏿‍🚒 👮🏻 👮🏼 👮🏽 👮🏾 👮🏿 👮🏻‍♂️ 👮🏼‍♂️ 👮🏽‍♂️ 👮🏾‍♂️ 👮🏿‍♂️ 👮🏻‍♀️ 👮🏼‍♀️ 👮🏽‍♀️ 👮🏾‍♀️ 👮🏿‍♀️ 🕵🏻 🕵🏼 🕵🏽 🕵🏾 🕵🏿 🕵🏻‍♂️ 🕵🏼‍♂️ 🕵🏽‍♂️ 🕵🏾‍♂️ 🕵🏿‍♂️ 🕵🏻‍♀️ 🕵🏼‍♀️ 🕵🏽‍♀️ 🕵🏾‍♀️ 🕵🏿‍♀️ 💂🏻 💂🏼 💂🏽 💂🏾 💂🏿 💂🏻‍♂️ 💂🏼‍♂️ 💂🏽‍♂️ 💂🏾‍♂️ 💂🏿‍♂️ 💂🏻‍♀️ 💂🏼‍♀️ 💂🏽‍♀️ 💂🏾‍♀️ 💂🏿‍♀️ 🥷🏻 🥷🏼 🥷🏽 🥷🏾 🥷🏿 👷🏻 👷🏼 👷🏽 👷🏾 👷🏿 👷🏻‍♂️ 👷🏼‍♂️ 👷🏽‍♂️ 👷🏾‍♂️ 👷🏿‍♂️ 👷🏻‍♀️ 👷🏼‍♀️ 👷🏽‍♀️ 👷🏾‍♀️ 👷🏿‍♀️ 🫅🏻 🫅🏼 🫅🏽 🫅🏾 🫅🏿 🤴🏻 🤴🏼 🤴🏽 🤴🏾 🤴🏿 👸🏻 👸🏼 👸🏽 👸🏾 👸🏿 👳🏻 👳🏼 👳🏽 👳🏾 👳🏿 👳🏻‍♂️ 👳🏼‍♂️ 👳🏽‍♂️ 👳🏾‍♂️ 👳🏿‍♂️ 👳🏻‍♀️ 👳🏼‍♀️ 👳🏽‍♀️ 👳🏾‍♀️ 👳🏿‍♀️ 👲🏻 👲🏼 👲🏽 👲🏾 👲🏿 🧕🏻 🧕🏼 🧕🏽 🧕🏾 🧕🏿 🤵🏻 🤵🏼 🤵🏽 🤵🏾 🤵🏿 🤵🏻‍♂️ 🤵🏼‍♂️ 🤵🏽‍♂️ 🤵🏾‍♂️ 🤵🏿‍♂️ 🤵🏻‍♀️ 🤵🏼‍♀️ 🤵🏽‍♀️ 🤵🏾‍♀️ 🤵🏿‍♀️ 👰🏻 👰🏼 👰🏽 👰🏾 👰🏿 👰🏻‍♂️ 👰🏼‍♂️ 👰🏽‍♂️ 👰🏾‍♂️ 👰🏿‍♂️ 👰🏻‍♀️ 👰🏼‍♀️ 👰🏽‍♀️ 👰🏾‍♀️ 👰🏿‍♀️ 🤰🏻 🤰🏼 🤰🏽 🤰🏾 🤰🏿 🫃🏻 🫃🏼 🫃🏽 🫃🏾 🫃🏿 🫄🏻 🫄🏼 🫄🏽 🫄🏾 🫄🏿 🤱🏻 🤱🏼 🤱🏽 🤱🏾 🤱🏿 👩🏻‍🍼 👩🏼‍🍼 👩🏽‍🍼 👩🏾‍🍼 👩🏿‍🍼 👨🏻‍🍼 👨🏼‍🍼 👨🏽‍🍼 👨🏾‍🍼 👨🏿‍🍼 🧑🏻‍🍼 🧑🏼‍🍼 🧑🏽‍🍼 🧑🏾‍🍼 🧑🏿‍🍼 👼🏻 👼🏼 👼🏽 👼🏾 👼🏿 🎅🏻 🎅🏼 🎅🏽 🎅🏾 🎅🏿 🤶🏻 🤶🏼 🤶🏽 🤶🏾 🤶🏿 🧑🏻‍🎄 🧑🏼‍🎄 🧑🏽‍🎄 🧑🏾‍🎄 🧑🏿‍🎄 🦸🏻 🦸🏼 🦸🏽 🦸🏾 🦸🏿 🦸🏻‍♂️ 🦸🏼‍♂️ 🦸🏽‍♂️ 🦸🏾‍♂️ 🦸🏿‍♂️ 🦸🏻‍♀️ 🦸🏼‍♀️ 🦸🏽‍♀️ 🦸🏾‍♀️ 🦸🏿‍♀️ 🦹🏻 🦹🏼 🦹🏽 🦹🏾 🦹🏿 🦹🏻‍♂️ 🦹🏼‍♂️ 🦹🏽‍♂️ 🦹🏾‍♂️ 🦹🏿‍♂️ 🦹🏻‍♀️ 🦹🏼‍♀️ 🦹🏽‍♀️ 🦹🏾‍♀️ 🦹🏿‍♀️ 🧙🏻 🧙🏼 🧙🏽 🧙🏾 🧙🏿 🧙🏻‍♂️ 🧙🏼‍♂️ 🧙🏽‍♂️ 🧙🏾‍♂️ 🧙🏿‍♂️ 🧙🏻‍♀️ 🧙🏼‍♀️ 🧙🏽‍♀️ 🧙🏾‍♀️ 🧙🏿‍♀️ 🧚🏻 🧚🏼 🧚🏽 🧚🏾 🧚🏿 🧚🏻‍♂️ 🧚🏼‍♂️ 🧚🏽‍♂️ 🧚🏾‍♂️ 🧚🏿‍♂️ 🧚🏻‍♀️ 🧚🏼‍♀️ 🧚🏽‍♀️ 🧚🏾‍♀️ 🧚🏿‍♀️ 🧛🏻 🧛🏼 🧛🏽 🧛🏾 🧛🏿 🧛🏻‍♂️ 🧛🏼‍♂️ 🧛🏽‍♂️ 🧛🏾‍♂️ 🧛🏿‍♂️ 🧛🏻‍♀️ 🧛🏼‍♀️ 🧛🏽‍♀️ 🧛🏾‍♀️ 🧛🏿‍♀️ 🧜🏻 🧜🏼 🧜🏽 🧜🏾 🧜🏿 🧜🏻‍♂️ 🧜🏼‍♂️ 🧜🏽‍♂️ 🧜🏾‍♂️ 🧜🏿‍♂️ 🧜🏻‍♀️ 🧜🏼‍♀️ 🧜🏽‍♀️ 🧜🏾‍♀️ 🧜🏿‍♀️ 🧝🏻 🧝🏼 🧝🏽 🧝🏾 🧝🏿 🧝🏻‍♂️ 🧝🏼‍♂️ 🧝🏽‍♂️ 🧝🏾‍♂️ 🧝🏿‍♂️ 🧝🏻‍♀️ 🧝🏼‍♀️ 🧝🏽‍♀️ 🧝🏾‍♀️ 🧝🏿‍♀️ 💆🏻 💆🏼 💆🏽 💆🏾 💆🏿 💆🏻‍♂️ 💆🏼‍♂️ 💆🏽‍♂️ 💆🏾‍♂️ 💆🏿‍♂️ 💆🏻‍♀️ 💆🏼‍♀️ 💆🏽‍♀️ 💆🏾‍♀️ 💆🏿‍♀️ 💇🏻 💇🏼 💇🏽 💇🏾 💇🏿 💇🏻‍♂️ 💇🏼‍♂️ 💇🏽‍♂️ 💇🏾‍♂️ 💇🏿‍♂️ 💇🏻‍♀️ 💇🏼‍♀️ 💇🏽‍♀️ 💇🏾‍♀️ 💇🏿‍♀️ 🚶🏻 🚶🏼 🚶🏽 🚶🏾 🚶🏿 🚶🏻‍♂️ 🚶🏼‍♂️ 🚶🏽‍♂️ 🚶🏾‍♂️ 🚶🏿‍♂️ 🚶🏻‍♀️ 🚶🏼‍♀️ 🚶🏽‍♀️ 🚶🏾‍♀️ 🚶🏿‍♀️ 🚶🏻‍➡️ 🚶🏼‍➡️ 🚶🏽‍➡️ 🚶🏾‍➡️ 🚶🏿‍➡️ 🚶🏻‍♀️‍➡️ 🚶🏼‍♀️‍➡️ 🚶🏽‍♀️‍➡️ 🚶🏾‍♀️‍➡️ 🚶🏿‍♀️‍➡️""",
+        """🚶🏻‍♂️‍➡️ 🚶🏼‍♂️‍➡️ 🚶🏽‍♂️‍➡️ 🚶🏾‍♂️‍➡️ 🚶🏿‍♂️‍➡️ 🧍🏻 🧍🏼 🧍🏽 🧍🏾 🧍🏿 🧍🏻‍♂️ 🧍🏼‍♂️ 🧍🏽‍♂️ 🧍🏾‍♂️ 🧍🏿‍♂️ 🧍🏻‍♀️ 🧍🏼‍♀️ 🧍🏽‍♀️ 🧍🏾‍♀️ 🧍🏿‍♀️ 🧎🏻 🧎🏼 🧎🏽 🧎🏾 🧎🏿 🧎🏻‍♂️ 🧎🏼‍♂️ 🧎🏽‍♂️ 🧎🏾‍♂️ 🧎🏿‍♂️ 🧎🏻‍♀️ 🧎🏼‍♀️ 🧎🏽‍♀️ 🧎🏾‍♀️ 🧎🏿‍♀️ 🧎🏻‍➡️ 🧎🏼‍➡️ 🧎🏽‍➡️ 🧎🏾‍➡️ 🧎🏿‍➡️ 🧎🏻‍♀️‍➡️ 🧎🏼‍♀️‍➡️ 🧎🏽‍♀️‍➡️ 🧎🏾‍♀️‍➡️ 🧎🏿‍♀️‍➡️ 🧎🏻‍♂️‍➡️ 🧎🏼‍♂️‍➡️ 🧎🏽‍♂️‍➡️ 🧎🏾‍♂️‍➡️ 🧎🏿‍♂️‍➡️ 🧑🏻‍🦯 🧑🏼‍🦯 🧑🏽‍🦯 🧑🏾‍🦯 🧑🏿‍🦯 🧑🏻‍🦯‍➡️ 🧑🏼‍🦯‍➡️ 🧑🏽‍🦯‍➡️ 🧑🏾‍🦯‍➡️ 🧑🏿‍🦯‍➡️ 👨🏻‍🦯 👨🏼‍🦯 👨🏽‍🦯 👨🏾‍🦯 👨🏿‍🦯 👨🏻‍🦯‍➡️ 👨🏼‍🦯‍➡️ 👨🏽‍🦯‍➡️ 👨🏾‍🦯‍➡️ 👨🏿‍🦯‍➡️ 👩🏻‍🦯 👩🏼‍🦯 👩🏽‍🦯 👩🏾‍🦯 👩🏿‍🦯 👩🏻‍🦯‍➡️ 👩🏼‍🦯‍➡️ 👩🏽‍🦯‍➡️ 👩🏾‍🦯‍➡️ 👩🏿‍🦯‍➡️ 🧑🏻‍🦼 🧑🏼‍🦼 🧑🏽‍🦼 🧑🏾‍🦼 🧑🏿‍🦼 🧑🏻‍🦼‍➡️ 🧑🏼‍🦼‍➡️ 🧑🏽‍🦼‍➡️ 🧑🏾‍🦼‍➡️ 🧑🏿‍🦼‍➡️ 👨🏻‍🦼 👨🏼‍🦼 👨🏽‍🦼 👨🏾‍🦼 👨🏿‍🦼 👨🏻‍🦼‍➡️ 👨🏼‍🦼‍➡️ 👨🏽‍🦼‍➡️ 👨🏾‍🦼‍➡️ 👨🏿‍🦼‍➡️ 👩🏻‍🦼 👩🏼‍🦼 👩🏽‍🦼 👩🏾‍🦼 👩🏿‍🦼 👩🏻‍🦼‍➡️ 👩🏼‍🦼‍➡️ 👩🏽‍🦼‍➡️ 👩🏾‍🦼‍➡️ 👩🏿‍🦼‍➡️ 🧑🏻‍🦽 🧑🏼‍🦽 🧑🏽‍🦽 🧑🏾‍🦽 🧑🏿‍🦽 🧑🏻‍🦽‍➡️ 🧑🏼‍🦽‍➡️ 🧑🏽‍🦽‍➡️ 🧑🏾‍🦽‍➡️ 🧑🏿‍🦽‍➡️ 👨🏻‍🦽 👨🏼‍🦽 👨🏽‍🦽 👨🏾‍🦽 👨🏿‍🦽 👨🏻‍🦽‍➡️ 👨🏼‍🦽‍➡️ 👨🏽‍🦽‍➡️ 👨🏾‍🦽‍➡️ 👨🏿‍🦽‍➡️ 👩🏻‍🦽 👩🏼‍🦽 👩🏽‍🦽 👩🏾‍🦽 👩🏿‍🦽 👩🏻‍🦽‍➡️ 👩🏼‍🦽‍➡️ 👩🏽‍🦽‍➡️ 👩🏾‍🦽‍➡️ 👩🏿‍🦽‍➡️ 🏃🏻 🏃🏼 🏃🏽 🏃🏾 🏃🏿 🏃🏻‍♂️ 🏃🏼‍♂️ 🏃🏽‍♂️ 🏃🏾‍♂️ 🏃🏿‍♂️ 🏃🏻‍♀️ 🏃🏼‍♀️ 🏃🏽‍♀️ 🏃🏾‍♀️ 🏃🏿‍♀️ 🏃🏻‍➡️ 🏃🏼‍➡️ 🏃🏽‍➡️ 🏃🏾‍➡️ 🏃🏿‍➡️ 🏃🏻‍♀️‍➡️ 🏃🏼‍♀️‍➡️ 🏃🏽‍♀️‍➡️ 🏃🏾‍♀️‍➡️ 🏃🏿‍♀️‍➡️ 🏃🏻‍♂️‍➡️ 🏃🏼‍♂️‍➡️ 🏃🏽‍♂️‍➡️ 🏃🏾‍♂️‍➡️ 🏃🏿‍♂️‍➡️ 🧑🏻‍🩰 🧑🏼‍🩰 🧑🏽‍🩰 🧑🏾‍🩰 🧑🏿‍🩰 💃🏻 💃🏼 💃🏽 💃🏾 💃🏿 🕺🏻 🕺🏼 🕺🏽 🕺🏾 🕺🏿 🕴🏻 🕴🏼 🕴🏽 🕴🏾 🕴🏿 👯🏻 👯🏼 👯🏽 👯🏾 👯🏿 👯🏻‍♂️ 👯🏼‍♂️ 👯🏽‍♂️ 👯🏾‍♂️ 👯🏿‍♂️ 👯🏻‍♀️ 👯🏼‍♀️ 👯🏽‍♀️ 👯🏾‍♀️ 👯🏿‍♀️ 🧑🏻‍🐰‍🧑🏼 🧑🏻‍🐰‍🧑🏽 🧑🏻‍🐰‍🧑🏾 🧑🏻‍🐰‍🧑🏿 🧑🏼‍🐰‍🧑🏻 🧑🏼‍🐰‍🧑🏽 🧑🏼‍🐰‍🧑🏾 🧑🏼‍🐰‍🧑🏿 🧑🏽‍🐰‍🧑🏻 🧑🏽‍🐰‍🧑🏼 🧑🏽‍🐰‍🧑🏾 🧑🏽‍🐰‍🧑🏿 🧑🏾‍🐰‍🧑🏻 🧑🏾‍🐰‍🧑🏼 🧑🏾‍🐰‍🧑🏽 🧑🏾‍🐰‍🧑🏿 🧑🏿‍🐰‍🧑🏻 🧑🏿‍🐰‍🧑🏼 🧑🏿‍🐰‍🧑🏽 🧑🏿‍🐰‍🧑🏾 👨🏻‍🐰‍👨🏼 👨🏻‍🐰‍👨🏽 👨🏻‍🐰‍👨🏾 👨🏻‍🐰‍👨🏿 👨🏼‍🐰‍👨🏻 👨🏼‍🐰‍👨🏽 👨🏼‍🐰‍👨🏾 👨🏼‍🐰‍👨🏿 👨🏽‍🐰‍👨🏻 👨🏽‍🐰‍👨🏼 👨🏽‍🐰‍👨🏾 👨🏽‍🐰‍👨🏿 👨🏾‍🐰‍👨🏻 👨🏾‍🐰‍👨🏼 👨🏾‍🐰‍👨🏽 👨🏾‍🐰‍👨🏿 👨🏿‍🐰‍👨🏻 👨🏿‍🐰‍👨🏼 👨🏿‍🐰‍👨🏽 👨🏿‍🐰‍👨🏾 👩🏻‍🐰‍👩🏼 👩🏻‍🐰‍👩🏽 👩🏻‍🐰‍👩🏾 👩🏻‍🐰‍👩🏿 👩🏼‍🐰‍👩🏻 👩🏼‍🐰‍👩🏽 👩🏼‍🐰‍👩🏾 👩🏼‍🐰‍👩🏿 👩🏽‍🐰‍👩🏻 👩🏽‍🐰‍👩🏼 👩🏽‍🐰‍👩🏾 👩🏽‍🐰‍👩🏿 👩🏾‍🐰‍👩🏻 👩🏾‍🐰‍👩🏼 👩🏾‍🐰‍👩🏽 👩🏾‍🐰‍👩🏿 👩🏿‍🐰‍👩🏻 👩🏿‍🐰‍👩🏼 👩🏿‍🐰‍👩🏽 👩🏿‍🐰‍👩🏾 🧖🏻 🧖🏼 🧖🏽 🧖🏾 🧖🏿 🧖🏻‍♂️ 🧖🏼‍♂️ 🧖🏽‍♂️ 🧖🏾‍♂️ 🧖🏿‍♂️ 🧖🏻‍♀️ 🧖🏼‍♀️ 🧖🏽‍♀️ 🧖🏾‍♀️ 🧖🏿‍♀️ 🧗🏻 🧗🏼 🧗🏽 🧗🏾 🧗🏿 🧗🏻‍♂️ 🧗🏼‍♂️ 🧗🏽‍♂️ 🧗🏾‍♂️ 🧗🏿‍♂️ 🧗🏻‍♀️ 🧗🏼‍♀️ 🧗🏽‍♀️ 🧗🏾‍♀️ 🧗🏿‍♀️ 🏇🏻 🏇🏼 🏇🏽 🏇🏾 🏇🏿 🏂🏻 🏂🏼 🏂🏽 🏂🏾 🏂🏿 🏌🏻 🏌🏼 🏌🏽 🏌🏾 🏌🏿 🏌🏻‍♂️ 🏌🏼‍♂️ 🏌🏽‍♂️ 🏌🏾‍♂️ 🏌🏿‍♂️ 🏌🏻‍♀️ 🏌🏼‍♀️ 🏌🏽‍♀️ 🏌🏾‍♀️ 🏌🏿‍♀️ 🏄🏻 🏄🏼 🏄🏽 🏄🏾 🏄🏿 🏄🏻‍♂️ 🏄🏼‍♂️ 🏄🏽‍♂️ 🏄🏾‍♂️ 🏄🏿‍♂️ 🏄🏻‍♀️ 🏄🏼‍♀️ 🏄🏽‍♀️ 🏄🏾‍♀️ 🏄🏿‍♀️ 🚣🏻 🚣🏼 🚣🏽 🚣🏾 🚣🏿 🚣🏻‍♂️ 🚣🏼‍♂️ 🚣🏽‍♂️ 🚣🏾‍♂️ 🚣🏿‍♂️ 🚣🏻‍♀️ 🚣🏼‍♀️ 🚣🏽‍♀️ 🚣🏾‍♀️ 🚣🏿‍♀️ 🏊🏻 🏊🏼 🏊🏽 🏊🏾 🏊🏿 🏊🏻‍♂️ 🏊🏼‍♂️ 🏊🏽‍♂️ 🏊🏾‍♂️ 🏊🏿‍♂️ 🏊🏻‍♀️ 🏊🏼‍♀️ 🏊🏽‍♀️ 🏊🏾‍♀️ 🏊🏿‍♀️ ⛹🏻 ⛹🏼 ⛹🏽 ⛹🏾 ⛹🏿 ⛹🏻‍♂️ ⛹🏼‍♂️ ⛹🏽‍♂️ ⛹🏾‍♂️ ⛹🏿‍♂️ ⛹🏻‍♀️ ⛹🏼‍♀️ ⛹🏽‍♀️ ⛹🏾‍♀️ ⛹🏿‍♀️ 🏋🏻 🏋🏼 🏋🏽 🏋🏾 🏋🏿 🏋🏻‍♂️ 🏋🏼‍♂️ 🏋🏽‍♂️ 🏋🏾‍♂️ 🏋🏿‍♂️ 🏋🏻‍♀️ 🏋🏼‍♀️ 🏋🏽‍♀️ 🏋🏾‍♀️ 🏋🏿‍♀️ 🚴🏻 🚴🏼 🚴🏽 🚴🏾 🚴🏿 🚴🏻‍♂️ 🚴🏼‍♂️ 🚴🏽‍♂️ 🚴🏾‍♂️ 🚴🏿‍♂️ 🚴🏻‍♀️ 🚴🏼‍♀️ 🚴🏽‍♀️ 🚴🏾‍♀️ 🚴🏿‍♀️ 🚵🏻 🚵🏼 🚵🏽 🚵🏾 🚵🏿 🚵🏻‍♂️ 🚵🏼‍♂️ 🚵🏽‍♂️ 🚵🏾‍♂️ 🚵🏿‍♂️ 🚵🏻‍♀️ 🚵🏼‍♀️ 🚵🏽‍♀️ 🚵🏾‍♀️ 🚵🏿‍♀️ 🤸🏻 🤸🏼 🤸🏽 🤸🏾 🤸🏿 🤸🏻‍♂️ 🤸🏼‍♂️ 🤸🏽‍♂️ 🤸🏾‍♂️ 🤸🏿‍♂️ 🤸🏻‍♀️ 🤸🏼‍♀️ 🤸🏽‍♀️ 🤸🏾‍♀️ 🤸🏿‍♀️ 🤼🏻 🤼🏼 🤼🏽 🤼🏾 🤼🏿 🤼🏻‍♂️ 🤼🏼‍♂️ 🤼🏽‍♂️ 🤼🏾‍♂️ 🤼🏿‍♂️ 🤼🏻‍♀️ 🤼🏼‍♀️ 🤼🏽‍♀️ 🤼🏾‍♀️ 🤼🏿‍♀️ 🧑🏻‍🫯‍🧑🏼 🧑🏻‍🫯‍🧑🏽 🧑🏻‍🫯‍🧑🏾 🧑🏻‍🫯‍🧑🏿 🧑🏼‍🫯‍🧑🏻 🧑🏼‍🫯‍🧑🏽 🧑🏼‍🫯‍🧑🏾 🧑🏼‍🫯‍🧑🏿 🧑🏽‍🫯‍🧑🏻 🧑🏽‍🫯‍🧑🏼 🧑🏽‍🫯‍🧑🏾 🧑🏽‍🫯‍🧑🏿 🧑🏾‍🫯‍🧑🏻 🧑🏾‍🫯‍🧑🏼 🧑🏾‍🫯‍🧑🏽 🧑🏾‍🫯‍🧑🏿 🧑🏿‍🫯‍🧑🏻 🧑🏿‍🫯‍🧑🏼 🧑🏿‍🫯‍🧑🏽 🧑🏿‍🫯‍🧑🏾 👨🏻‍🫯‍👨🏼 👨🏻‍🫯‍👨🏽 👨🏻‍🫯‍👨🏾 👨🏻‍🫯‍👨🏿 👨🏼‍🫯‍👨🏻 👨🏼‍🫯‍👨🏽 👨🏼‍🫯‍👨🏾 👨🏼‍🫯‍👨🏿 👨🏽‍🫯‍👨🏻 👨🏽‍🫯‍👨🏼 👨🏽‍🫯‍👨🏾 👨🏽‍🫯‍👨🏿 👨🏾‍🫯‍👨🏻 👨🏾‍🫯‍👨🏼 👨🏾‍🫯‍👨🏽 👨🏾‍🫯‍👨🏿 👨🏿‍🫯‍👨🏻 👨🏿‍🫯‍👨🏼 👨🏿‍🫯‍👨🏽 👨🏿‍🫯‍👨🏾 👩🏻‍🫯‍👩🏼 👩🏻‍🫯‍👩🏽 👩🏻‍🫯‍👩🏾 👩🏻‍🫯‍👩🏿 👩🏼‍🫯‍👩🏻 👩🏼‍🫯‍👩🏽 👩🏼‍🫯‍👩🏾 👩🏼‍🫯‍👩🏿 👩🏽‍🫯‍👩🏻 👩🏽‍🫯‍👩🏼 👩🏽‍🫯‍👩🏾 👩🏽‍🫯‍👩🏿 👩🏾‍🫯‍👩🏻 👩🏾‍🫯‍👩🏼 👩🏾‍🫯‍👩🏽 👩🏾‍🫯‍👩🏿 👩🏿‍🫯‍👩🏻 👩🏿‍🫯‍👩🏼 👩🏿‍🫯‍👩🏽 👩🏿‍🫯‍👩🏾 🤽🏻 🤽🏼 🤽🏽 🤽🏾 🤽🏿 🤽🏻‍♂️ 🤽🏼‍♂️ 🤽🏽‍♂️ 🤽🏾‍♂️ 🤽🏿‍♂️ 🤽🏻‍♀️""",
+        """🤽🏼‍♀️ 🤽🏽‍♀️ 🤽🏾‍♀️ 🤽🏿‍♀️ 🤾🏻 🤾🏼 🤾🏽 🤾🏾 🤾🏿 🤾🏻‍♂️ 🤾🏼‍♂️ 🤾🏽‍♂️ 🤾🏾‍♂️ 🤾🏿‍♂️ 🤾🏻‍♀️ 🤾🏼‍♀️ 🤾🏽‍♀️ 🤾🏾‍♀️ 🤾🏿‍♀️ 🤹🏻 🤹🏼 🤹🏽 🤹🏾 🤹🏿 🤹🏻‍♂️ 🤹🏼‍♂️ 🤹🏽‍♂️ 🤹🏾‍♂️ 🤹🏿‍♂️ 🤹🏻‍♀️ 🤹🏼‍♀️ 🤹🏽‍♀️ 🤹🏾‍♀️ 🤹🏿‍♀️ 🧘🏻 🧘🏼 🧘🏽 🧘🏾 🧘🏿 🧘🏻‍♂️ 🧘🏼‍♂️ 🧘🏽‍♂️ 🧘🏾‍♂️ 🧘🏿‍♂️ 🧘🏻‍♀️ 🧘🏼‍♀️ 🧘🏽‍♀️ 🧘🏾‍♀️ 🧘🏿‍♀️ 🛀🏻 🛀🏼 🛀🏽 🛀🏾 🛀🏿 🛌🏻 🛌🏼 🛌🏽 🛌🏾 🛌🏿 🧑🏻‍🤝‍🧑🏻 🧑🏻‍🤝‍🧑🏼 🧑🏻‍🤝‍🧑🏽 🧑🏻‍🤝‍🧑🏾 🧑🏻‍🤝‍🧑🏿 🧑🏼‍🤝‍🧑🏻 🧑🏼‍🤝‍🧑🏼 🧑🏼‍🤝‍🧑🏽 🧑🏼‍🤝‍🧑🏾 🧑🏼‍🤝‍🧑🏿 🧑🏽‍🤝‍🧑🏻 🧑🏽‍🤝‍🧑🏼 🧑🏽‍🤝‍🧑🏽 🧑🏽‍🤝‍🧑🏾 🧑🏽‍🤝‍🧑🏿 🧑🏾‍🤝‍🧑🏻 🧑🏾‍🤝‍🧑🏼 🧑🏾‍🤝‍🧑🏽 🧑🏾‍🤝‍🧑🏾 🧑🏾‍🤝‍🧑🏿 🧑🏿‍🤝‍🧑🏻 🧑🏿‍🤝‍🧑🏼 🧑🏿‍🤝‍🧑🏽 🧑🏿‍🤝‍🧑🏾 🧑🏿‍🤝‍🧑🏿 👭🏻 👩🏻‍🤝‍👩🏼 👩🏻‍🤝‍👩🏽 👩🏻‍🤝‍👩🏾 👩🏻‍🤝‍👩🏿 👩🏼‍🤝‍👩🏻 👭🏼 👩🏼‍🤝‍👩🏽 👩🏼‍🤝‍👩🏾 👩🏼‍🤝‍👩🏿 👩🏽‍🤝‍👩🏻 👩🏽‍🤝‍👩🏼 👭🏽 👩🏽‍🤝‍👩🏾 👩🏽‍🤝‍👩🏿 👩🏾‍🤝‍👩🏻 👩🏾‍🤝‍👩🏼 👩🏾‍🤝‍👩🏽 👭🏾 👩🏾‍🤝‍👩🏿 👩🏿‍🤝‍👩🏻 👩🏿‍🤝‍👩🏼 👩🏿‍🤝‍👩🏽 👩🏿‍🤝‍👩🏾 👭🏿 👫🏻 👩🏻‍🤝‍👨🏼 👩🏻‍🤝‍👨🏽 👩🏻‍🤝‍👨🏾 👩🏻‍🤝‍👨🏿 👩🏼‍🤝‍👨🏻 👫🏼 👩🏼‍🤝‍👨🏽 👩🏼‍🤝‍👨🏾 👩🏼‍🤝‍👨🏿 👩🏽‍🤝‍👨🏻 👩🏽‍🤝‍👨🏼 👫🏽 👩🏽‍🤝‍👨🏾 👩🏽‍🤝‍👨🏿 👩🏾‍🤝‍👨🏻 👩🏾‍🤝‍👨🏼 👩🏾‍🤝‍👨🏽 👫🏾 👩🏾‍🤝‍👨🏿 👩🏿‍🤝‍👨🏻 👩🏿‍🤝‍👨🏼 👩🏿‍🤝‍👨🏽 👩🏿‍🤝‍👨🏾 👫🏿 👬🏻 👨🏻‍🤝‍👨🏼 👨🏻‍🤝‍👨🏽 👨🏻‍🤝‍👨🏾 👨🏻‍🤝‍👨🏿 👨🏼‍🤝‍👨🏻 👬🏼 👨🏼‍🤝‍👨🏽 👨🏼‍🤝‍👨🏾 👨🏼‍🤝‍👨🏿 👨🏽‍🤝‍👨🏻 👨🏽‍🤝‍👨🏼 👬🏽 👨🏽‍🤝‍👨🏾 👨🏽‍🤝‍👨🏿 👨🏾‍🤝‍👨🏻 👨🏾‍🤝‍👨🏼 👨🏾‍🤝‍👨🏽 👬🏾 👨🏾‍🤝‍👨🏿 👨🏿‍🤝‍👨🏻 👨🏿‍🤝‍👨🏼 👨🏿‍🤝‍👨🏽 👨🏿‍🤝‍👨🏾 👬🏿 💏🏻 💏🏼 💏🏽 💏🏾 💏🏿 🧑🏻‍❤️‍💋‍🧑🏼 🧑🏻‍❤️‍💋‍🧑🏽 🧑🏻‍❤️‍💋‍🧑🏾 🧑🏻‍❤️‍💋‍🧑🏿 🧑🏼‍❤️‍💋‍🧑🏻 🧑🏼‍❤️‍💋‍🧑🏽 🧑🏼‍❤️‍💋‍🧑🏾 🧑🏼‍❤️‍💋‍🧑🏿 🧑🏽‍❤️‍💋‍🧑🏻 🧑🏽‍❤️‍💋‍🧑🏼 🧑🏽‍❤️‍💋‍🧑🏾 🧑🏽‍❤️‍💋‍🧑🏿 🧑🏾‍❤️‍💋‍🧑🏻 🧑🏾‍❤️‍💋‍🧑🏼 🧑🏾‍❤️‍💋‍🧑🏽 🧑🏾‍❤️‍💋‍🧑🏿 🧑🏿‍❤️‍💋‍🧑🏻 🧑🏿‍❤️‍💋‍🧑🏼 🧑🏿‍❤️‍💋‍🧑🏽 🧑🏿‍❤️‍💋‍🧑🏾 👩🏻‍❤️‍💋‍👨🏻 👩🏻‍❤️‍💋‍👨🏼 👩🏻‍❤️‍💋‍👨🏽 👩🏻‍❤️‍💋‍👨🏾 👩🏻‍❤️‍💋‍👨🏿 👩🏼‍❤️‍💋‍👨🏻 👩🏼‍❤️‍💋‍👨🏼 👩🏼‍❤️‍💋‍👨🏽 👩🏼‍❤️‍💋‍👨🏾 👩🏼‍❤️‍💋‍👨🏿 👩🏽‍❤️‍💋‍👨🏻 👩🏽‍❤️‍💋‍👨🏼 👩🏽‍❤️‍💋‍👨🏽 👩🏽‍❤️‍💋‍👨🏾 👩🏽‍❤️‍💋‍👨🏿 👩🏾‍❤️‍💋‍👨🏻 👩🏾‍❤️‍💋‍👨🏼 👩🏾‍❤️‍💋‍👨🏽 👩🏾‍❤️‍💋‍👨🏾 👩🏾‍❤️‍💋‍👨🏿 👩🏿‍❤️‍💋‍👨🏻 👩🏿‍❤️‍💋‍👨🏼 👩🏿‍❤️‍💋‍👨🏽 👩🏿‍❤️‍💋‍👨🏾 👩🏿‍❤️‍💋‍👨🏿 👨🏻‍❤️‍💋‍👨🏻 👨🏻‍❤️‍💋‍👨🏼 👨🏻‍❤️‍💋‍👨🏽 👨🏻‍❤️‍💋‍👨🏾 👨🏻‍❤️‍💋‍👨🏿 👨🏼‍❤️‍💋‍👨🏻 👨🏼‍❤️‍💋‍👨🏼 👨🏼‍❤️‍💋‍👨🏽 👨🏼‍❤️‍💋‍👨🏾 👨🏼‍❤️‍💋‍👨🏿 👨🏽‍❤️‍💋‍👨🏻 👨🏽‍❤️‍💋‍👨🏼 👨🏽‍❤️‍💋‍👨🏽 👨🏽‍❤️‍💋‍👨🏾 👨🏽‍❤️‍💋‍👨🏿 👨🏾‍❤️‍💋‍👨🏻 👨🏾‍❤️‍💋‍👨🏼 👨🏾‍❤️‍💋‍👨🏽 👨🏾‍❤️‍💋‍👨🏾 👨🏾‍❤️‍💋‍👨🏿 👨🏿‍❤️‍💋‍👨🏻 👨🏿‍❤️‍💋‍👨🏼 👨🏿‍❤️‍💋‍👨🏽 👨🏿‍❤️‍💋‍👨🏾 👨🏿‍❤️‍💋‍👨🏿 👩🏻‍❤️‍💋‍👩🏻 👩🏻‍❤️‍💋‍👩🏼 👩🏻‍❤️‍💋‍👩🏽 👩🏻‍❤️‍💋‍👩🏾 👩🏻‍❤️‍💋‍👩🏿 👩🏼‍❤️‍💋‍👩🏻 👩🏼‍❤️‍💋‍👩🏼 👩🏼‍❤️‍💋‍👩🏽 👩🏼‍❤️‍💋‍👩🏾 👩🏼‍❤️‍💋‍👩🏿 👩🏽‍❤️‍💋‍👩🏻 👩🏽‍❤️‍💋‍👩🏼 👩🏽‍❤️‍💋‍👩🏽 👩🏽‍❤️‍💋‍👩🏾 👩🏽‍❤️‍💋‍👩🏿 👩🏾‍❤️‍💋‍👩🏻 👩🏾‍❤️‍💋‍👩🏼 👩🏾‍❤️‍💋‍👩🏽 👩🏾‍❤️‍💋‍👩🏾 👩🏾‍❤️‍💋‍👩🏿 👩🏿‍❤️‍💋‍👩🏻 👩🏿‍❤️‍💋‍👩🏼 👩🏿‍❤️‍💋‍👩🏽 👩🏿‍❤️‍💋‍👩🏾 👩🏿‍❤️‍💋‍👩🏿 💑🏻 💑🏼 💑🏽 💑🏾 💑🏿 🧑🏻‍❤️‍🧑🏼 🧑🏻‍❤️‍🧑🏽 🧑🏻‍❤️‍🧑🏾 🧑🏻‍❤️‍🧑🏿 🧑🏼‍❤️‍🧑🏻 🧑🏼‍❤️‍🧑🏽 🧑🏼‍❤️‍🧑🏾 🧑🏼‍❤️‍🧑🏿 🧑🏽‍❤️‍🧑🏻 🧑🏽‍❤️‍🧑🏼 🧑🏽‍❤️‍🧑🏾 🧑🏽‍❤️‍🧑🏿 🧑🏾‍❤️‍🧑🏻 🧑🏾‍❤️‍🧑🏼 🧑🏾‍❤️‍🧑🏽 🧑🏾‍❤️‍🧑🏿 🧑🏿‍❤️‍🧑🏻 🧑🏿‍❤️‍🧑🏼 🧑🏿‍❤️‍🧑🏽 🧑🏿‍❤️‍🧑🏾 👩🏻‍❤️‍👨🏻 👩🏻‍❤️‍👨🏼 👩🏻‍❤️‍👨🏽 👩🏻‍❤️‍👨🏾 👩🏻‍❤️‍👨🏿 👩🏼‍❤️‍👨🏻 👩🏼‍❤️‍👨🏼 👩🏼‍❤️‍👨🏽 👩🏼‍❤️‍👨🏾 👩🏼‍❤️‍👨🏿 👩🏽‍❤️‍👨🏻 👩🏽‍❤️‍👨🏼 👩🏽‍❤️‍👨🏽 👩🏽‍❤️‍👨🏾 👩🏽‍❤️‍👨🏿 👩🏾‍❤️‍👨🏻 👩🏾‍❤️‍👨🏼 👩🏾‍❤️‍👨🏽 👩🏾‍❤️‍👨🏾 👩🏾‍❤️‍👨🏿 👩🏿‍❤️‍👨🏻 👩🏿‍❤️‍👨🏼 👩🏿‍❤️‍👨🏽 👩🏿‍❤️‍👨🏾 👩🏿‍❤️‍👨🏿 👨🏻‍❤️‍👨🏻 👨🏻‍❤️‍👨🏼 👨🏻‍❤️‍👨🏽 👨🏻‍❤️‍👨🏾 👨🏻‍❤️‍👨🏿 👨🏼‍❤️‍👨🏻 👨🏼‍❤️‍👨🏼 👨🏼‍❤️‍👨🏽 👨🏼‍❤️‍👨🏾 👨🏼‍❤️‍👨🏿 👨🏽‍❤️‍👨🏻 👨🏽‍❤️‍👨🏼 👨🏽‍❤️‍👨🏽 👨🏽‍❤️‍👨🏾 👨🏽‍❤️‍👨🏿 👨🏾‍❤️‍👨🏻 👨🏾‍❤️‍👨🏼 👨🏾‍❤️‍👨🏽 👨🏾‍❤️‍👨🏾 👨🏾‍❤️‍👨🏿 👨🏿‍❤️‍👨🏻 👨🏿‍❤️‍👨🏼 👨🏿‍❤️‍👨🏽 👨🏿‍❤️‍👨🏾 👨🏿‍❤️‍👨🏿 👩🏻‍❤️‍👩🏻 👩🏻‍❤️‍👩🏼 👩🏻‍❤️‍👩🏽 👩🏻‍❤️‍👩🏾 👩🏻‍❤️‍👩🏿 👩🏼‍❤️‍👩🏻 👩🏼‍❤️‍👩🏼 👩🏼‍❤️‍👩🏽 👩🏼‍❤️‍👩🏾 👩🏼‍❤️‍👩🏿 👩🏽‍❤️‍👩🏻 👩🏽‍❤️‍👩🏼 👩🏽‍❤️‍👩🏽 👩🏽‍❤️‍👩🏾 👩🏽‍❤️‍👩🏿 👩🏾‍❤️‍👩🏻 👩🏾‍❤️‍👩🏼 👩🏾‍❤️‍👩🏽 👩🏾‍❤️‍👩🏾 👩🏾‍❤️‍👩🏿 👩🏿‍❤️‍👩🏻 👩🏿‍❤️‍👩🏼 👩🏿‍❤️‍👩🏽 👩🏿‍❤️‍👩🏾 👩🏿‍❤️‍👩🏿 🏻 🏼 🏽 🏾 🏿""",
+    ) }
 
-    // Common skin-tone variants for hand/person bases, generated so the
-    // set stays complete without hand-typing every combination.
-    private val toneBases = list("👋 🤚 🖐️ ✋ 🖖 👌 🤌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 👏 🙌 👐 🤲 🙏 💪 👂 👃 👶 🧒 👦 👧 🧑 👨 👩 🧓 👴 👵 🙋 🤦 🤷 🏃 🚶 💃 🕺")
-    private val tones = listOf("🏻", "🏼", "🏽", "🏾", "🏿")
-    private val people: List<String> = peopleBase +
-        toneBases.flatMap { base -> tones.map { base + it } }
+    private val celebrations by lazy { glyphs(
+        """🎃 🎄 🎆 🎇 🧨 ✨ 🎈 🎉 🎊 🎋 🎍 🎎 🎏 🎐 🎑 🧧 🎀 🎁 🎗️ 🎟️ 🎫 🎖️ 🏆 🏅 🥇 🥈 🥉 ⚽ ⚾ 🥎 🏀 🏐 🏈 🏉 🎾 🥏 🎳 🏏 🏑 🏒 🥍 🏓 🏸 🥊 🥋 🥅 ⛳ ⛸️ 🎣 🤿 🎽 🎿 🛷 🥌 🎯 🪀 🪁 🔫 🎱 🔮 🪄 🎮 🕹️ 🎰 🎲 🧩 🧸 🪅 🪩 🪆 ♠️ ♥️ ♦️ ♣️ ♟️ 🃏 🀄 🎴 🎭 🖼️ 🎨 🧵 🪡 🧶 🪢 👓 🕶️ 🥽 🥼 🦺 👔 👕 👖 🧣 🧤 🧥 🧦 👗 👘 🥻 🩱 🩲 🩳 👙 👚 🪭 👛 👜 👝 🛍️ 🎒 🩴 👞 👟 🥾 🥿 👠 👡 🩰 👢 🪮 👑 👒 🎩 🎓 🧢 🪖 ⛑️ 📿 💄 💍 💎 🔇 🔈 🔉 🔊 📢 📣 📯 🔔 🔕 🎼 🎵 🎶 🎙️ 🎚️ 🎛️ 🎤 🎧 📻 🎷 🎺 🪊 🪗 🎸 🎹 🎻 🪕 🥁 🪘 🪇 🪈 🪉 📱 📲 ☎️ 📞 📟 📠 🔋 🪫 🔌 💻 🖥️ 🖨️ ⌨️ 🖱️ 🖲️ 💽 💾 💿 📀 🧮 🎥 🎞️ 📽️ 🎬 📺 📷 📸 📹 📼 🔍 🔎 🕯️ 💡 🔦 🏮 🪔 📔 📕 📖 📗 📘 📙 📚 📓 📒 📃 📜 📄 📰 🗞️ 📑 🔖 🏷️ 🪙 💰 🪎 💴 💵 💶 💷 💸 💳 🧾 💹 ✉️ 📧 📨 📩 📤 📥 📦 📫 📪 📬 📭 📮 🗳️ ✏️ ✒️ 🖋️ 🖊️ 🖌️ 🖍️ 📝 🪌 💼 📁 📂 🗂️ 📅 📆 🗒️ 🗓️ 📇 📈 📉 📊 📋 📌 📍 📎 🖇️ 📏 📐 ✂️ 🗃️ 🗄️ 🗑️ 🔒 🔓 🔏 🔐 🔑 🗝️ 🪍 🔨 🪓 ⛏️ ⚒️ 🛠️ 🗡️ ⚔️ 💣 🪃 🏹 🛡️ 🪚 🔧 🪛 🔩 ⚙️ 🗜️ ⚖️ 🦯 🔗 ⛓️‍💥 ⛓️ 🪝 🧰 🧲 🪜 🪏 ⚗️ 🧪 🧫 🧬 🔬 🔭 📡 💉 🩸 💊 🩹 🩼 🩺 🩻 🚪 🛗 🪞 🪟 🛏️ 🛋️ 🪑 🚽 🪠 🚿 🛁 🪤 🪒 🧴 🧷 🧹 🧺 🧻 🪣 🧼 🫧 🪥 🧽 🧯 🛒 🚬 ⚰️ 🪦 ⚱️ 🧿 🪬 🗿 🪧 🪪""",
+    ) }
 
-    private val animals = list(
-        """
-        🐶 🐱 🐭 🐹 🐰 🦊 🦝 🐻 🐻‍❄️ 🐼 🐨 🐯 🦁 🐮 🐷 🐽 🐸 🐵 🙈 🙉 🙊 🐒 🐔 🐧 🐦 🐤 🐣 🐥 🦆 🦅 🦉 🦇 🐺 🐗 🐴 🦄 🐝 🪱 🐛 🦋 🐌 🐞 🐜 🪰 🪲 🪳 🦟 🦗 🕷️ 🕸️ 🦂 🐢 🐍 🦎 🦖 🦕 🐙 🦑 🦐 🦞 🦀 🐡 🐠 🐟 🐬 🐳 🐋 🦈 🦭 🐊 🐅 🐆 🦓 🦍 🦧 🦣 🐘 🦛 🦏 🐪 🐫 🦒 🦘 🦬 🐃 🐂 🐄 🐎 🐖 🐏 🐑 🦙 🐐 🦌 🐕 🐩 🦮 🐕‍🦺 🐈 🐈‍⬛ 🪶 🐓 🦃 🦤 🦚 🦜 🦢 🦩 🕊️ 🐇 🦥 🦦 🦨 🦡 🐁 🐀 🐿️ 🦔 🐾 🐉 🐲 🌵 🎄 🌲 🌳 🌴 🪵 🌱 🌿 ☘️ 🍀 🎍 🪴 🎋 🍃 🍂 🍁 🍄 🐚 🪨 🪸 🪹 🪺 🌾 💐 🌷 🌹 🥀 🌺 🌸 🌼 🌻 🪻 🪷 🪾 🫜 🌎 🌍 🌏 🌐 🗺️ 🧭 🏔️ ⛰️ 🌋 🗻 🏕️ 🏖️ 🏜️ 🏝️ 🌅 🌄 🌠 🎇 🎆 🌇 🌆 🏙️ 🌃 🌌 🌉 🌁 ⭐ 🌟 💫 ✨ ⚡ ☄️ 💥 🔥 🌪️ 🌈 ☀️ 🌤️ ⛅ 🌥️ ☁️ 🌦️ 🌧️ ⛈️ 🌩️ 🌨️ ❄️ ☃️ ⛄ 🌬️ 💨 💧 💦 ☔ ☂️ 🌊 🌫️ 🌙 🌛 🌜 🌚 🌕 🌖 🌗 🌘 🌑 🌒 🌓 🌔 🌝 🌞 🪐
-        """
-    )
+    private val food by lazy { glyphs(
+        """🍇 🍈 🍉 🍊 🍋 🍋‍🟩 🍌 🍍 🥭 🍎 🍏 🍐 🍑 🍒 🍓 🫐 🥝 🍅 🫒 🥥 🥑 🍆 🥔 🥕 🌽 🌶️ 🫑 🥒 🫝 🥬 🥦 🧄 🧅 🥜 🫘 🌰 🫚 🫛 🍄‍🟫 🫜 🍞 🥐 🥖 🫓 🥨 🥯 🥞 🧇 🧀 🍖 🍗 🥩 🥓 🍔 🍟 🍕 🌭 🥪 🌮 🌯 🫔 🥙 🧆 🥚 🍳 🥘 🍲 🫕 🥣 🥗 🍿 🧈 🧂 🥫 🍱 🍘 🍙 🍚 🍛 🍜 🍝 🍠 🍢 🍣 🍤 🍥 🥮 🍡 🥟 🥠 🥡 🍦 🍧 🍨 🍩 🍪 🎂 🍰 🧁 🥧 🍫 🍬 🍭 🍮 🍯 🍼 🥛 ☕ 🫖 🍵 🍶 🍾 🍷 🍸 🍹 🍺 🍻 🥂 🥃 🫗 🥤 🧋 🧃 🧉 🧊 🥢 🍽️ 🍴 🥄 🔪 🫙 🏺""",
+    ) }
 
-    private val food = list(
-        """
-        🍏 🍎 🍐 🍊 🍋 🍋‍🟩 🍌 🍉 🍇 🍓 🫐 🍈 🍒 🍑 🥭 🍍 🥥 🥝 🍅 🍆 🥑 🥦 🥬 🥒 🌶️ 🫑 🌽 🥕 🫒 🧄 🧅 🥔 🍠 🫚 🫛 🍄‍🟫 🥜 🫘 🌰 🍞 🥐 🥖 🫓 🥨 🥯 🥞 🧇 🧀 🍖 🍗 🥩 🥓 🍔 🍟 🍕 🌭 🥪 🌮 🌯 🫔 🥙 🧆 🥚 🍳 🥘 🍲 🫕 🥣 🥗 🍿 🧈 🧂 🥫 🍱 🍘 🍙 🍚 🍛 🍜 🍝 🍠 🍢 🍣 🍤 🍥 🥮 🍡 🥟 🥠 🥡 🦪 🍦 🍧 🍨 🍩 🍪 🎂 🍰 🧁 🥧 🍫 🍬 🍭 🍮 🍯 🍼 🥛 ☕ 🫖 🍵 🍶 🍾 🍷 🍸 🍹 🍺 🍻 🥂 🥃 🫗 🥤 🧋 🧃 🧉 🧊 🥢 🍽️ 🍴 🥄 🔪 🏺
-        """
-    )
+    private val travel by lazy { glyphs(
+        """🌍 🌎 🌏 🌐 🗺️ 🗾 🧭 🏔️ ⛰️ 🛘 🌋 🗻 🏕️ 🏖️ 🏜️ 🏝️ 🏞️ 🏟️ 🏛️ 🏗️ 🧱 🪨 🪵 🛖 🏘️ 🏚️ 🏠 🏡 🏢 🏣 🏤 🏥 🏦 🏨 🏩 🏪 🏫 🏬 🏭 🏯 🏰 💒 🗼 🗽 ⛪ 🕌 🛕 🕍 ⛩️ 🕋 ⛲ ⛺ 🌁 🌃 🏙️ 🌄 🌅 🌆 🌇 🌉 ♨️ 🎠 🛝 🎡 🎢 💈 🎪 🚂 🚃 🚄 🚅 🚆 🚇 🚈 🚉 🚊 🚝 🚞 🚋 🚌 🚍 🚎 🚐 🚑 🚒 🚓 🚔 🚕 🚖 🚗 🚘 🚙 🛻 🚚 🚛 🚜 🏎️ 🏍️ 🛵 🦽 🦼 🛺 🚲 🛴 🛹 🛼 🚏 🛣️ 🛤️ 🛢️ ⛽ 🛞 🚨 🚥 🚦 🛑 🚧 🛙 ⚓ 🛟 ⛵ 🛶 🚤 🛳️ ⛴️ 🛥️ 🚢 ✈️ 🛩️ 🛫 🛬 🪂 💺 🚁 🚟 🚠 🚡 🛰️ 🚀 🛸 🛎️ 🧳 ⌛ ⏳ ⌚ ⏰ ⏱️ ⏲️ 🕰️ 🕛 🕧 🕐 🕜 🕑 🕝 🕒 🕞 🕓 🕟 🕔 🕠 🕕 🕡 🕖 🕢 🕗 🕣 🕘 🕤 🕙 🕥 🕚 🕦 🌑 🌒 🌓 🌔 🌕 🌖 🌗 🌘 🌙 🌚 🌛 🌜 🌡️ ☀️ 🌝 🌞 🪐 ⭐ 🌟 🌠 🌌 ☁️ ⛅ ⛈️ 🌤️ 🌥️ 🌦️ 🌧️ 🌨️ 🌩️ 🌪️ 🌫️ 🌬️ 🌀 🌈 🌂 ☂️ ☔ ⛱️ ⚡ ❄️ ☃️ ⛄ ☄️ 🪋 🔥 💧 🌊""",
+    ) }
 
-    private val travel = list(
-        """
-        🚗 🚕 🚙 🚌 🚎 🏎️ 🚓 🚑 🚒 🚐 🛻 🚚 🚛 🚜 🦽 🦼 🛴 🚲 🛵 🏍️ 🛺 🚨 🚔 🚍 🚘 🚖 🚡 🚠 🚟 🚃 🚋 🚞 🚝 🚄 🚅 🚈 🚂 🚆 🚇 🚊 🚉 ✈️ 🛫 🛬 🛩️ 💺 🛰️ 🚀 🛸 🚁 🛶 ⛵ 🚤 🛥️ 🛳️ ⛴️ 🚢 ⚓ 🪝 ⛽ 🚧 🚦 🚥 🗺️ 🗿 🗽 🗼 🏰 🏯 🏟️ 🎡 🎢 🎠 ⛲ ⛱️ 🏖️ 🏝️ 🏜️ 🌋 ⛰️ 🏔️ 🗻 🏕️ ⛺ 🛖 🏠 🏡 🏘️ 🏚️ 🏗️ 🏭 🏢 🏬 🏣 🏤 🏥 🏦 🏨 🏪 🏫 🏩 💒 🏛️ ⛪ 🕌 🕍 🛕 🕋 ⛩️ 🛤️ 🛣️ 🗾 🎑 🏞️ 🌅 🌄 🌠 🎇 🎆 🌇 🌆 🏙️ 🌃 🌌 🌉 🌁
-        """
-    )
+    private val symbols by lazy { glyphs(
+        """🏧 🚮 🚰 ♿ 🚹 🚺 🚻 🚼 🚾 🛂 🛃 🛄 🛅 ⚠️ 🚸 ⛔ 🚫 🚳 🚭 🚯 🚱 🚷 📵 🔞 ☢️ ☣️ ⬆️ ↗️ ➡️ ↘️ ⬇️ ↙️ ⬅️ ↖️ ↕️ ↔️ ↩️ ↪️ ⤴️ ⤵️ 🔃 🔄 🔙 🔚 🔛 🔜 🔝 🛐 ⚛️ 🕉️ ✡️ ☸️ ☯️ ✝️ ☦️ ☪️ ☮️ 🕎 🔯 🪯 ♈ ♉ ♊ ♋ ♌ ♍ ♎ ♏ ♐ ♑ ♒ ♓ ⛎ 🔀 🔁 🔂 ▶️ ⏩ ⏭️ ⏯️ ◀️ ⏪ ⏮️ 🔼 ⏫ 🔽 ⏬ ⏸️ ⏹️ ⏺️ ⏏️ 🎦 🔅 🔆 📶 🛜 📳 📴 ♀️ ♂️ ⚧️ ✖️ ➕ ➖ ➗ 🟰 ♾️ ‼️ ⁉️ ❓ ❔ ❕ ❗ 〰️ 💱 💲 ⚕️ ♻️ ⚜️ 🔱 📛 🔰 ⭕ ✅ ☑️ ✔️ ❌ ❎ ➰ ➿ 〽️ ✳️ ✴️ ❇️ ©️ ®️ ™️ 🫟 #️⃣ *️⃣ 0️⃣ 1️⃣ 2️⃣ 3️⃣ 4️⃣ 5️⃣ 6️⃣ 7️⃣ 8️⃣ 9️⃣ 🔟 🔠 🔡 🔢 🔣 🔤 🅰️ 🆎 🅱️ 🆑 🆒 🆓 ℹ️ 🆔 Ⓜ️ 🆕 🆖 🅾️ 🆗 🅿️ 🆘 🆙 🆚 🈁 🈂️ 🈷️ 🈶 🈯 🉐 🈹 🈚 🈲 🉑 🈸 🈴 🈳 ㊗️ ㊙️ 🈺 🈵 🔴 🟠 🟡 🟢 🔵 🟣 🟤 ⚫ ⚪ 🟥 🟧 🟨 🟩 🟦 🟪 🟫 ⬛ ⬜ ◼️ ◻️ ◾ ◽ ▪️ ▫️ 🔶 🔷 🔸 🔹 🔺 🔻 💠 🔘 🔳 🔲 🏁 🚩 🎌 🏴 🏳️ 🏳️‍🌈 🏳️‍⚧️ 🏴‍☠️ 🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬 🇦🇮 🇦🇱 🇦🇲 🇦🇴 🇦🇶 🇦🇷 🇦🇸 🇦🇹 🇦🇺 🇦🇼 🇦🇽 🇦🇿 🇧🇦 🇧🇧 🇧🇩 🇧🇪 🇧🇫 🇧🇬 🇧🇭 🇧🇮 🇧🇯 🇧🇱 🇧🇲 🇧🇳 🇧🇴 🇧🇶 🇧🇷 🇧🇸 🇧🇹 🇧🇻 🇧🇼 🇧🇾 🇧🇿 🇨🇦 🇨🇨 🇨🇩 🇨🇫 🇨🇬 🇨🇭 🇨🇮 🇨🇰 🇨🇱 🇨🇲 🇨🇳 🇨🇴 🇨🇵 🇨🇶 🇨🇷 🇨🇺 🇨🇻 🇨🇼 🇨🇽 🇨🇾 🇨🇿 🇩🇪 🇩🇬 🇩🇯 🇩🇰 🇩🇲 🇩🇴 🇩🇿 🇪🇦 🇪🇨 🇪🇪 🇪🇬 🇪🇭 🇪🇷 🇪🇸 🇪🇹 🇪🇺 🇫🇮 🇫🇯 🇫🇰 🇫🇲 🇫🇴 🇫🇷 🇬🇦 🇬🇧 🇬🇩 🇬🇪 🇬🇫 🇬🇬 🇬🇭 🇬🇮 🇬🇱 🇬🇲 🇬🇳 🇬🇵 🇬🇶 🇬🇷 🇬🇸 🇬🇹 🇬🇺 🇬🇼 🇬🇾 🇭🇰 🇭🇲 🇭🇳 🇭🇷 🇭🇹 🇭🇺 🇮🇨 🇮🇩 🇮🇪 🇮🇱 🇮🇲 🇮🇳 🇮🇴 🇮🇶 🇮🇷 🇮🇸 🇮🇹 🇯🇪 🇯🇲 🇯🇴 🇯🇵 🇰🇪 🇰🇬 🇰🇭 🇰🇮 🇰🇲 🇰🇳 🇰🇵 🇰🇷 🇰🇼 🇰🇾 🇰🇿 🇱🇦 🇱🇧 🇱🇨 🇱🇮 🇱🇰 🇱🇷 🇱🇸 🇱🇹 🇱🇺 🇱🇻 🇱🇾 🇲🇦 🇲🇨 🇲🇩 🇲🇪 🇲🇫 🇲🇬 🇲🇭 🇲🇰 🇲🇱 🇲🇲 🇲🇳 🇲🇴 🇲🇵 🇲🇶 🇲🇷 🇲🇸 🇲🇹 🇲🇺 🇲🇻 🇲🇼 🇲🇽 🇲🇾 🇲🇿 🇳🇦 🇳🇨 🇳🇪 🇳🇫 🇳🇬 🇳🇮 🇳🇱 🇳🇴 🇳🇵 🇳🇷 🇳🇺 🇳🇿 🇴🇲 🇵🇦 🇵🇪 🇵🇫 🇵🇬 🇵🇭 🇵🇰 🇵🇱 🇵🇲 🇵🇳 🇵🇷 🇵🇸 🇵🇹 🇵🇼 🇵🇾 🇶🇦 🇷🇪 🇷🇴 🇷🇸 🇷🇺 🇷🇼 🇸🇦 🇸🇧 🇸🇨 🇸🇩 🇸🇪 🇸🇬 🇸🇭 🇸🇮 🇸🇯 🇸🇰 🇸🇱 🇸🇲 🇸🇳 🇸🇴 🇸🇷 🇸🇸 🇸🇹 🇸🇻 🇸🇽 🇸🇾 🇸🇿 🇹🇦 🇹🇨 🇹🇩 🇹🇫 🇹🇬 🇹🇭 🇹🇯 🇹🇰 🇹🇱 🇹🇲 🇹🇳 🇹🇴 🇹🇷 🇹🇹 🇹🇻 🇹🇼 🇹🇿 🇺🇦 🇺🇬 🇺🇲 🇺🇳 🇺🇸 🇺🇾 🇺🇿 🇻🇦 🇻🇨 🇻🇪 🇻🇬 🇻🇮 🇻🇳 🇻🇺 🇼🇫 🇼🇸 🇽🇰 🇾🇪 🇾🇹 🇿🇦 🇿🇲 🇿🇼 🏴󠁧󠁢󠁥󠁮󠁧󠁿 🏴󠁧󠁢󠁳󠁣󠁴󠁿 🏴󠁧󠁢󠁷󠁬󠁳󠁿""",
+    ) }
 
-    private val activities = list(
-        """
-        ⚽ 🏀 🏈 ⚾ 🥎 🎾 🏐 🏉 🥏 🎱 🪀 🏓 🏸 🏒 🏑 🥍 🏏 🪃 🥅 ⛳ 🪁 🏹 🎣 🤿 🥊 🥋 🎽 🛹 🛼 🛷 ⛸️ 🥌 🎿 ⛷️ 🏂 🪂 🏋️ 🤼 🤸 ⛹️ 🤺 🤾 🏌️ 🏇 🧘 🏄 🏊 🚣 🧗 🚵 🚴 🏆 🥇 🥈 🥉 🏅 🎖️ 🏵️ 🎗️ 🎫 🎟️ 🎪 🤹 🎭 🩰 🎨 🎬 🎤 🎧 🎼 🎹 🥁 🪘 🎷 🎺 🪗 🎸 🪕 🎻 🎲 ♟️ 🎯 🎳 🎮 🎰 🧩
-        """
-    )
-
-    private val objects = list(
-        """
-        ⌚ 📱 📲 💻 ⌨️ 🖥️ 🖨️ 🖱️ 🖲️ 🕹️ 🗜️ 💽 💾 💿 📀 📼 📷 📸 📹 🎥 📽️ 🎞️ 📞 ☎️ 📟 📠 📺 📻 🎙️ 🎚️ 🎛️ 🧭 ⏱️ ⏲️ ⏰ 🕰️ ⌛ ⏳ 📡 🔋 🪫 🔌 💡 🔦 🕯️ 🪔 🧯 🛢️ 💸 💵 💴 💶 💷 🪙 💰 💳 💎 ⚖️ 🪜 🧰 🪛 🔧 🔨 ⚒️ 🛠️ ⛏️ 🪚 🔩 ⚙️ 🪤 🧱 ⛓️ 🧲 🔫 💣 🧨 🪓 🔪 🗡️ ⚔️ 🛡️ 🚬 ⚰️ 🪦 ⚱️ 🏺 🔮 📿 🧿 💈 ⚗️ 🔭 🔬 🕳️ 🩹 🩺 💊 💉 🩸 🧬 🦠 🧫 🧪 🌡️ 🧹 🪠 🧺 🧻 🚽 🚰 🚿 🛁 🛀 🧼 🪥 🪒 🧽 🪣 🧴 🛎️ 🔑 🗝️ 🚪 🪑 🛋️ 🛏️ 🛌 🧸 🪆 🖼️ 🪞 🪟 🛍️ 🛒 🎁 🎈 🎏 🎀 🪄 🪅 🎊 🎉 🎎 🏮 🎐 🧧 ✉️ 📩 📨 📧 💌 📥 📤 📦 🏷️ 🪧 📪 📫 📬 📭 📮 📯 📜 📃 📄 📑 🧾 📊 📈 📉 🗒️ 🗓️ 📆 📅 🗑️ 📇 🗃️ 🗳️ 🗄️ 📋 📁 📂 🗂️ 🗞️ 📰 📓 📔 📒 📕 📗 📘 📙 📚 📖 🔖 🧷 🔗 📎 🖇️ 📐 📏 🧮 📌 📍 ✂️ 🖊️ 🖋️ ✒️ 🖌️ 🖍️ 📝 ✏️ 🔍 🔎 🔏 🔐 🔒 🔓 🪪 🪝 🪏 🪉
-        """
-    )
-
-    private val symbols = list(
-        """
-        ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 💟 ☮️ ✝️ ☪️ 🕉️ ☸️ ✡️ 🔯 🕎 ☯️ ☦️ 🛐 ⛎ ♈ ♉ ♊ ♋ ♌ ♍ ♎ ♏ ♐ ♑ ♒ ♓ ⛓️‍💥 🆔 ⚛️ 🉑 ☢️ ☣️ 📴 📳 🈶 🈚 🈸 🈺 🈷️ ✴️ 🆚 💮 🉐 ㊙️ ㊗️ 🈴 🈵 🈹 🈲 🅰️ 🅱️ 🆎 🆑 🅾️ 🆘 ❌ ⭕ 🛑 ⛔ 📛 🚫 💯 💢 ♨️ 🚷 🚯 🚳 🚱 🔞 📵 🚭 ❗ ❕ ❓ ❔ ‼️ ⁉️ 🔅 🔆 〽️ ⚠️ 🚸 🔱 ⚜️ 🔰 ♻️ ✅ 🈯 💹 ❇️ ✳️ ❎ 🌐 💠 Ⓜ️ 🌀 💤 🏧 🚾 ♿ 🅿️ 🛗 🈳 🈂️ 🛂 🛃 🛄 🛅 🚹 🚺 🚼 ⚧️ 🚻 🚮 🎦 📶 🈁 🔣 ℹ️ 🔤 🔡 🔠 🆖 🆗 🆙 🆒 🆕 🆓 0️⃣ 1️⃣ 2️⃣ 3️⃣ 4️⃣ 5️⃣ 6️⃣ 7️⃣ 8️⃣ 9️⃣ 🔟 🔢 #️⃣ *️⃣ ⏏️ ▶️ ⏸️ ⏯️ ⏹️ ⏺️ ⏭️ ⏮️ ⏩ ⏪ ⏫ ⏬ ◀️ 🔼 🔽 ➡️ ⬅️ ⬆️ ⬇️ ↗️ ↘️ ↙️ ↖️ ↕️ ↔️ ↪️ ↩️ ⤴️ ⤵️ 🔀 🔁 🔂 🔄 🔃 🎵 🎶 ➕ ➖ ➗ ✖️ 🟰 ♾️ 💲 💱 ™️ ©️ ®️ 👁️‍🗨️ 🔚 🔙 🔛 🔝 🔜 〰️ ➰ ➿ ✔️ ☑️ 🔘 🔴 🟠 🟡 🟢 🔵 🟣 ⚫ ⚪ 🟤 🔺 🔻 🔸 🔹 🔶 🔷 🔳 🔲 ▪️ ▫️ ◾ ◽ ◼️ ◻️ 🟥 🟧 🟨 🟩 🟦 🟪 ⬛ ⬜ 🟫 🔈 🔇 🔉 🔊 🔔 🔕 📣 📢 💬 💭 🗯️ ♠️ ♣️ ♥️ ♦️ 🃏 🀄 🕐 🕑 🕒 🕓 🕔 🕕 🕖 🕗 🕘 🕙 🕚 🕛
-        """
-    )
-
-    private val flags = list(
-        """
-        🏁 🚩 🎌 🏴 🏳️ 🏳️‍🌈 🏳️‍⚧️ 🏴‍☠️ 🇺🇸 🇨🇦 🇲🇽 🇧🇷 🇦🇷 🇨🇱 🇨🇴 🇵🇪 🇻🇪 🇬🇧 🇮🇪 🇫🇷 🇩🇪 🇮🇹 🇪🇸 🇵🇹 🇳🇱 🇧🇪 🇨🇭 🇦🇹 🇵🇱 🇨🇿 🇸🇰 🇭🇺 🇷🇴 🇧🇬 🇬🇷 🇹🇷 🇷🇺 🇺🇦 🇸🇪 🇳🇴 🇩🇰 🇫🇮 🇮🇸 🇪🇪 🇱🇻 🇱🇹 🇭🇷 🇷🇸 🇧🇦 🇸🇮 🇲🇪 🇦🇱 🇲🇰 🇲🇩 🇧🇾 🇬🇪 🇦🇲 🇦🇿 🇰🇿 🇺🇿 🇹🇲 🇰🇬 🇹🇯 🇦🇫 🇵🇰 🇮🇳 🇧🇩 🇱🇰 🇳🇵 🇧🇹 🇲🇲 🇹🇭 🇻🇳 🇰🇭 🇱🇦 🇲🇾 🇸🇬 🇮🇩 🇵🇭 🇨🇳 🇭🇰 🇹🇼 🇯🇵 🇰🇷 🇲🇳 🇦🇺 🇳🇿 🇫🇯 🇵🇬 🇿🇦 🇳🇬 🇰🇪 🇪🇹 🇬🇭 🇨🇮 🇨🇲 🇦🇴 🇿🇲 🇿🇼 🇲🇿 🇲🇬 🇹🇿 🇺🇬 🇸🇳 🇲🇱 🇧🇫 🇳🇪 🇹🇩 🇸🇩 🇱🇾 🇪🇬 🇲🇦 🇩🇿 🇹🇳 🇮🇱 🇵🇸 🇱🇧 🇸🇾 🇯🇴 🇮🇶 🇮🇷 🇸🇦 🇾🇪 🇴🇲 🇦🇪 🇶🇦 🇰🇼 🇧🇭 🇨🇺 🇯🇲 🇭🇹 🇩🇴 🇵🇷 🇹🇹 🇧🇸 🇧🇿 🇬🇹 🇭🇳 🇸🇻 🇳🇮 🇨🇷 🇵🇦 🇪🇨 🇧🇴 🇵🇾 🇺🇾 🇬🇾 🇸🇷
-        """
-    )
+    private val legacyFallback by lazy { glyphs(
+        """😀 😃 😄 😁 😆 😅 😂 🙂 🙃 😉 😊 😇 😍 😘 😗 ☺️ 😚 😙 😋 😛 😜 😝 🤑 🤗 🤔 🤐 😐 😑 😶 😏 😒 🙄 😬 😌 😔 😪 😴 😷 🤒 🤕 😵 😎 🤓 😕 😟 🙁 ☹️ 😮 😯 😲 😳 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 😤 😡 😠 😈 👿 💀 ☠️ 💩 👹 👺 👻 👽 👾 🤖 😺 😸 😹 😻 😼 😽 🙀 😿 😾 🙈 🙉 🙊 💌 💘 💝 💖 💗 💓 💞 💕 💟 ❣️ 💔 ❤️ 💛 💚 💙 💜 💋 💯 💢 💥 💫 💦 💨 🕳️ 💬 🗯️ 💭 💤 👋 🖐️ ✋ 🖖 👌 ✌️ 🤘 👈 👉 👆 🖕 👇 ☝️ 👍 👎 ✊ 👊 👏 🙌 👐 🙏 ✍️ 💅 💪 👂 👃 👀 👁️ 👅 👄 👶 👦 👧 👱 👨 👩 👴 👵 🙍 🙎 🙅 🙆 💁 🙋 🙇 👮 🕵️ 💂 👷 👸 👳 👲 👰 👼 🎅 💆 💇 🚶 🏃 💃 🕴️ 👯 🏇 ⛷️ 🏂 🏌️ 🏄 🚣 🏊 ⛹️ 🏋️ 🚴 🚵 🛀 🛌 👭 👫 👬 💏 💑 🗣️ 👤 👥 👪 👣 🏻 🏼 🏽 🏾 🏿 🐵 🐒 🐶 🐕 🐩 🐺 🐱 🐈 🦁 🐯 🐅 🐆 🐴 🐎 🦄 🐮 🐂 🐃 🐄 🐷 🐖 🐗 🐽 🐏 🐑 🐐 🐪 🐫 🐘 🐭 🐁 🐀 🐹 🐰 🐇 🐿️ 🐻 🐨 🐼 🐾 🦃 🐔 🐓 🐣 🐤 🐥 🐦 🐧 🕊️ 🐸 🐊 🐢 🐍 🐲 🐉 🐳 🐋 🐬 🐟 🐠 🐡 🐙 🐚 🦀 🐌 🐛 🐜 🐝 🐞 🕷️ 🕸️ 🦂 💐 🌸 💮 🏵️ 🌹 🌺 🌻 🌼 🌷 🌱 🌲 🌳 🌴 🌵 🌾 🌿 ☘️ 🍀 🍁 🍂 🍃 🍄 🍇 🍈 🍉 🍊 🍋 🍌 🍍 🍎 🍏 🍐 🍑 🍒 🍓 🍅 🍆 🌽 🌶️ 🌰 🍞 🧀 🍖 🍗 🍔 🍟 🍕 🌭 🌮 🌯 🍳 🍲 🍿 🍱 🍘 🍙 🍚 🍛 🍜 🍝 🍠 🍢 🍣 🍤 🍥 🍡 🍦 🍧 🍨 🍩 🍪 🎂 🍰 🍫 🍬 🍭 🍮 🍯 🍼 ☕ 🍵 🍶 🍾 🍷 🍸 🍹 🍺 🍻 🍽️ 🍴 🔪 🏺 🌍 🌎 🌏 🌐 🗺️ 🗾 🏔️ ⛰️ 🌋 🗻 🏕️ 🏖️ 🏜️ 🏝️ 🏞️ 🏟️ 🏛️ 🏗️ 🏘️ 🏚️ 🏠 🏡 🏢 🏣 🏤 🏥 🏦 🏨 🏩 🏪 🏫 🏬 🏭 🏯 🏰 💒 🗼 🗽 ⛪ 🕌 🕍 ⛩️ 🕋 ⛲ ⛺ 🌁 🌃 🏙️ 🌄 🌅 🌆 🌇 🌉 ♨️ 🎠 🎡 🎢 💈 🎪 🚂 🚃 🚄 🚅 🚆 🚇 🚈 🚉 🚊 🚝 🚞 🚋 🚌 🚍 🚎 🚐 🚑 🚒 🚓 🚔 🚕 🚖 🚗 🚘 🚙 🚚 🚛 🚜 🏎️ 🏍️ 🚲 🚏 🛣️ 🛤️ 🛢️ ⛽ 🚨 🚥 🚦 🚧 ⚓ ⛵ 🚤 🛳️ ⛴️ 🛥️ 🚢 ✈️ 🛩️ 🛫 🛬 💺 🚁 🚟 🚠 🚡 🛰️ 🚀 🛎️ ⌛ ⏳ ⌚ ⏰ ⏱️ ⏲️ 🕰️ 🕛 🕧 🕐 🕜 🕑 🕝 🕒 🕞 🕓 🕟 🕔 🕠 🕕 🕡 🕖 🕢 🕗 🕣 🕘 🕤 🕙 🕥 🕚 🕦 🌑 🌒 🌓 🌔 🌕 🌖 🌗 🌘 🌙 🌚 🌛 🌜 🌡️ ☀️ 🌝 🌞 ⭐ 🌟 🌠 🌌 ☁️ ⛅ ⛈️ 🌤️ 🌥️ 🌦️ 🌧️ 🌨️ 🌩️ 🌪️ 🌫️ 🌬️ 🌀 🌈 🌂 ☂️ ☔ ⛱️ ⚡ ❄️ ☃️ ⛄ ☄️ 🔥 💧 🌊 🎃 🎄 🎆 🎇 ✨ 🎈 🎉 🎊 🎋 🎍 🎎 🎏 🎐 🎑 🎀 🎁 🎗️ 🎟️ 🎫 🎖️ 🏆 🏅 ⚽ ⚾ 🏀 🏐 🏈 🏉 🎾 🎳 🏏 🏑 🏒 🏓 🏸 ⛳ ⛸️ 🎣 🎽 🎿 🎯 🔫 🎱 🔮 🎮 🕹️ 🎰 🎲 ♠️ ♥️ ♦️ ♣️ 🃏 🀄 🎴 🎭 🖼️ 🎨 👓 🕶️ 👔 👕 👖 👗 👘 👙 👚 👛 👜 👝 🛍️ 🎒 👞 👟 👠 👡 👢 👑 👒 🎩 🎓 ⛑️ 📿 💄 💍 💎 🔇 🔈 🔉 🔊 📢 📣 📯 🔔 🔕 🎼 🎵 🎶 🎙️ 🎚️ 🎛️ 🎤 🎧 📻 🎷 🎺 🎸 🎹 🎻 📱 📲 ☎️ 📞 📟 📠 🔋 🔌 💻 🖥️ 🖨️ ⌨️ 🖱️ 🖲️ 💽 💾 💿 📀 🎥 🎞️ 📽️ 🎬 📺 📷 📸 📹 📼 🔍 🔎 🕯️ 💡 🔦 🏮 📔 📕 📖 📗 📘 📙 📚 📓 📒 📃 📜 📄 📰 🗞️ 📑 🔖 🏷️ 💰 💴 💵 💶 💷 💸 💳 💹 ✉️ 📧 📨 📩 📤 📥 📦 📫 📪 📬 📭 📮 🗳️ ✏️ ✒️ 🖋️ 🖊️ 🖌️ 🖍️ 📝 💼 📁 📂 🗂️ 📅 📆 🗒️ 🗓️ 📇 📈 📉 📊 📋 📌 📍 📎 🖇️ 📏 📐 ✂️ 🗃️ 🗄️ 🗑️ 🔒 🔓 🔏 🔐 🔑 🗝️ 🔨 ⛏️ ⚒️ 🛠️ 🗡️ ⚔️ 💣 🏹 🛡️ 🔧 🔩 ⚙️ 🗜️ ⚖️ 🔗 ⛓️ ⚗️ 🔬 🔭 📡 💉 💊 🚪 🛏️ 🛋️ 🚽 🚿 🛁 🚬 ⚰️ ⚱️ 🗿 🏧 🚮 🚰 ♿ 🚹 🚺 🚻 🚼 🚾 🛂 🛃 🛄 🛅 ⚠️ 🚸 ⛔ 🚫 🚳 🚭 🚯 🚱 🚷 📵 🔞 ☢️ ☣️ ⬆️ ↗️ ➡️ ↘️ ⬇️ ↙️ ⬅️ ↖️ ↕️ ↔️ ↩️ ↪️ ⤴️ ⤵️ 🔃 🔄 🔙 🔚 🔛 🔜 🔝 🛐 ⚛️ 🕉️ ✡️ ☸️ ☯️ ✝️ ☦️ ☪️ ☮️ 🕎 🔯 ♈ ♉ ♊ ♋ ♌ ♍ ♎ ♏ ♐ ♑ ♒ ♓ ⛎ 🔀 🔁 🔂 ▶️ ⏩ ⏭️ ⏯️ ◀️ ⏪ ⏮️ 🔼 ⏫ 🔽 ⏬ ⏸️ ⏹️ ⏺️ ⏏️ 🎦 🔅 🔆 📶 📳 📴 ✖️ ➕ ➖ ➗ ‼️ ⁉️ ❓ ❔ ❕ ❗ 〰️ 💱 💲 ♻️ ⚜️ 🔱 📛 🔰 ⭕ ✅ ☑️ ✔️ ❌ ❎ ➰ ➿ 〽️ ✳️ ✴️ ❇️ ©️ ®️ ™️ 🔟 🔠 🔡 🔢 🔣 🔤 🅰️ 🆎 🅱️ 🆑 🆒 🆓 ℹ️ 🆔 Ⓜ️ 🆕 🆖 🅾️ 🆗 🅿️ 🆘 🆙 🆚 🈁 🈂️ 🈷️ 🈶 🈯 🉐 🈹 🈚 🈲 🉑 🈸 🈴 🈳 ㊗️ ㊙️ 🈺 🈵 🔴 🔵 ⚫ ⚪ ⬛ ⬜ ◼️ ◻️ ◾ ◽ ▪️ ▫️ 🔶 🔷 🔸 🔹 🔺 🔻 💠 🔘 🔳 🔲 🏁 🚩 🎌 🏴 🏳️""",
+    ).toSet() }
 
     // Classic ASCII faces + kaomoji (WP Anniversary last category).
     val asciiFaces: List<String> = listOf(
@@ -104,20 +77,20 @@ object EmojiData {
      * Anniversary-inspired order, with Animals and Nature split out.
      * The view prepends Favorites and retains the bottom ABC return key.
      */
-    val categories: List<Category> = listOf(
+    val categories: List<Category> by lazy { listOf(
         Category("smileys", "Smileys", smileys),
         Category("animals_nature", "Animals and Nature", animals),
         Category("people", "People", people),
         Category("celebrations_objects", "Celebrations and Objects",
-            (activities + objects).distinct()),
+            celebrations),
         Category("food_plants", "Food and Plants", food),
         Category("transport_places", "Transportation and Places", travel),
-        Category("symbols", "Symbols", (symbols + flags).distinct()),
+        Category("symbols", "Symbols", symbols),
         Category("ascii", "ASCII emoticons", asciiFaces)
-    )
+    ) }
 
     /** Shared order for every keyboard profile. The bottom abc key returns to letters. */
-    val sectionIds: List<String> = listOf("favorites") + categories.map { it.id }
+    val sectionIds: List<String> by lazy { listOf("favorites") + categories.map { it.id } }
     fun tabCount(flat: Boolean): Int = sectionIds.size + if (flat) 1 else 0
     fun tabSection(index: Int): Int? = index.takeIf { it in sectionIds.indices }
 
@@ -126,25 +99,52 @@ object EmojiData {
         categories.getOrNull(indexAfterFavorites)?.id == "ascii"
 
     val totalCount: Int get() = categories.sumOf { it.emojis.size }
+    private val asciiSet by lazy { asciiFaces.toSet() }
+    fun isAsciiFace(glyph: String): Boolean = glyph in asciiSet
+
+    /** `hasGlyph` must be the same Paint/typeface used to draw the emoji.
+     * A single base with VS16 can still be displayed by a text fallback
+     * when the font has the base but doesn't advertise the variation glyph.
+     * Never strip selectors from complex ZWJ/flag/keycap/tone sequences. */
+    fun canShow(glyph: String, sdk: Int, hasGlyph: (String) -> Boolean): Boolean {
+        if (isAsciiFace(glyph)) return true
+        if (sdk < 23) return glyph in legacyFallback
+        if (hasGlyph(glyph)) return true
+        return glyph.endsWith("\uFE0F") && glyph.codePointCount(0, glyph.length) == 2 &&
+            hasGlyph(glyph.dropLast(1))
+    }
+}
+
+/** Shared drawing/hit-test geometry: scrollbar owns an exclusive gutter,
+ * not the rightmost cells. The last column must be tappable at narrow sizes. */
+object EmojiGridGeometry {
+    fun cellAreaWidth(totalWidth: Float, requestedGutter: Float): Float =
+        (totalWidth - requestedGutter.coerceIn(0f, maxOf(0f, totalWidth / 4f))).coerceAtLeast(0f)
+    fun columnAt(x: Float, totalWidth: Float, requestedGutter: Float, cols: Int): Int? {
+        if (cols <= 0) return null
+        val cells = cellAreaWidth(totalWidth, requestedGutter)
+        if (cells <= 0f || x < 0f || x >= cells) return null
+        return (x / (cells / cols)).toInt().coerceIn(0, cols - 1)
+    }
 }
 
 // BEGIN GENERATED CLDR ANNOTATIONS
-// Unicode CLDR release-47; Unicode License V3 in docs/UNICODE-CLDR-LICENSE.txt.
+// Unicode CLDR release-49, Unicode License V3 in docs/UNICODE-CLDR-LICENSE.txt.
 object EmojiAnnotations {
     private val rows = listOf(
         """
 #️⃣	keycap number sign	keycap
 *️⃣	keycap asterisk	keycap
-0️⃣	keycap 0	keycap
-1️⃣	keycap 1	keycap
-2️⃣	keycap 2	keycap
-3️⃣	keycap 3	keycap
-4️⃣	keycap 4	keycap
-5️⃣	keycap 5	keycap
-6️⃣	keycap 6	keycap
-7️⃣	keycap 7	keycap
-8️⃣	keycap 8	keycap
-9️⃣	keycap 9	keycap
+0️⃣	keycap 0	0	keycap	zero
+1️⃣	keycap 1	1	keycap	one
+2️⃣	keycap 2	2	keycap	two
+3️⃣	keycap 3	3	keycap	three
+4️⃣	keycap 4	4	four	keycap
+5️⃣	keycap 5	5	five	keycap
+6️⃣	keycap 6	6	keycap	six
+7️⃣	keycap 7	7	keycap	seven
+8️⃣	keycap 8	8	eight	keycap
+9️⃣	keycap 9	9	keycap	nine
 ©️	copyright	c
 ®️	registered	r
 ‼️	double exclamation mark	bangbang	double	exclamation	mark	punctuation
@@ -197,11 +197,11 @@ object EmojiAnnotations {
 ☕	hot beverage	beverage	cafe	caffeine	chai	coffee	drink	hot	morning	steaming	tea
 ☘️	shamrock	irish	plant
 ☝️	index pointing up	finger	hand	index	point	pointing	this	up
-☝️🏻	index pointing up light skin tone	finger	hand	index	light skin tone	point	pointing	this	up
-☝️🏼	index pointing up medium light skin tone	finger	hand	index	medium light skin tone	point	pointing	this	up
-☝️🏽	index pointing up medium skin tone	finger	hand	index	medium skin tone	point	pointing	this	up
-☝️🏾	index pointing up medium dark skin tone	finger	hand	index	medium dark skin tone	point	pointing	this	up
-☝️🏿	index pointing up dark skin tone	dark skin tone	finger	hand	index	point	pointing	this	up
+☝🏻	index pointing up light skin tone	finger	hand	index	light skin tone	point	pointing	this	up
+☝🏼	index pointing up medium light skin tone	finger	hand	index	medium light skin tone	point	pointing	this	up
+☝🏽	index pointing up medium skin tone	finger	hand	index	medium skin tone	point	pointing	this	up
+☝🏾	index pointing up medium dark skin tone	finger	hand	index	medium dark skin tone	point	pointing	this	up
+☝🏿	index pointing up dark skin tone	dark skin tone	finger	hand	index	point	pointing	this	up
 ☠️	skull and crossbones	bone	crossbones	dead	death	face	monster	skull
 ☢️	radioactive	sign
 ☣️	biohazard	sign
@@ -212,6 +212,8 @@ object EmojiAnnotations {
 ☸️	wheel of dharma	buddhist	dharma	religion	wheel
 ☹️	frowning face	face	frown	frowning	sad
 ☺️	smiling face	face	happy	outlined	relaxed	smile	smiling
+♀️	female sign	female	sign	woman
+♂️	male sign	male	man	sign
 ♈	aries	horoscope	ram	zodiac
 ♉	taurus	bull	horoscope	ox	zodiac
 ♊	gemini	horoscope	twins	zodiac
@@ -236,6 +238,7 @@ object EmojiAnnotations {
 ⚒️	hammer and pick	hammer	pick	tool
 ⚓	anchor	ship	tool
 ⚔️	crossed swords	crossed	swords	weapon
+⚕️	medical symbol	aesculapius	medical	medicine	staff	symbol
 ⚖️	balance scale	balance	justice	libra	scale	scales	tool	weight	zodiac
 ⚗️	alembic	chemistry	tool
 ⚙️	gear	cog	cogwheel	tool
@@ -255,6 +258,7 @@ object EmojiAnnotations {
 ⛈️	cloud with lightning and rain	cloud	lightning	rain	thunder	thunderstorm
 ⛎	ophiuchus	bearer	serpent	snake	zodiac
 ⛏️	pick	hammer	mining	tool
+⛑️	rescue worker s helmet	aid	cross	face	hat	helmet	rescue	worker s
 ⛓️	chains	chain
 ⛓️‍💥	broken chain	break	breaking	broken	chain	cuffs	freedom
 ⛔	no entry	do	entry	fail	forbidden	no	not	pass	prohibited	traffic
@@ -271,6 +275,21 @@ object EmojiAnnotations {
 ⛹️	person bouncing ball	athletic	ball	basketball	bouncing	championship	dribble	net	person	player	throw
 ⛹️‍♀️	woman bouncing ball	athletic	ball	basketball	bouncing	championship	dribble	net	player	throw	woman
 ⛹️‍♂️	man bouncing ball	athletic	ball	basketball	bouncing	championship	dribble	man	net	player	throw
+⛹🏻	person bouncing ball light skin tone	athletic	ball	basketball	bouncing	championship	dribble	light skin tone	net	person	player	throw
+⛹🏻‍♀️	woman bouncing ball light skin tone	athletic	ball	basketball	bouncing	championship	dribble	light skin tone	net	player	throw	woman
+⛹🏻‍♂️	man bouncing ball light skin tone	athletic	ball	basketball	bouncing	championship	dribble	light skin tone	man	net	player	throw
+⛹🏼	person bouncing ball medium light skin tone	athletic	ball	basketball	bouncing	championship	dribble	medium light skin tone	net	person	player	throw
+⛹🏼‍♀️	woman bouncing ball medium light skin tone	athletic	ball	basketball	bouncing	championship	dribble	medium light skin tone	net	player	throw	woman
+⛹🏼‍♂️	man bouncing ball medium light skin tone	athletic	ball	basketball	bouncing	championship	dribble	man	medium light skin tone	net	player	throw
+⛹🏽	person bouncing ball medium skin tone	athletic	ball	basketball	bouncing	championship	dribble	medium skin tone	net	person	player	throw
+⛹🏽‍♀️	woman bouncing ball medium skin tone	athletic	ball	basketball	bouncing	championship	dribble	medium skin tone	net	player	throw	woman
+⛹🏽‍♂️	man bouncing ball medium skin tone	athletic	ball	basketball	bouncing	championship	dribble	man	medium skin tone	net	player	throw
+⛹🏾	person bouncing ball medium dark skin tone	athletic	ball	basketball	bouncing	championship	dribble	medium dark skin tone	net	person	player	throw
+⛹🏾‍♀️	woman bouncing ball medium dark skin tone	athletic	ball	basketball	bouncing	championship	dribble	medium dark skin tone	net	player	throw	woman
+⛹🏾‍♂️	man bouncing ball medium dark skin tone	athletic	ball	basketball	bouncing	championship	dribble	man	medium dark skin tone	net	player	throw
+⛹🏿	person bouncing ball dark skin tone	athletic	ball	basketball	bouncing	championship	dark skin tone	dribble	net	person	player	throw
+⛹🏿‍♀️	woman bouncing ball dark skin tone	athletic	ball	basketball	bouncing	championship	dark skin tone	dribble	net	player	throw	woman
+⛹🏿‍♂️	man bouncing ball dark skin tone	athletic	ball	basketball	bouncing	championship	dark skin tone	dribble	man	net	player	throw
 ⛺	tent	camping
 ⛽	fuel pump	diesel	fuel	fuelpump	gas	gasoline	pump	station
 ✂️	scissors	cut	cutting	paper	tool
@@ -283,6 +302,8 @@ object EmojiAnnotations {
 ✊🏽	raised fist medium skin tone	clenched	fist	hand	medium skin tone	punch	raised	solidarity
 ✊🏾	raised fist medium dark skin tone	clenched	fist	hand	medium dark skin tone	punch	raised	solidarity
 ✊🏿	raised fist dark skin tone	clenched	dark skin tone	fist	hand	punch	raised	solidarity
+        """,
+        """
 ✋	raised hand	5	five	hand	high	raised	stop
 ✋🏻	raised hand light skin tone	5	five	hand	high	light skin tone	raised	stop
 ✋🏼	raised hand medium light skin tone	5	five	hand	high	medium light skin tone	raised	stop
@@ -290,12 +311,17 @@ object EmojiAnnotations {
 ✋🏾	raised hand medium dark skin tone	5	five	hand	high	medium dark skin tone	raised	stop
 ✋🏿	raised hand dark skin tone	5	dark skin tone	five	hand	high	raised	stop
 ✌️	victory hand	hand	peace	v	victory
-✌️🏻	victory hand light skin tone	hand	light skin tone	peace	v	victory
-✌️🏼	victory hand medium light skin tone	hand	medium light skin tone	peace	v	victory
-✌️🏽	victory hand medium skin tone	hand	medium skin tone	peace	v	victory
-✌️🏾	victory hand medium dark skin tone	hand	medium dark skin tone	peace	v	victory
-✌️🏿	victory hand dark skin tone	dark skin tone	hand	peace	v	victory
+✌🏻	victory hand light skin tone	hand	light skin tone	peace	v	victory
+✌🏼	victory hand medium light skin tone	hand	medium light skin tone	peace	v	victory
+✌🏽	victory hand medium skin tone	hand	medium skin tone	peace	v	victory
+✌🏾	victory hand medium dark skin tone	hand	medium dark skin tone	peace	v	victory
+✌🏿	victory hand dark skin tone	dark skin tone	hand	peace	v	victory
 ✍️	writing hand	hand	write	writing
+✍🏻	writing hand light skin tone	hand	light skin tone	write	writing
+✍🏼	writing hand medium light skin tone	hand	medium light skin tone	write	writing
+✍🏽	writing hand medium skin tone	hand	medium skin tone	write	writing
+✍🏾	writing hand medium dark skin tone	hand	medium dark skin tone	write	writing
+✍🏿	writing hand dark skin tone	dark skin tone	hand	write	writing
 ✏️	pencil
 ✒️	black nib	black	nib	pen
 ✔️	check mark	check	checked	checkmark	done	heavy	mark	tick
@@ -311,10 +337,12 @@ object EmojiAnnotations {
 ❎	cross mark button	button	cross	mark	multiplication	multiply	square	x
 ❓	red question mark	mark	punctuation	question	red
 ❔	white question mark	mark	outlined	punctuation	question	white
-❕	white exclamation mark	exclamation	mark	outlined	punctuation	white
-❗	red exclamation mark	exclamation	mark	punctuation	red
-❣️	heart exclamation	exclamation	heart	heavy	mark	punctuation
+❕	white exclamation mark	bang	exclamation	mark	outlined	punctuation	white
+❗	red exclamation mark	bang	exclamation	mark	punctuation	red
+❣️	heart exclamation	bang	exclamation	heart	heavy	mark	punctuation
 ❤️	red heart	emotion	heart	love	red
+❤️‍🔥	heart on fire	burn	fire	heart	love	lust	sacred
+❤️‍🩹	mending heart	healthier	heart	improving	mending	recovering	recuperating	well
 ➕	plus
 ➖	minus	heavy	math	sign
 ➗	divide	division	heavy	math	sign
@@ -351,145 +379,264 @@ object EmojiAnnotations {
 🆘	sos button	button	help	sos
 🆙	up button	button	mark	up
 🆚	vs button	button	versus	vs
+🇦🇨	flag ascension island	flag
+🇦🇩	flag andorra	flag
 🇦🇪	flag united arab emirates	flag
 🇦🇫	flag afghanistan	flag
+🇦🇬	flag antigua barbuda	flag
+🇦🇮	flag anguilla	flag
 🇦🇱	flag albania	flag
 🇦🇲	flag armenia	flag
 🇦🇴	flag angola	flag
+🇦🇶	flag antarctica	flag
 🇦🇷	flag argentina	flag
+🇦🇸	flag american samoa	flag
 🇦🇹	flag austria	flag
 🇦🇺	flag australia	flag
+🇦🇼	flag aruba	flag
+🇦🇽	flag åland islands	flag
 🇦🇿	flag azerbaijan	flag
 🇧🇦	flag bosnia herzegovina	flag
+🇧🇧	flag barbados	flag
 🇧🇩	flag bangladesh	flag
 🇧🇪	flag belgium	flag
 🇧🇫	flag burkina faso	flag
 🇧🇬	flag bulgaria	flag
 🇧🇭	flag bahrain	flag
+🇧🇮	flag burundi	flag
+🇧🇯	flag benin	flag
+🇧🇱	flag st barthélemy	flag
+🇧🇲	flag bermuda	flag
+🇧🇳	flag brunei	flag
 🇧🇴	flag bolivia	flag
+🇧🇶	flag caribbean netherlands	flag
 🇧🇷	flag brazil	flag
 🇧🇸	flag bahamas	flag
 🇧🇹	flag bhutan	flag
+🇧🇻	flag bouvet island	flag
+🇧🇼	flag botswana	flag
 🇧🇾	flag belarus	flag
 🇧🇿	flag belize	flag
 🇨🇦	flag canada	flag
+🇨🇨	flag cocos keeling islands	flag
+🇨🇩	flag congo kinshasa	flag
+🇨🇫	flag central african republic	flag
+🇨🇬	flag congo brazzaville	flag
 🇨🇭	flag switzerland	flag
 🇨🇮	flag côte d ivoire	flag
+🇨🇰	flag cook islands	flag
 🇨🇱	flag chile	flag
 🇨🇲	flag cameroon	flag
 🇨🇳	flag china	flag
 🇨🇴	flag colombia	flag
+🇨🇵	flag clipperton island	flag
+🇨🇶	flag sark	flag
 🇨🇷	flag costa rica	flag
 🇨🇺	flag cuba	flag
+🇨🇻	flag cape verde	flag
+🇨🇼	flag curaçao	flag
+🇨🇽	flag christmas island	flag
+🇨🇾	flag cyprus	flag
 🇨🇿	flag czechia	flag
 🇩🇪	flag germany	flag
+🇩🇬	flag diego garcia	flag
+🇩🇯	flag djibouti	flag
 🇩🇰	flag denmark	flag
+🇩🇲	flag dominica	flag
 🇩🇴	flag dominican republic	flag
 🇩🇿	flag algeria	flag
+🇪🇦	flag ceuta melilla	flag
 🇪🇨	flag ecuador	flag
 🇪🇪	flag estonia	flag
 🇪🇬	flag egypt	flag
-        """,
-        """
+🇪🇭	flag western sahara	flag
+🇪🇷	flag eritrea	flag
 🇪🇸	flag spain	flag
 🇪🇹	flag ethiopia	flag
+🇪🇺	flag european union	flag
 🇫🇮	flag finland	flag
 🇫🇯	flag fiji	flag
+🇫🇰	flag falkland islands	flag
+🇫🇲	flag micronesia	flag
+🇫🇴	flag faroe islands	flag
 🇫🇷	flag france	flag
+🇬🇦	flag gabon	flag
 🇬🇧	flag united kingdom	flag
+🇬🇩	flag grenada	flag
 🇬🇪	flag georgia	flag
+🇬🇫	flag french guiana	flag
+🇬🇬	flag guernsey	flag
 🇬🇭	flag ghana	flag
+🇬🇮	flag gibraltar	flag
+🇬🇱	flag greenland	flag
+🇬🇲	flag gambia	flag
+🇬🇳	flag guinea	flag
+🇬🇵	flag guadeloupe	flag
+🇬🇶	flag equatorial guinea	flag
 🇬🇷	flag greece	flag
+🇬🇸	flag south georgia south sandwich islands	flag
 🇬🇹	flag guatemala	flag
+🇬🇺	flag guam	flag
+🇬🇼	flag guinea bissau	flag
 🇬🇾	flag guyana	flag
 🇭🇰	flag hong kong sar china	flag
+🇭🇲	flag heard island mcdonald islands	flag
 🇭🇳	flag honduras	flag
 🇭🇷	flag croatia	flag
 🇭🇹	flag haiti	flag
 🇭🇺	flag hungary	flag
+🇮🇨	flag canary islands	flag
 🇮🇩	flag indonesia	flag
 🇮🇪	flag ireland	flag
 🇮🇱	flag israel	flag
+🇮🇲	flag isle of man	flag
 🇮🇳	flag india	flag
+🇮🇴	flag british indian ocean territory	flag
 🇮🇶	flag iraq	flag
 🇮🇷	flag iran	flag
 🇮🇸	flag iceland	flag
 🇮🇹	flag italy	flag
+🇯🇪	flag jersey	flag
 🇯🇲	flag jamaica	flag
 🇯🇴	flag jordan	flag
 🇯🇵	flag japan	flag
 🇰🇪	flag kenya	flag
 🇰🇬	flag kyrgyzstan	flag
 🇰🇭	flag cambodia	flag
+🇰🇮	flag kiribati	flag
+🇰🇲	flag comoros	flag
+🇰🇳	flag st kitts nevis	flag
+🇰🇵	flag north korea	flag
 🇰🇷	flag south korea	flag
 🇰🇼	flag kuwait	flag
+🇰🇾	flag cayman islands	flag
 🇰🇿	flag kazakhstan	flag
 🇱🇦	flag laos	flag
 🇱🇧	flag lebanon	flag
+🇱🇨	flag st lucia	flag
+🇱🇮	flag liechtenstein	flag
 🇱🇰	flag sri lanka	flag
+🇱🇷	flag liberia	flag
+🇱🇸	flag lesotho	flag
 🇱🇹	flag lithuania	flag
+🇱🇺	flag luxembourg	flag
 🇱🇻	flag latvia	flag
 🇱🇾	flag libya	flag
 🇲🇦	flag morocco	flag
+🇲🇨	flag monaco	flag
 🇲🇩	flag moldova	flag
 🇲🇪	flag montenegro	flag
+🇲🇫	flag st martin	flag
 🇲🇬	flag madagascar	flag
+🇲🇭	flag marshall islands	flag
 🇲🇰	flag north macedonia	flag
 🇲🇱	flag mali	flag
 🇲🇲	flag myanmar burma	flag
 🇲🇳	flag mongolia	flag
+🇲🇴	flag macao sar china	flag
+🇲🇵	flag northern mariana islands	flag
+🇲🇶	flag martinique	flag
+🇲🇷	flag mauritania	flag
+🇲🇸	flag montserrat	flag
+🇲🇹	flag malta	flag
+🇲🇺	flag mauritius	flag
+🇲🇻	flag maldives	flag
+🇲🇼	flag malawi	flag
 🇲🇽	flag mexico	flag
 🇲🇾	flag malaysia	flag
 🇲🇿	flag mozambique	flag
+🇳🇦	flag namibia	flag
+🇳🇨	flag new caledonia	flag
 🇳🇪	flag niger	flag
+🇳🇫	flag norfolk island	flag
 🇳🇬	flag nigeria	flag
 🇳🇮	flag nicaragua	flag
 🇳🇱	flag netherlands	flag
 🇳🇴	flag norway	flag
 🇳🇵	flag nepal	flag
+🇳🇷	flag nauru	flag
+🇳🇺	flag niue	flag
 🇳🇿	flag new zealand	flag
 🇴🇲	flag oman	flag
 🇵🇦	flag panama	flag
 🇵🇪	flag peru	flag
+🇵🇫	flag french polynesia	flag
 🇵🇬	flag papua new guinea	flag
 🇵🇭	flag philippines	flag
 🇵🇰	flag pakistan	flag
 🇵🇱	flag poland	flag
+🇵🇲	flag st pierre miquelon	flag
+🇵🇳	flag pitcairn islands	flag
 🇵🇷	flag puerto rico	flag
 🇵🇸	flag palestinian territories	flag
 🇵🇹	flag portugal	flag
+🇵🇼	flag palau	flag
 🇵🇾	flag paraguay	flag
 🇶🇦	flag qatar	flag
+🇷🇪	flag réunion	flag
 🇷🇴	flag romania	flag
 🇷🇸	flag serbia	flag
 🇷🇺	flag russia	flag
+🇷🇼	flag rwanda	flag
 🇸🇦	flag saudi arabia	flag
+🇸🇧	flag solomon islands	flag
+🇸🇨	flag seychelles	flag
 🇸🇩	flag sudan	flag
 🇸🇪	flag sweden	flag
+        """,
+        """
 🇸🇬	flag singapore	flag
+🇸🇭	flag st helena ascension tristan da cunha	flag
 🇸🇮	flag slovenia	flag
+🇸🇯	flag svalbard jan mayen	flag
 🇸🇰	flag slovakia	flag
+🇸🇱	flag sierra leone	flag
+🇸🇲	flag san marino	flag
 🇸🇳	flag senegal	flag
+🇸🇴	flag somalia	flag
 🇸🇷	flag suriname	flag
+🇸🇸	flag south sudan	flag
+🇸🇹	flag são tomé príncipe	flag
 🇸🇻	flag el salvador	flag
+🇸🇽	flag sint maarten	flag
 🇸🇾	flag syria	flag
+🇸🇿	flag eswatini	flag
+🇹🇦	flag tristan da cunha	flag
+🇹🇨	flag turks caicos islands	flag
 🇹🇩	flag chad	flag
+🇹🇫	flag french southern and antarctic lands	flag
+🇹🇬	flag togo	flag
 🇹🇭	flag thailand	flag
 🇹🇯	flag tajikistan	flag
+🇹🇰	flag tokelau	flag
+🇹🇱	flag timor leste	flag
 🇹🇲	flag turkmenistan	flag
 🇹🇳	flag tunisia	flag
+🇹🇴	flag tonga	flag
 🇹🇷	flag türkiye	flag
 🇹🇹	flag trinidad tobago	flag
+🇹🇻	flag tuvalu	flag
 🇹🇼	flag taiwan	flag
 🇹🇿	flag tanzania	flag
 🇺🇦	flag ukraine	flag
 🇺🇬	flag uganda	flag
+🇺🇲	flag u s outlying islands	flag
+🇺🇳	flag united nations	flag
 🇺🇸	flag united states	flag
 🇺🇾	flag uruguay	flag
 🇺🇿	flag uzbekistan	flag
+🇻🇦	flag vatican city	flag
+🇻🇨	flag st vincent grenadines	flag
 🇻🇪	flag venezuela	flag
+🇻🇬	flag british virgin islands	flag
+🇻🇮	flag u s virgin islands	flag
 🇻🇳	flag vietnam	flag
+🇻🇺	flag vanuatu	flag
+🇼🇫	flag wallis futuna	flag
+🇼🇸	flag samoa	flag
+🇽🇰	flag kosovo	flag
 🇾🇪	flag yemen	flag
+🇾🇹	flag mayotte	flag
 🇿🇦	flag south africa	flag
 🇿🇲	flag zambia	flag
 🇿🇼	flag zimbabwe	flag
@@ -510,6 +657,7 @@ object EmojiAnnotations {
 🉑	japanese acceptable button	acceptable	button	ideograph	japanese
 🌀	cyclone	dizzy	hurricane	twister	typhoon	weather
 🌁	foggy	fog
+🌂	closed umbrella	closed	clothing	rain	umbrella
 🌃	night with stars	night	star	stars
 🌄	sunrise over mountains	morning	mountains	over	sun	sunrise
 🌅	sunrise	morning	nature	sun
@@ -638,8 +786,16 @@ object EmojiAnnotations {
 🎀	ribbon	celebration
 🎁	wrapped gift	birthday	bow	box	celebration	christmas	gift	present	surprise	wrapped
 🎂	birthday cake	bday	birthday	cake	celebration	dessert	happy	pastry	sweet
+🎃	jack o lantern	celebration	halloween	jack	lantern	pumpkin
 🎄	christmas tree	celebration	christmas	tree
 🎅	santa claus	celebration	christmas	claus	fairy	fantasy	father	holiday	merry	santa	tale	xmas
+🎅🏻	santa claus light skin tone	celebration	christmas	claus	fairy	fantasy	father	holiday	light skin tone	merry	santa	tale	xmas
+        """,
+        """
+🎅🏼	santa claus medium light skin tone	celebration	christmas	claus	fairy	fantasy	father	holiday	medium light skin tone	merry	santa	tale	xmas
+🎅🏽	santa claus medium skin tone	celebration	christmas	claus	fairy	fantasy	father	holiday	medium skin tone	merry	santa	tale	xmas
+🎅🏾	santa claus medium dark skin tone	celebration	christmas	claus	fairy	fantasy	father	holiday	medium dark skin tone	merry	santa	tale	xmas
+🎅🏿	santa claus dark skin tone	celebration	christmas	claus	dark skin tone	fairy	fantasy	father	holiday	merry	santa	tale	xmas
 🎆	fireworks	boom	celebration	entertainment	yolo
 🎇	sparkler	boom	celebration	fireworks	sparkle
 🎈	balloon	birthday	celebrate	celebration
@@ -652,6 +808,8 @@ object EmojiAnnotations {
 🎏	carp streamer	carp	celebration	streamer
 🎐	wind chime	bell	celebration	chime	wind
 🎑	moon viewing ceremony	celebration	ceremony	moon	viewing
+🎒	backpack	backpacking	bag	bookbag	education	rucksack	satchel	school
+🎓	graduation cap	cap	celebration	clothing	education	graduation	hat	scholar
 🎖️	military medal	award	celebration	medal	military
 🎗️	reminder ribbon	celebration	reminder	ribbon
 🎙️	studio microphone	mic	microphone	music	studio
@@ -661,8 +819,6 @@ object EmojiAnnotations {
 🎟️	admission tickets	admission	ticket	tickets
 🎠	carousel horse	carousel	entertainment	horse
 🎡	ferris wheel	amusement	ferris	park	theme	wheel
-        """,
-        """
 🎢	roller coaster	amusement	coaster	park	roller	theme
 🎣	fishing pole	entertainment	fish	fishing	pole	sport
 🎤	microphone	karaoke	mic	music	sing	sound
@@ -670,6 +826,7 @@ object EmojiAnnotations {
 🎦	cinema	camera	film	movie
 🎧	headphone	earbud	sound
 🎨	artist palette	art	artist	artsy	arty	colorful	creative	entertainment	museum	painter	painting	palette
+🎩	top hat	clothes	clothing	fancy	formal	hat	magic	top	tophat
 🎪	circus tent	circus	tent
 🎫	ticket	admission	stub
 🎬	clapper board	action	board	clapper	movie
@@ -680,6 +837,7 @@ object EmojiAnnotations {
 🎱	pool 8 ball	8	8ball	ball	billiard	eight	game	pool
 🎲	game die	dice	die	entertainment	game
 🎳	bowling	ball	game	sport	strike
+🎴	flower playing cards	card	cards	flower	game	japanese	playing
 🎵	musical note	music	musical	note	sound
 🎶	musical notes	music	musical	note	notes	sound
 🎷	saxophone	instrument	music	sax
@@ -694,31 +852,131 @@ object EmojiAnnotations {
 🏀	basketball	ball	hoop	sport
 🏁	chequered flag	checkered	chequered	finish	flag	flags	game	race	racing	sport	win
 🏂	snowboarder	ski	snow	snowboard	sport
+🏂🏻	snowboarder light skin tone	light skin tone	ski	snow	snowboard	snowboarder	sport
+🏂🏼	snowboarder medium light skin tone	medium light skin tone	ski	snow	snowboard	snowboarder	sport
+🏂🏽	snowboarder medium skin tone	medium skin tone	ski	snow	snowboard	snowboarder	sport
+🏂🏾	snowboarder medium dark skin tone	medium dark skin tone	ski	snow	snowboard	snowboarder	sport
+🏂🏿	snowboarder dark skin tone	dark skin tone	ski	snow	snowboard	snowboarder	sport
 🏃	person running	fast	hurry	marathon	move	person	quick	race	racing	run	rush	speed
 🏃‍♀️	woman running	fast	hurry	marathon	move	quick	race	racing	run	rush	speed	woman
+🏃‍♀️‍➡️	woman running facing right	facing	fast	hurry	marathon	move	quick	race	racing	right	run	rush	speed	woman
 🏃‍♂️	man running	fast	hurry	man	marathon	move	quick	race	racing	run	rush	speed
+🏃‍♂️‍➡️	man running facing right	facing	fast	hurry	man	marathon	move	quick	race	racing	right	run	rush	speed
+🏃‍➡️	person running facing right	facing	fast	hurry	marathon	move	person	quick	race	racing	right	run	rush	speed
 🏃🏻	person running light skin tone	fast	hurry	light skin tone	marathon	move	person	quick	race	racing	run	rush	speed
+🏃🏻‍♀️	woman running light skin tone	fast	hurry	light skin tone	marathon	move	quick	race	racing	run	rush	speed	woman
+🏃🏻‍♀️‍➡️	woman running light skin tone facing right	facing	fast	hurry	light skin tone	marathon	move	quick	race	racing	right	run	rush	speed	woman
+🏃🏻‍♂️	man running light skin tone	fast	hurry	light skin tone	man	marathon	move	quick	race	racing	run	rush	speed
+🏃🏻‍♂️‍➡️	man running light skin tone facing right	facing	fast	hurry	light skin tone	man	marathon	move	quick	race	racing	right	run	rush	speed
+🏃🏻‍➡️	person running light skin tone facing right	facing	fast	hurry	light skin tone	marathon	move	person	quick	race	racing	right	run	rush	speed
 🏃🏼	person running medium light skin tone	fast	hurry	marathon	medium light skin tone	move	person	quick	race	racing	run	rush	speed
+🏃🏼‍♀️	woman running medium light skin tone	fast	hurry	marathon	medium light skin tone	move	quick	race	racing	run	rush	speed	woman
+🏃🏼‍♀️‍➡️	woman running medium light skin tone facing right	facing	fast	hurry	marathon	medium light skin tone	move	quick	race	racing	right	run	rush	speed	woman
+🏃🏼‍♂️	man running medium light skin tone	fast	hurry	man	marathon	medium light skin tone	move	quick	race	racing	run	rush	speed
+🏃🏼‍♂️‍➡️	man running medium light skin tone facing right	facing	fast	hurry	man	marathon	medium light skin tone	move	quick	race	racing	right	run	rush	speed
+🏃🏼‍➡️	person running medium light skin tone facing right	facing	fast	hurry	marathon	medium light skin tone	move	person	quick	race	racing	right	run	rush	speed
 🏃🏽	person running medium skin tone	fast	hurry	marathon	medium skin tone	move	person	quick	race	racing	run	rush	speed
+🏃🏽‍♀️	woman running medium skin tone	fast	hurry	marathon	medium skin tone	move	quick	race	racing	run	rush	speed	woman
+🏃🏽‍♀️‍➡️	woman running medium skin tone facing right	facing	fast	hurry	marathon	medium skin tone	move	quick	race	racing	right	run	rush	speed	woman
+🏃🏽‍♂️	man running medium skin tone	fast	hurry	man	marathon	medium skin tone	move	quick	race	racing	run	rush	speed
+🏃🏽‍♂️‍➡️	man running medium skin tone facing right	facing	fast	hurry	man	marathon	medium skin tone	move	quick	race	racing	right	run	rush	speed
+🏃🏽‍➡️	person running medium skin tone facing right	facing	fast	hurry	marathon	medium skin tone	move	person	quick	race	racing	right	run	rush	speed
 🏃🏾	person running medium dark skin tone	fast	hurry	marathon	medium dark skin tone	move	person	quick	race	racing	run	rush	speed
+🏃🏾‍♀️	woman running medium dark skin tone	fast	hurry	marathon	medium dark skin tone	move	quick	race	racing	run	rush	speed	woman
+🏃🏾‍♀️‍➡️	woman running medium dark skin tone facing right	facing	fast	hurry	marathon	medium dark skin tone	move	quick	race	racing	right	run	rush	speed	woman
+🏃🏾‍♂️	man running medium dark skin tone	fast	hurry	man	marathon	medium dark skin tone	move	quick	race	racing	run	rush	speed
+🏃🏾‍♂️‍➡️	man running medium dark skin tone facing right	facing	fast	hurry	man	marathon	medium dark skin tone	move	quick	race	racing	right	run	rush	speed
+🏃🏾‍➡️	person running medium dark skin tone facing right	facing	fast	hurry	marathon	medium dark skin tone	move	person	quick	race	racing	right	run	rush	speed
 🏃🏿	person running dark skin tone	dark skin tone	fast	hurry	marathon	move	person	quick	race	racing	run	rush	speed
+🏃🏿‍♀️	woman running dark skin tone	dark skin tone	fast	hurry	marathon	move	quick	race	racing	run	rush	speed	woman
+🏃🏿‍♀️‍➡️	woman running dark skin tone facing right	dark skin tone	facing	fast	hurry	marathon	move	quick	race	racing	right	run	rush	speed	woman
+🏃🏿‍♂️	man running dark skin tone	dark skin tone	fast	hurry	man	marathon	move	quick	race	racing	run	rush	speed
+🏃🏿‍♂️‍➡️	man running dark skin tone facing right	dark skin tone	facing	fast	hurry	man	marathon	move	quick	race	racing	right	run	rush	speed
+🏃🏿‍➡️	person running dark skin tone facing right	dark skin tone	facing	fast	hurry	marathon	move	person	quick	race	racing	right	run	rush	speed
 🏄	person surfing	beach	ocean	person	sport	surf	surfer	surfing	swell	waves
 🏄‍♀️	woman surfing	beach	ocean	person	sport	surf	surfer	surfing	swell	waves
 🏄‍♂️	man surfing	beach	man	ocean	sport	surf	surfer	surfing	swell	waves
+🏄🏻	person surfing light skin tone	beach	light skin tone	ocean	person	sport	surf	surfer	surfing	swell	waves
+🏄🏻‍♀️	woman surfing light skin tone	beach	light skin tone	ocean	person	sport	surf	surfer	surfing	swell	waves
+🏄🏻‍♂️	man surfing light skin tone	beach	light skin tone	man	ocean	sport	surf	surfer	surfing	swell	waves
+🏄🏼	person surfing medium light skin tone	beach	medium light skin tone	ocean	person	sport	surf	surfer	surfing	swell	waves
+🏄🏼‍♀️	woman surfing medium light skin tone	beach	medium light skin tone	ocean	person	sport	surf	surfer	surfing	swell	waves
+🏄🏼‍♂️	man surfing medium light skin tone	beach	man	medium light skin tone	ocean	sport	surf	surfer	surfing	swell	waves
+        """,
+        """
+🏄🏽	person surfing medium skin tone	beach	medium skin tone	ocean	person	sport	surf	surfer	surfing	swell	waves
+🏄🏽‍♀️	woman surfing medium skin tone	beach	medium skin tone	ocean	person	sport	surf	surfer	surfing	swell	waves
+🏄🏽‍♂️	man surfing medium skin tone	beach	man	medium skin tone	ocean	sport	surf	surfer	surfing	swell	waves
+🏄🏾	person surfing medium dark skin tone	beach	medium dark skin tone	ocean	person	sport	surf	surfer	surfing	swell	waves
+🏄🏾‍♀️	woman surfing medium dark skin tone	beach	medium dark skin tone	ocean	person	sport	surf	surfer	surfing	swell	waves
+🏄🏾‍♂️	man surfing medium dark skin tone	beach	man	medium dark skin tone	ocean	sport	surf	surfer	surfing	swell	waves
+🏄🏿	person surfing dark skin tone	beach	dark skin tone	ocean	person	sport	surf	surfer	surfing	swell	waves
+🏄🏿‍♀️	woman surfing dark skin tone	beach	dark skin tone	ocean	person	sport	surf	surfer	surfing	swell	waves
+🏄🏿‍♂️	man surfing dark skin tone	beach	dark skin tone	man	ocean	sport	surf	surfer	surfing	swell	waves
 🏅	sports medal	award	gold	medal	sports	winner
 🏆	trophy	champion	champs	prize	slay	sport	victory	win	winning
 🏇	horse racing	horse	jockey	racehorse	racing	riding	sport
+🏇🏻	horse racing light skin tone	horse	jockey	light skin tone	racehorse	racing	riding	sport
+🏇🏼	horse racing medium light skin tone	horse	jockey	medium light skin tone	racehorse	racing	riding	sport
+🏇🏽	horse racing medium skin tone	horse	jockey	medium skin tone	racehorse	racing	riding	sport
+🏇🏾	horse racing medium dark skin tone	horse	jockey	medium dark skin tone	racehorse	racing	riding	sport
+🏇🏿	horse racing dark skin tone	dark skin tone	horse	jockey	racehorse	racing	riding	sport
 🏈	american football	american	ball	bowl	football	sport	super
 🏉	rugby football	ball	football	rugby	sport
 🏊	person swimming	freestyle	person	sport	swim	swimmer	swimming	triathlon
 🏊‍♀️	woman swimming	freestyle	man	sport	swim	swimmer	swimming	triathlon
 🏊‍♂️	man swimming	freestyle	man	sport	swim	swimmer	swimming	triathlon
+🏊🏻	person swimming light skin tone	freestyle	light skin tone	person	sport	swim	swimmer	swimming	triathlon
+🏊🏻‍♀️	woman swimming light skin tone	freestyle	light skin tone	man	sport	swim	swimmer	swimming	triathlon
+🏊🏻‍♂️	man swimming light skin tone	freestyle	light skin tone	man	sport	swim	swimmer	swimming	triathlon
+🏊🏼	person swimming medium light skin tone	freestyle	medium light skin tone	person	sport	swim	swimmer	swimming	triathlon
+🏊🏼‍♀️	woman swimming medium light skin tone	freestyle	man	medium light skin tone	sport	swim	swimmer	swimming	triathlon
+🏊🏼‍♂️	man swimming medium light skin tone	freestyle	man	medium light skin tone	sport	swim	swimmer	swimming	triathlon
+🏊🏽	person swimming medium skin tone	freestyle	medium skin tone	person	sport	swim	swimmer	swimming	triathlon
+🏊🏽‍♀️	woman swimming medium skin tone	freestyle	man	medium skin tone	sport	swim	swimmer	swimming	triathlon
+🏊🏽‍♂️	man swimming medium skin tone	freestyle	man	medium skin tone	sport	swim	swimmer	swimming	triathlon
+🏊🏾	person swimming medium dark skin tone	freestyle	medium dark skin tone	person	sport	swim	swimmer	swimming	triathlon
+🏊🏾‍♀️	woman swimming medium dark skin tone	freestyle	man	medium dark skin tone	sport	swim	swimmer	swimming	triathlon
+🏊🏾‍♂️	man swimming medium dark skin tone	freestyle	man	medium dark skin tone	sport	swim	swimmer	swimming	triathlon
+🏊🏿	person swimming dark skin tone	dark skin tone	freestyle	person	sport	swim	swimmer	swimming	triathlon
+🏊🏿‍♀️	woman swimming dark skin tone	dark skin tone	freestyle	man	sport	swim	swimmer	swimming	triathlon
+🏊🏿‍♂️	man swimming dark skin tone	dark skin tone	freestyle	man	sport	swim	swimmer	swimming	triathlon
 🏋️	person lifting weights	barbell	bodybuilder	deadlift	lifter	lifting	person	powerlifting	weight	weightlifter	weights	workout
 🏋️‍♀️	woman lifting weights	barbell	bodybuilder	deadlift	lifter	lifting	powerlifting	weight	weightlifter	weights	woman	workout
 🏋️‍♂️	man lifting weights	barbell	bodybuilder	deadlift	lifter	lifting	man	powerlifting	weight	weightlifter	weights	workout
+🏋🏻	person lifting weights light skin tone	barbell	bodybuilder	deadlift	lifter	lifting	light skin tone	person	powerlifting	weight	weightlifter	weights	workout
+🏋🏻‍♀️	woman lifting weights light skin tone	barbell	bodybuilder	deadlift	lifter	lifting	light skin tone	powerlifting	weight	weightlifter	weights	woman	workout
+🏋🏻‍♂️	man lifting weights light skin tone	barbell	bodybuilder	deadlift	lifter	lifting	light skin tone	man	powerlifting	weight	weightlifter	weights	workout
+🏋🏼	person lifting weights medium light skin tone	barbell	bodybuilder	deadlift	lifter	lifting	medium light skin tone	person	powerlifting	weight	weightlifter	weights	workout
+🏋🏼‍♀️	woman lifting weights medium light skin tone	barbell	bodybuilder	deadlift	lifter	lifting	medium light skin tone	powerlifting	weight	weightlifter	weights	woman	workout
+🏋🏼‍♂️	man lifting weights medium light skin tone	barbell	bodybuilder	deadlift	lifter	lifting	man	medium light skin tone	powerlifting	weight	weightlifter	weights	workout
+🏋🏽	person lifting weights medium skin tone	barbell	bodybuilder	deadlift	lifter	lifting	medium skin tone	person	powerlifting	weight	weightlifter	weights	workout
+🏋🏽‍♀️	woman lifting weights medium skin tone	barbell	bodybuilder	deadlift	lifter	lifting	medium skin tone	powerlifting	weight	weightlifter	weights	woman	workout
+🏋🏽‍♂️	man lifting weights medium skin tone	barbell	bodybuilder	deadlift	lifter	lifting	man	medium skin tone	powerlifting	weight	weightlifter	weights	workout
+🏋🏾	person lifting weights medium dark skin tone	barbell	bodybuilder	deadlift	lifter	lifting	medium dark skin tone	person	powerlifting	weight	weightlifter	weights	workout
+🏋🏾‍♀️	woman lifting weights medium dark skin tone	barbell	bodybuilder	deadlift	lifter	lifting	medium dark skin tone	powerlifting	weight	weightlifter	weights	woman	workout
+🏋🏾‍♂️	man lifting weights medium dark skin tone	barbell	bodybuilder	deadlift	lifter	lifting	man	medium dark skin tone	powerlifting	weight	weightlifter	weights	workout
+🏋🏿	person lifting weights dark skin tone	barbell	bodybuilder	dark skin tone	deadlift	lifter	lifting	person	powerlifting	weight	weightlifter	weights	workout
+🏋🏿‍♀️	woman lifting weights dark skin tone	barbell	bodybuilder	dark skin tone	deadlift	lifter	lifting	powerlifting	weight	weightlifter	weights	woman	workout
+🏋🏿‍♂️	man lifting weights dark skin tone	barbell	bodybuilder	dark skin tone	deadlift	lifter	lifting	man	powerlifting	weight	weightlifter	weights	workout
 🏌️	person golfing	ball	birdie	caddy	driving	golf	golfing	green	person	pga	putt	range	tee
 🏌️‍♀️	woman golfing	ball	birdie	caddy	driving	golf	golfing	green	pga	putt	range	tee	woman
 🏌️‍♂️	man golfing	ball	birdie	caddy	driving	golf	golfing	green	man	pga	putt	range	tee
+🏌🏻	person golfing light skin tone	ball	birdie	caddy	driving	golf	golfing	green	light skin tone	person	pga	putt	range	tee
+🏌🏻‍♀️	woman golfing light skin tone	ball	birdie	caddy	driving	golf	golfing	green	light skin tone	pga	putt	range	tee	woman
+🏌🏻‍♂️	man golfing light skin tone	ball	birdie	caddy	driving	golf	golfing	green	light skin tone	man	pga	putt	range	tee
+🏌🏼	person golfing medium light skin tone	ball	birdie	caddy	driving	golf	golfing	green	medium light skin tone	person	pga	putt	range	tee
+🏌🏼‍♀️	woman golfing medium light skin tone	ball	birdie	caddy	driving	golf	golfing	green	medium light skin tone	pga	putt	range	tee	woman
+🏌🏼‍♂️	man golfing medium light skin tone	ball	birdie	caddy	driving	golf	golfing	green	man	medium light skin tone	pga	putt	range	tee
+🏌🏽	person golfing medium skin tone	ball	birdie	caddy	driving	golf	golfing	green	medium skin tone	person	pga	putt	range	tee
+🏌🏽‍♀️	woman golfing medium skin tone	ball	birdie	caddy	driving	golf	golfing	green	medium skin tone	pga	putt	range	tee	woman
+🏌🏽‍♂️	man golfing medium skin tone	ball	birdie	caddy	driving	golf	golfing	green	man	medium skin tone	pga	putt	range	tee
+🏌🏾	person golfing medium dark skin tone	ball	birdie	caddy	driving	golf	golfing	green	medium dark skin tone	person	pga	putt	range	tee
+🏌🏾‍♀️	woman golfing medium dark skin tone	ball	birdie	caddy	driving	golf	golfing	green	medium dark skin tone	pga	putt	range	tee	woman
+🏌🏾‍♂️	man golfing medium dark skin tone	ball	birdie	caddy	driving	golf	golfing	green	man	medium dark skin tone	pga	putt	range	tee
+🏌🏿	person golfing dark skin tone	ball	birdie	caddy	dark skin tone	driving	golf	golfing	green	person	pga	putt	range	tee
+🏌🏿‍♀️	woman golfing dark skin tone	ball	birdie	caddy	dark skin tone	driving	golf	golfing	green	pga	putt	range	tee	woman
+🏌🏿‍♂️	man golfing dark skin tone	ball	birdie	caddy	dark skin tone	driving	golf	golfing	green	man	pga	putt	range	tee
 🏍️	motorcycle	racing
 🏎️	racing car	car	racing	zoom
 🏏	cricket game	ball	bat	cricket	game
@@ -738,6 +996,8 @@ object EmojiAnnotations {
 🏝️	desert island	desert	island
 🏞️	national park	national	park
 🏟️	stadium
+        """,
+        """
 🏠	house	building	country	heart	home	ranch	settle	simple	suburban	suburbia	where
 🏡	house with garden	building	country	garden	heart	home	house	ranch	settle	simple	suburban	suburbia	where
 🏢	office building	building	city	cubical	job	office
@@ -760,11 +1020,19 @@ object EmojiAnnotations {
 🏳️‍🌈	rainbow flag	bisexual	flag	gay	genderqueer	glbt	glbtq	lesbian	lgbt	lgbtq	lgbtqia	pride	queer	rainbow	trans	transgender
 🏴	black flag	black	flag	waving
 🏴‍☠️	pirate flag	flag	jolly	pirate	plunder	roger	treasure
+🏴󠁧󠁢󠁥󠁮󠁧󠁿	flag england	flag
+🏴󠁧󠁢󠁳󠁣󠁴󠁿	flag scotland	flag
+🏴󠁧󠁢󠁷󠁬󠁳󠁿	flag wales	flag
 🏵️	rosette	plant
 🏷️	label	tag
 🏸	badminton	birdie	game	racquet	shuttlecock
 🏹	bow and arrow	archer	archery	arrow	bow	sagittarius	tool	weapon	zodiac
 🏺	amphora	aquarius	cooking	drink	jug	tool	weapon	zodiac
+🏻	light skin tone	1 2	light	skin	tone	type
+🏼	medium light skin tone	3	medium light	skin	tone	type
+🏽	medium skin tone	4	medium	skin	tone	type
+🏾	medium dark skin tone	5	medium dark	skin	tone	type
+🏿	dark skin tone	6	dark	skin	tone	type
 🐀	rat	animal
 🐁	mouse	animal	animals
 🐂	ox	animal	animals	bull	farm	taurus	zodiac
@@ -806,6 +1074,8 @@ object EmojiAnnotations {
 🐤	baby chick	animal	baby	bird	chick	ornithology
 🐥	front facing baby chick	animal	baby	bird	chick	front facing	newborn	ornithology
 🐦	bird	animal	ornithology
+🐦‍⬛	black bird	animal	beak	bird	black	caw	corvid	crow	ornithology	raven	rook
+🐦‍🔥	phoenix	ascend	ascension	emerge	fantasy	firebird	glory	immortal	rebirth	reincarnation	reinvent	renewal	revival	revive	rise	transform
 🐧	penguin	animal	antarctica	bird	ornithology
 🐨	koala	animal	australia	bear	down	face	marsupial	under
 🐩	poodle	animal	dog	fluffy
@@ -865,8 +1135,6 @@ object EmojiAnnotations {
 👈🏻	backhand index pointing left light skin tone	backhand	finger	hand	index	left	light skin tone	point	pointing
 👈🏼	backhand index pointing left medium light skin tone	backhand	finger	hand	index	left	medium light skin tone	point	pointing
 👈🏽	backhand index pointing left medium skin tone	backhand	finger	hand	index	left	medium skin tone	point	pointing
-        """,
-        """
 👈🏾	backhand index pointing left medium dark skin tone	backhand	finger	hand	index	left	medium dark skin tone	point	pointing
 👈🏿	backhand index pointing left dark skin tone	backhand	dark skin tone	finger	hand	index	left	point	pointing
 👉	backhand index pointing right	backhand	finger	hand	index	point	pointing	right
@@ -882,6 +1150,8 @@ object EmojiAnnotations {
 👊🏾	oncoming fist medium dark skin tone	absolutely	agree	boom	bro	bruh	bump	clenched	correct	fist	hand	knuckle	medium dark skin tone	oncoming	pound	punch	rock	ttyl
 👊🏿	oncoming fist dark skin tone	absolutely	agree	boom	bro	bruh	bump	clenched	correct	dark skin tone	fist	hand	knuckle	oncoming	pound	punch	rock	ttyl
 👋	waving hand	bye	cya	g2g	greetings	gtg	hand	hello	hey	hi	later	outtie	ttfn	ttyl	wave	yo	you
+        """,
+        """
 👋🏻	waving hand light skin tone	bye	cya	g2g	greetings	gtg	hand	hello	hey	hi	later	light skin tone	outtie	ttfn	ttyl	wave	yo	you
 👋🏼	waving hand medium light skin tone	bye	cya	g2g	greetings	gtg	hand	hello	hey	hi	later	medium light skin tone	outtie	ttfn	ttyl	wave	yo	you
 👋🏽	waving hand medium skin tone	bye	cya	g2g	greetings	gtg	hand	hello	hey	hi	later	medium skin tone	outtie	ttfn	ttyl	wave	yo	you
@@ -917,6 +1187,25 @@ object EmojiAnnotations {
 👐🏽	open hands medium skin tone	hand	hands	hug	jazz	medium skin tone	open	swerve
 👐🏾	open hands medium dark skin tone	hand	hands	hug	jazz	medium dark skin tone	open	swerve
 👐🏿	open hands dark skin tone	dark skin tone	hand	hands	hug	jazz	open	swerve
+👑	crown	clothing	family	king	medieval	queen	royal	royalty	win
+👒	woman s hat	clothes	clothing	garden	hat	hats	party	woman	woman s
+👓	glasses	clothing	eye	eyeglasses	eyewear
+👔	necktie	clothing	employed	serious	shirt	tie
+👕	t shirt	blue	casual	clothes	clothing	collar	dressed	shirt	shopping	tshirt	weekend
+👖	jeans	blue	casual	clothes	clothing	denim	dressed	pants	shopping	trousers	weekend
+👗	dress	clothes	clothing	dressed	fancy	shopping
+👘	kimono	clothing	comfortable
+👙	bikini	bathing	beach	clothing	pool	suit	swim
+👚	woman s clothes	blouse	clothes	clothing	collar	dress	dressed	lady	shirt	shopping	woman	woman s
+👛	purse	clothes	clothing	coin	dress	fancy	handbag	shopping
+👜	handbag	bag	clothes	clothing	dress	lady	purse	shopping
+👝	clutch bag	bag	clothes	clothing	clutch	dress	handbag	pouch	purse
+👞	man s shoe	brown	clothes	clothing	feet	foot	kick	man	man s	shoe	shoes	shopping
+👟	running shoe	athletic	clothes	clothing	fast	kick	running	shoe	shoes	shopping	sneaker	tennis
+👠	high heeled shoe	clothes	clothing	dress	fashion	heel	heels	high heeled	shoe	shoes	shopping	stiletto	woman
+👡	woman s sandal	clothing	sandal	shoe	woman	woman s
+👢	woman s boot	boot	clothes	clothing	dress	shoe	shoes	shopping	woman	woman s
+👣	footprints	barefoot	clothing	footprint	omw	print	walk
 👤	bust in silhouette	bust	mysterious	shadow	silhouette
 👥	busts in silhouette	bff	bust	busts	everyone	friend	friends	people	silhouette
 👦	boy	bright eyed	child	grandson	kid	son	young	younger
@@ -935,6 +1224,8 @@ object EmojiAnnotations {
 👨‍⚕️	man health worker	doctor	health	healthcare	man	nurse	therapist	worker
 👨‍⚖️	man judge	judge	justice	law	man	scales
 👨‍✈️	man pilot	man	pilot	plane
+👨‍❤️‍👨	couple with heart man man	anniversary	babe	bae	couple	dating	heart	kiss	love	man	person	relationship	romance	together	you
+👨‍❤️‍💋‍👨	kiss man man	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	mwah	person	romance	together	xoxo
 👨‍🌾	man farmer	farmer	gardener	man	rancher
 👨‍🍳	man cook	chef	cook	man
 👨‍🍼	man feeding baby	baby	dad	father	feed	feeding	man	nanny	newborn	nursing
@@ -943,6 +1234,21 @@ object EmojiAnnotations {
 👨‍🎨	man artist	artist	man	palette
 👨‍🏫	man teacher	instructor	lecturer	man	professor	teacher
 👨‍🏭	man factory worker	assembly	factory	industrial	man	worker
+👨‍👦	family man boy	boy	child	family	man
+👨‍👦‍👦	family man boy boy	boy	child	family	man
+👨‍👧	family man girl	child	family	girl	man
+👨‍👧‍👦	family man girl boy	boy	child	family	girl	man
+👨‍👧‍👧	family man girl girl	child	family	girl	man
+👨‍👨‍👦	family man man boy	boy	child	family	man
+👨‍👨‍👦‍👦	family man man boy boy	boy	child	family	man
+👨‍👨‍👧	family man man girl	child	family	girl	man
+👨‍👨‍👧‍👦	family man man girl boy	boy	child	family	girl	man
+👨‍👨‍👧‍👧	family man man girl girl	child	family	girl	man
+👨‍👩‍👦	family man woman boy	boy	child	family	man	woman
+👨‍👩‍👦‍👦	family man woman boy boy	boy	child	family	man	woman
+👨‍👩‍👧	family man woman girl	child	family	girl	man	woman
+👨‍👩‍👧‍👦	family man woman girl boy	boy	child	family	girl	man	woman
+👨‍👩‍👧‍👧	family man woman girl girl	child	family	girl	man	woman
 👨‍💻	man technologist	coder	computer	developer	inventor	man	software	technologist
 👨‍💼	man office worker	architect	business	man	manager	office	white collar	worker
 👨‍🔧	man mechanic	electrician	man	mechanic	plumber	tradesperson
@@ -950,21 +1256,281 @@ object EmojiAnnotations {
 👨‍🚀	man astronaut	astronaut	man	rocket	space
 👨‍🚒	man firefighter	fire	firefighter	firetruck	man
 👨‍🦯	man with white cane	accessibility	blind	cane	man	probing	white
+👨‍🦯‍➡️	man with white cane facing right	accessibility	blind	cane	facing	man	probing	right	white
 👨‍🦰	man red hair	adult	bro	man	red hair
 👨‍🦱	man curly hair	adult	bro	curly hair	man
 👨‍🦲	man bald	adult	bald	bro	man
 👨‍🦳	man white hair	adult	bro	man	white hair
 👨‍🦼	man in motorized wheelchair	accessibility	man	motorized	wheelchair
+👨‍🦼‍➡️	man in motorized wheelchair facing right	accessibility	facing	man	motorized	right	wheelchair
 👨‍🦽	man in manual wheelchair	accessibility	man	manual	wheelchair
+👨‍🦽‍➡️	man in manual wheelchair facing right	accessibility	facing	man	manual	right	wheelchair
+        """,
+        """
 👨🏻	man light skin tone	adult	bro	light skin tone	man
+👨🏻‍⚕️	man health worker light skin tone	doctor	health	healthcare	light skin tone	man	nurse	therapist	worker
+👨🏻‍⚖️	man judge light skin tone	judge	justice	law	light skin tone	man	scales
+👨🏻‍✈️	man pilot light skin tone	light skin tone	man	pilot	plane
+👨🏻‍❤️‍👨🏻	couple with heart man man light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	man	person	relationship	romance	together	you
+👨🏻‍❤️‍👨🏼	couple with heart man man light skin tone medium light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	man	medium light skin tone	person	relationship	romance	together	you
+👨🏻‍❤️‍👨🏽	couple with heart man man light skin tone medium skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	man	medium skin tone	person	relationship	romance	together	you
+👨🏻‍❤️‍👨🏾	couple with heart man man light skin tone medium dark skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	man	medium dark skin tone	person	relationship	romance	together	you
+👨🏻‍❤️‍👨🏿	couple with heart man man light skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	light skin tone	love	man	person	relationship	romance	together	you
+👨🏻‍❤️‍💋‍👨🏻	kiss man man light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	man	mwah	person	romance	together	xoxo
+👨🏻‍❤️‍💋‍👨🏼	kiss man man light skin tone medium light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	man	medium light skin tone	mwah	person	romance	together	xoxo
+👨🏻‍❤️‍💋‍👨🏽	kiss man man light skin tone medium skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	man	medium skin tone	mwah	person	romance	together	xoxo
+👨🏻‍❤️‍💋‍👨🏾	kiss man man light skin tone medium dark skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	man	medium dark skin tone	mwah	person	romance	together	xoxo
+👨🏻‍❤️‍💋‍👨🏿	kiss man man light skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	light skin tone	love	man	mwah	person	romance	together	xoxo
+👨🏻‍🌾	man farmer light skin tone	farmer	gardener	light skin tone	man	rancher
+👨🏻‍🍳	man cook light skin tone	chef	cook	light skin tone	man
+👨🏻‍🍼	man feeding baby light skin tone	baby	dad	father	feed	feeding	light skin tone	man	nanny	newborn	nursing
+👨🏻‍🎓	man student light skin tone	graduate	light skin tone	man	student
+👨🏻‍🎤	man singer light skin tone	actor	entertainer	light skin tone	man	rock	rockstar	singer	star
+👨🏻‍🎨	man artist light skin tone	artist	light skin tone	man	palette
+👨🏻‍🏫	man teacher light skin tone	instructor	lecturer	light skin tone	man	professor	teacher
+👨🏻‍🏭	man factory worker light skin tone	assembly	factory	industrial	light skin tone	man	worker
+👨🏻‍🐰‍👨🏼	men with bunny ears light skin tone medium light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium light skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏻‍🐰‍👨🏽	men with bunny ears light skin tone medium skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏻‍🐰‍👨🏾	men with bunny ears light skin tone medium dark skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium dark skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏻‍🐰‍👨🏿	men with bunny ears light skin tone dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	light skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏻‍💻	man technologist light skin tone	coder	computer	developer	inventor	light skin tone	man	software	technologist
+👨🏻‍💼	man office worker light skin tone	architect	business	light skin tone	man	manager	office	white collar	worker
+👨🏻‍🔧	man mechanic light skin tone	electrician	light skin tone	man	mechanic	plumber	tradesperson
+👨🏻‍🔬	man scientist light skin tone	biologist	chemist	engineer	light skin tone	man	mathematician	physicist	scientist
+👨🏻‍🚀	man astronaut light skin tone	astronaut	light skin tone	man	rocket	space
+👨🏻‍🚒	man firefighter light skin tone	fire	firefighter	firetruck	light skin tone	man
+👨🏻‍🤝‍👨🏼	men holding hands light skin tone medium light skin tone	bae	bestie	bff	boys	brothers	couple	dating	flirt	friends	hand	hold	light skin tone	medium light skin tone	men	twins
+👨🏻‍🤝‍👨🏽	men holding hands light skin tone medium skin tone	bae	bestie	bff	boys	brothers	couple	dating	flirt	friends	hand	hold	light skin tone	medium skin tone	men	twins
+👨🏻‍🤝‍👨🏾	men holding hands light skin tone medium dark skin tone	bae	bestie	bff	boys	brothers	couple	dating	flirt	friends	hand	hold	light skin tone	medium dark skin tone	men	twins
+👨🏻‍🤝‍👨🏿	men holding hands light skin tone dark skin tone	bae	bestie	bff	boys	brothers	couple	dark skin tone	dating	flirt	friends	hand	hold	light skin tone	men	twins
+👨🏻‍🦯	man with white cane light skin tone	accessibility	blind	cane	light skin tone	man	probing	white
+👨🏻‍🦯‍➡️	man with white cane light skin tone facing right	accessibility	blind	cane	facing	light skin tone	man	probing	right	white
+👨🏻‍🦰	man light skin tone red hair	adult	bro	light skin tone	man	red hair
+👨🏻‍🦱	man light skin tone curly hair	adult	bro	curly hair	light skin tone	man
+👨🏻‍🦲	man light skin tone bald	adult	bald	bro	light skin tone	man
+👨🏻‍🦳	man light skin tone white hair	adult	bro	light skin tone	man	white hair
+👨🏻‍🦼	man in motorized wheelchair light skin tone	accessibility	light skin tone	man	motorized	wheelchair
+👨🏻‍🦼‍➡️	man in motorized wheelchair light skin tone facing right	accessibility	facing	light skin tone	man	motorized	right	wheelchair
+👨🏻‍🦽	man in manual wheelchair light skin tone	accessibility	light skin tone	man	manual	wheelchair
+👨🏻‍🦽‍➡️	man in manual wheelchair light skin tone facing right	accessibility	facing	light skin tone	man	manual	right	wheelchair
+👨🏻‍🫯‍👨🏼	men wrestling light skin tone medium light skin tone	combat	duel	grapple	light skin tone	medium light skin tone	men	ring	tournament	wrestle	wrestling
+👨🏻‍🫯‍👨🏽	men wrestling light skin tone medium skin tone	combat	duel	grapple	light skin tone	medium skin tone	men	ring	tournament	wrestle	wrestling
+👨🏻‍🫯‍👨🏾	men wrestling light skin tone medium dark skin tone	combat	duel	grapple	light skin tone	medium dark skin tone	men	ring	tournament	wrestle	wrestling
+👨🏻‍🫯‍👨🏿	men wrestling light skin tone dark skin tone	combat	dark skin tone	duel	grapple	light skin tone	men	ring	tournament	wrestle	wrestling
 👨🏼	man medium light skin tone	adult	bro	man	medium light skin tone
+👨🏼‍⚕️	man health worker medium light skin tone	doctor	health	healthcare	man	medium light skin tone	nurse	therapist	worker
+👨🏼‍⚖️	man judge medium light skin tone	judge	justice	law	man	medium light skin tone	scales
+👨🏼‍✈️	man pilot medium light skin tone	man	medium light skin tone	pilot	plane
+👨🏼‍❤️‍👨🏻	couple with heart man man medium light skin tone light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	man	medium light skin tone	person	relationship	romance	together	you
+👨🏼‍❤️‍👨🏼	couple with heart man man medium light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium light skin tone	person	relationship	romance	together	you
+👨🏼‍❤️‍👨🏽	couple with heart man man medium light skin tone medium skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium light skin tone	medium skin tone	person	relationship	romance	together	you
+👨🏼‍❤️‍👨🏾	couple with heart man man medium light skin tone medium dark skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium dark skin tone	medium light skin tone	person	relationship	romance	together	you
+👨🏼‍❤️‍👨🏿	couple with heart man man medium light skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	man	medium light skin tone	person	relationship	romance	together	you
+👨🏼‍❤️‍💋‍👨🏻	kiss man man medium light skin tone light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	man	medium light skin tone	mwah	person	romance	together	xoxo
+👨🏼‍❤️‍💋‍👨🏼	kiss man man medium light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium light skin tone	mwah	person	romance	together	xoxo
+👨🏼‍❤️‍💋‍👨🏽	kiss man man medium light skin tone medium skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium light skin tone	medium skin tone	mwah	person	romance	together	xoxo
+👨🏼‍❤️‍💋‍👨🏾	kiss man man medium light skin tone medium dark skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium dark skin tone	medium light skin tone	mwah	person	romance	together	xoxo
+👨🏼‍❤️‍💋‍👨🏿	kiss man man medium light skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	man	medium light skin tone	mwah	person	romance	together	xoxo
+        """,
+        """
+👨🏼‍🌾	man farmer medium light skin tone	farmer	gardener	man	medium light skin tone	rancher
+👨🏼‍🍳	man cook medium light skin tone	chef	cook	man	medium light skin tone
+👨🏼‍🍼	man feeding baby medium light skin tone	baby	dad	father	feed	feeding	man	medium light skin tone	nanny	newborn	nursing
+👨🏼‍🎓	man student medium light skin tone	graduate	man	medium light skin tone	student
+👨🏼‍🎤	man singer medium light skin tone	actor	entertainer	man	medium light skin tone	rock	rockstar	singer	star
+👨🏼‍🎨	man artist medium light skin tone	artist	man	medium light skin tone	palette
+👨🏼‍🏫	man teacher medium light skin tone	instructor	lecturer	man	medium light skin tone	professor	teacher
+👨🏼‍🏭	man factory worker medium light skin tone	assembly	factory	industrial	man	medium light skin tone	worker
+👨🏼‍🐰‍👨🏻	men with bunny ears medium light skin tone light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium light skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏼‍🐰‍👨🏽	men with bunny ears medium light skin tone medium skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium light skin tone	medium skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏼‍🐰‍👨🏾	men with bunny ears medium light skin tone medium dark skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium dark skin tone	medium light skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏼‍🐰‍👨🏿	men with bunny ears medium light skin tone dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium light skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏼‍💻	man technologist medium light skin tone	coder	computer	developer	inventor	man	medium light skin tone	software	technologist
+👨🏼‍💼	man office worker medium light skin tone	architect	business	man	manager	medium light skin tone	office	white collar	worker
+👨🏼‍🔧	man mechanic medium light skin tone	electrician	man	mechanic	medium light skin tone	plumber	tradesperson
+👨🏼‍🔬	man scientist medium light skin tone	biologist	chemist	engineer	man	mathematician	medium light skin tone	physicist	scientist
+👨🏼‍🚀	man astronaut medium light skin tone	astronaut	man	medium light skin tone	rocket	space
+👨🏼‍🚒	man firefighter medium light skin tone	fire	firefighter	firetruck	man	medium light skin tone
+👨🏼‍🤝‍👨🏻	men holding hands medium light skin tone light skin tone	bae	bestie	bff	boys	brothers	couple	dating	flirt	friends	hand	hold	light skin tone	medium light skin tone	men	twins
+👨🏼‍🤝‍👨🏽	men holding hands medium light skin tone medium skin tone	bae	bestie	bff	boys	brothers	couple	dating	flirt	friends	hand	hold	medium light skin tone	medium skin tone	men	twins
+👨🏼‍🤝‍👨🏾	men holding hands medium light skin tone medium dark skin tone	bae	bestie	bff	boys	brothers	couple	dating	flirt	friends	hand	hold	medium dark skin tone	medium light skin tone	men	twins
+👨🏼‍🤝‍👨🏿	men holding hands medium light skin tone dark skin tone	bae	bestie	bff	boys	brothers	couple	dark skin tone	dating	flirt	friends	hand	hold	medium light skin tone	men	twins
+👨🏼‍🦯	man with white cane medium light skin tone	accessibility	blind	cane	man	medium light skin tone	probing	white
+👨🏼‍🦯‍➡️	man with white cane medium light skin tone facing right	accessibility	blind	cane	facing	man	medium light skin tone	probing	right	white
+👨🏼‍🦰	man medium light skin tone red hair	adult	bro	man	medium light skin tone	red hair
+👨🏼‍🦱	man medium light skin tone curly hair	adult	bro	curly hair	man	medium light skin tone
+👨🏼‍🦲	man medium light skin tone bald	adult	bald	bro	man	medium light skin tone
+👨🏼‍🦳	man medium light skin tone white hair	adult	bro	man	medium light skin tone	white hair
+👨🏼‍🦼	man in motorized wheelchair medium light skin tone	accessibility	man	medium light skin tone	motorized	wheelchair
+👨🏼‍🦼‍➡️	man in motorized wheelchair medium light skin tone facing right	accessibility	facing	man	medium light skin tone	motorized	right	wheelchair
+👨🏼‍🦽	man in manual wheelchair medium light skin tone	accessibility	man	manual	medium light skin tone	wheelchair
+👨🏼‍🦽‍➡️	man in manual wheelchair medium light skin tone facing right	accessibility	facing	man	manual	medium light skin tone	right	wheelchair
+👨🏼‍🫯‍👨🏻	men wrestling medium light skin tone light skin tone	combat	duel	grapple	light skin tone	medium light skin tone	men	ring	tournament	wrestle	wrestling
+👨🏼‍🫯‍👨🏽	men wrestling medium light skin tone medium skin tone	combat	duel	grapple	medium light skin tone	medium skin tone	men	ring	tournament	wrestle	wrestling
+👨🏼‍🫯‍👨🏾	men wrestling medium light skin tone medium dark skin tone	combat	duel	grapple	medium dark skin tone	medium light skin tone	men	ring	tournament	wrestle	wrestling
+👨🏼‍🫯‍👨🏿	men wrestling medium light skin tone dark skin tone	combat	dark skin tone	duel	grapple	medium light skin tone	men	ring	tournament	wrestle	wrestling
 👨🏽	man medium skin tone	adult	bro	man	medium skin tone
+👨🏽‍⚕️	man health worker medium skin tone	doctor	health	healthcare	man	medium skin tone	nurse	therapist	worker
+👨🏽‍⚖️	man judge medium skin tone	judge	justice	law	man	medium skin tone	scales
+👨🏽‍✈️	man pilot medium skin tone	man	medium skin tone	pilot	plane
+👨🏽‍❤️‍👨🏻	couple with heart man man medium skin tone light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	man	medium skin tone	person	relationship	romance	together	you
+👨🏽‍❤️‍👨🏼	couple with heart man man medium skin tone medium light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium light skin tone	medium skin tone	person	relationship	romance	together	you
+👨🏽‍❤️‍👨🏽	couple with heart man man medium skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium skin tone	person	relationship	romance	together	you
+👨🏽‍❤️‍👨🏾	couple with heart man man medium skin tone medium dark skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium dark skin tone	medium skin tone	person	relationship	romance	together	you
+👨🏽‍❤️‍👨🏿	couple with heart man man medium skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	man	medium skin tone	person	relationship	romance	together	you
+👨🏽‍❤️‍💋‍👨🏻	kiss man man medium skin tone light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	man	medium skin tone	mwah	person	romance	together	xoxo
+👨🏽‍❤️‍💋‍👨🏼	kiss man man medium skin tone medium light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium light skin tone	medium skin tone	mwah	person	romance	together	xoxo
+👨🏽‍❤️‍💋‍👨🏽	kiss man man medium skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium skin tone	mwah	person	romance	together	xoxo
+👨🏽‍❤️‍💋‍👨🏾	kiss man man medium skin tone medium dark skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium dark skin tone	medium skin tone	mwah	person	romance	together	xoxo
+👨🏽‍❤️‍💋‍👨🏿	kiss man man medium skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	man	medium skin tone	mwah	person	romance	together	xoxo
+👨🏽‍🌾	man farmer medium skin tone	farmer	gardener	man	medium skin tone	rancher
+👨🏽‍🍳	man cook medium skin tone	chef	cook	man	medium skin tone
+👨🏽‍🍼	man feeding baby medium skin tone	baby	dad	father	feed	feeding	man	medium skin tone	nanny	newborn	nursing
+👨🏽‍🎓	man student medium skin tone	graduate	man	medium skin tone	student
+👨🏽‍🎤	man singer medium skin tone	actor	entertainer	man	medium skin tone	rock	rockstar	singer	star
+👨🏽‍🎨	man artist medium skin tone	artist	man	medium skin tone	palette
+👨🏽‍🏫	man teacher medium skin tone	instructor	lecturer	man	medium skin tone	professor	teacher
+👨🏽‍🏭	man factory worker medium skin tone	assembly	factory	industrial	man	medium skin tone	worker
+👨🏽‍🐰‍👨🏻	men with bunny ears medium skin tone light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏽‍🐰‍👨🏼	men with bunny ears medium skin tone medium light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium light skin tone	medium skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏽‍🐰‍👨🏾	men with bunny ears medium skin tone medium dark skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium dark skin tone	medium skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏽‍🐰‍👨🏿	men with bunny ears medium skin tone dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏽‍💻	man technologist medium skin tone	coder	computer	developer	inventor	man	medium skin tone	software	technologist
+👨🏽‍💼	man office worker medium skin tone	architect	business	man	manager	medium skin tone	office	white collar	worker
+👨🏽‍🔧	man mechanic medium skin tone	electrician	man	mechanic	medium skin tone	plumber	tradesperson
+👨🏽‍🔬	man scientist medium skin tone	biologist	chemist	engineer	man	mathematician	medium skin tone	physicist	scientist
+        """,
+        """
+👨🏽‍🚀	man astronaut medium skin tone	astronaut	man	medium skin tone	rocket	space
+👨🏽‍🚒	man firefighter medium skin tone	fire	firefighter	firetruck	man	medium skin tone
+👨🏽‍🤝‍👨🏻	men holding hands medium skin tone light skin tone	bae	bestie	bff	boys	brothers	couple	dating	flirt	friends	hand	hold	light skin tone	medium skin tone	men	twins
+👨🏽‍🤝‍👨🏼	men holding hands medium skin tone medium light skin tone	bae	bestie	bff	boys	brothers	couple	dating	flirt	friends	hand	hold	medium light skin tone	medium skin tone	men	twins
+👨🏽‍🤝‍👨🏾	men holding hands medium skin tone medium dark skin tone	bae	bestie	bff	boys	brothers	couple	dating	flirt	friends	hand	hold	medium dark skin tone	medium skin tone	men	twins
+👨🏽‍🤝‍👨🏿	men holding hands medium skin tone dark skin tone	bae	bestie	bff	boys	brothers	couple	dark skin tone	dating	flirt	friends	hand	hold	medium skin tone	men	twins
+👨🏽‍🦯	man with white cane medium skin tone	accessibility	blind	cane	man	medium skin tone	probing	white
+👨🏽‍🦯‍➡️	man with white cane medium skin tone facing right	accessibility	blind	cane	facing	man	medium skin tone	probing	right	white
+👨🏽‍🦰	man medium skin tone red hair	adult	bro	man	medium skin tone	red hair
+👨🏽‍🦱	man medium skin tone curly hair	adult	bro	curly hair	man	medium skin tone
+👨🏽‍🦲	man medium skin tone bald	adult	bald	bro	man	medium skin tone
+👨🏽‍🦳	man medium skin tone white hair	adult	bro	man	medium skin tone	white hair
+👨🏽‍🦼	man in motorized wheelchair medium skin tone	accessibility	man	medium skin tone	motorized	wheelchair
+👨🏽‍🦼‍➡️	man in motorized wheelchair medium skin tone facing right	accessibility	facing	man	medium skin tone	motorized	right	wheelchair
+👨🏽‍🦽	man in manual wheelchair medium skin tone	accessibility	man	manual	medium skin tone	wheelchair
+👨🏽‍🦽‍➡️	man in manual wheelchair medium skin tone facing right	accessibility	facing	man	manual	medium skin tone	right	wheelchair
+👨🏽‍🫯‍👨🏻	men wrestling medium skin tone light skin tone	combat	duel	grapple	light skin tone	medium skin tone	men	ring	tournament	wrestle	wrestling
+👨🏽‍🫯‍👨🏼	men wrestling medium skin tone medium light skin tone	combat	duel	grapple	medium light skin tone	medium skin tone	men	ring	tournament	wrestle	wrestling
+👨🏽‍🫯‍👨🏾	men wrestling medium skin tone medium dark skin tone	combat	duel	grapple	medium dark skin tone	medium skin tone	men	ring	tournament	wrestle	wrestling
+👨🏽‍🫯‍👨🏿	men wrestling medium skin tone dark skin tone	combat	dark skin tone	duel	grapple	medium skin tone	men	ring	tournament	wrestle	wrestling
 👨🏾	man medium dark skin tone	adult	bro	man	medium dark skin tone
+👨🏾‍⚕️	man health worker medium dark skin tone	doctor	health	healthcare	man	medium dark skin tone	nurse	therapist	worker
+👨🏾‍⚖️	man judge medium dark skin tone	judge	justice	law	man	medium dark skin tone	scales
+👨🏾‍✈️	man pilot medium dark skin tone	man	medium dark skin tone	pilot	plane
+👨🏾‍❤️‍👨🏻	couple with heart man man medium dark skin tone light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	man	medium dark skin tone	person	relationship	romance	together	you
+👨🏾‍❤️‍👨🏼	couple with heart man man medium dark skin tone medium light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium dark skin tone	medium light skin tone	person	relationship	romance	together	you
+👨🏾‍❤️‍👨🏽	couple with heart man man medium dark skin tone medium skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium dark skin tone	medium skin tone	person	relationship	romance	together	you
+👨🏾‍❤️‍👨🏾	couple with heart man man medium dark skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium dark skin tone	person	relationship	romance	together	you
+👨🏾‍❤️‍👨🏿	couple with heart man man medium dark skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	man	medium dark skin tone	person	relationship	romance	together	you
+👨🏾‍❤️‍💋‍👨🏻	kiss man man medium dark skin tone light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	man	medium dark skin tone	mwah	person	romance	together	xoxo
+👨🏾‍❤️‍💋‍👨🏼	kiss man man medium dark skin tone medium light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium dark skin tone	medium light skin tone	mwah	person	romance	together	xoxo
+👨🏾‍❤️‍💋‍👨🏽	kiss man man medium dark skin tone medium skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium dark skin tone	medium skin tone	mwah	person	romance	together	xoxo
+👨🏾‍❤️‍💋‍👨🏾	kiss man man medium dark skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium dark skin tone	mwah	person	romance	together	xoxo
+👨🏾‍❤️‍💋‍👨🏿	kiss man man medium dark skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	man	medium dark skin tone	mwah	person	romance	together	xoxo
+👨🏾‍🌾	man farmer medium dark skin tone	farmer	gardener	man	medium dark skin tone	rancher
+👨🏾‍🍳	man cook medium dark skin tone	chef	cook	man	medium dark skin tone
+👨🏾‍🍼	man feeding baby medium dark skin tone	baby	dad	father	feed	feeding	man	medium dark skin tone	nanny	newborn	nursing
+👨🏾‍🎓	man student medium dark skin tone	graduate	man	medium dark skin tone	student
+👨🏾‍🎤	man singer medium dark skin tone	actor	entertainer	man	medium dark skin tone	rock	rockstar	singer	star
+👨🏾‍🎨	man artist medium dark skin tone	artist	man	medium dark skin tone	palette
+👨🏾‍🏫	man teacher medium dark skin tone	instructor	lecturer	man	medium dark skin tone	professor	teacher
+👨🏾‍🏭	man factory worker medium dark skin tone	assembly	factory	industrial	man	medium dark skin tone	worker
+👨🏾‍🐰‍👨🏻	men with bunny ears medium dark skin tone light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium dark skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏾‍🐰‍👨🏼	men with bunny ears medium dark skin tone medium light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium dark skin tone	medium light skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏾‍🐰‍👨🏽	men with bunny ears medium dark skin tone medium skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium dark skin tone	medium skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏾‍🐰‍👨🏿	men with bunny ears medium dark skin tone dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium dark skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏾‍💻	man technologist medium dark skin tone	coder	computer	developer	inventor	man	medium dark skin tone	software	technologist
+👨🏾‍💼	man office worker medium dark skin tone	architect	business	man	manager	medium dark skin tone	office	white collar	worker
+👨🏾‍🔧	man mechanic medium dark skin tone	electrician	man	mechanic	medium dark skin tone	plumber	tradesperson
+👨🏾‍🔬	man scientist medium dark skin tone	biologist	chemist	engineer	man	mathematician	medium dark skin tone	physicist	scientist
+👨🏾‍🚀	man astronaut medium dark skin tone	astronaut	man	medium dark skin tone	rocket	space
+👨🏾‍🚒	man firefighter medium dark skin tone	fire	firefighter	firetruck	man	medium dark skin tone
+👨🏾‍🤝‍👨🏻	men holding hands medium dark skin tone light skin tone	bae	bestie	bff	boys	brothers	couple	dating	flirt	friends	hand	hold	light skin tone	medium dark skin tone	men	twins
+👨🏾‍🤝‍👨🏼	men holding hands medium dark skin tone medium light skin tone	bae	bestie	bff	boys	brothers	couple	dating	flirt	friends	hand	hold	medium dark skin tone	medium light skin tone	men	twins
+👨🏾‍🤝‍👨🏽	men holding hands medium dark skin tone medium skin tone	bae	bestie	bff	boys	brothers	couple	dating	flirt	friends	hand	hold	medium dark skin tone	medium skin tone	men	twins
+👨🏾‍🤝‍👨🏿	men holding hands medium dark skin tone dark skin tone	bae	bestie	bff	boys	brothers	couple	dark skin tone	dating	flirt	friends	hand	hold	medium dark skin tone	men	twins
+👨🏾‍🦯	man with white cane medium dark skin tone	accessibility	blind	cane	man	medium dark skin tone	probing	white
+👨🏾‍🦯‍➡️	man with white cane medium dark skin tone facing right	accessibility	blind	cane	facing	man	medium dark skin tone	probing	right	white
+👨🏾‍🦰	man medium dark skin tone red hair	adult	bro	man	medium dark skin tone	red hair
+👨🏾‍🦱	man medium dark skin tone curly hair	adult	bro	curly hair	man	medium dark skin tone
+👨🏾‍🦲	man medium dark skin tone bald	adult	bald	bro	man	medium dark skin tone
+👨🏾‍🦳	man medium dark skin tone white hair	adult	bro	man	medium dark skin tone	white hair
+👨🏾‍🦼	man in motorized wheelchair medium dark skin tone	accessibility	man	medium dark skin tone	motorized	wheelchair
+👨🏾‍🦼‍➡️	man in motorized wheelchair medium dark skin tone facing right	accessibility	facing	man	medium dark skin tone	motorized	right	wheelchair
+👨🏾‍🦽	man in manual wheelchair medium dark skin tone	accessibility	man	manual	medium dark skin tone	wheelchair
+👨🏾‍🦽‍➡️	man in manual wheelchair medium dark skin tone facing right	accessibility	facing	man	manual	medium dark skin tone	right	wheelchair
+        """,
+        """
+👨🏾‍🫯‍👨🏻	men wrestling medium dark skin tone light skin tone	combat	duel	grapple	light skin tone	medium dark skin tone	men	ring	tournament	wrestle	wrestling
+👨🏾‍🫯‍👨🏼	men wrestling medium dark skin tone medium light skin tone	combat	duel	grapple	medium dark skin tone	medium light skin tone	men	ring	tournament	wrestle	wrestling
+👨🏾‍🫯‍👨🏽	men wrestling medium dark skin tone medium skin tone	combat	duel	grapple	medium dark skin tone	medium skin tone	men	ring	tournament	wrestle	wrestling
+👨🏾‍🫯‍👨🏿	men wrestling medium dark skin tone dark skin tone	combat	dark skin tone	duel	grapple	medium dark skin tone	men	ring	tournament	wrestle	wrestling
 👨🏿	man dark skin tone	adult	bro	dark skin tone	man
+👨🏿‍⚕️	man health worker dark skin tone	dark skin tone	doctor	health	healthcare	man	nurse	therapist	worker
+👨🏿‍⚖️	man judge dark skin tone	dark skin tone	judge	justice	law	man	scales
+👨🏿‍✈️	man pilot dark skin tone	dark skin tone	man	pilot	plane
+👨🏿‍❤️‍👨🏻	couple with heart man man dark skin tone light skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	light skin tone	love	man	person	relationship	romance	together	you
+👨🏿‍❤️‍👨🏼	couple with heart man man dark skin tone medium light skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	man	medium light skin tone	person	relationship	romance	together	you
+👨🏿‍❤️‍👨🏽	couple with heart man man dark skin tone medium skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	man	medium skin tone	person	relationship	romance	together	you
+👨🏿‍❤️‍👨🏾	couple with heart man man dark skin tone medium dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	man	medium dark skin tone	person	relationship	romance	together	you
+👨🏿‍❤️‍👨🏿	couple with heart man man dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	man	person	relationship	romance	together	you
+👨🏿‍❤️‍💋‍👨🏻	kiss man man dark skin tone light skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	light skin tone	love	man	mwah	person	romance	together	xoxo
+👨🏿‍❤️‍💋‍👨🏼	kiss man man dark skin tone medium light skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	man	medium light skin tone	mwah	person	romance	together	xoxo
+👨🏿‍❤️‍💋‍👨🏽	kiss man man dark skin tone medium skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	man	medium skin tone	mwah	person	romance	together	xoxo
+👨🏿‍❤️‍💋‍👨🏾	kiss man man dark skin tone medium dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	man	medium dark skin tone	mwah	person	romance	together	xoxo
+👨🏿‍❤️‍💋‍👨🏿	kiss man man dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	man	mwah	person	romance	together	xoxo
+👨🏿‍🌾	man farmer dark skin tone	dark skin tone	farmer	gardener	man	rancher
+👨🏿‍🍳	man cook dark skin tone	chef	cook	dark skin tone	man
+👨🏿‍🍼	man feeding baby dark skin tone	baby	dad	dark skin tone	father	feed	feeding	man	nanny	newborn	nursing
+👨🏿‍🎓	man student dark skin tone	dark skin tone	graduate	man	student
+👨🏿‍🎤	man singer dark skin tone	actor	dark skin tone	entertainer	man	rock	rockstar	singer	star
+👨🏿‍🎨	man artist dark skin tone	artist	dark skin tone	man	palette
+👨🏿‍🏫	man teacher dark skin tone	dark skin tone	instructor	lecturer	man	professor	teacher
+👨🏿‍🏭	man factory worker dark skin tone	assembly	dark skin tone	factory	industrial	man	worker
+👨🏿‍🐰‍👨🏻	men with bunny ears dark skin tone light skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	light skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏿‍🐰‍👨🏼	men with bunny ears dark skin tone medium light skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium light skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏿‍🐰‍👨🏽	men with bunny ears dark skin tone medium skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏿‍🐰‍👨🏾	men with bunny ears dark skin tone medium dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium dark skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👨🏿‍💻	man technologist dark skin tone	coder	computer	dark skin tone	developer	inventor	man	software	technologist
+👨🏿‍💼	man office worker dark skin tone	architect	business	dark skin tone	man	manager	office	white collar	worker
+👨🏿‍🔧	man mechanic dark skin tone	dark skin tone	electrician	man	mechanic	plumber	tradesperson
+👨🏿‍🔬	man scientist dark skin tone	biologist	chemist	dark skin tone	engineer	man	mathematician	physicist	scientist
+👨🏿‍🚀	man astronaut dark skin tone	astronaut	dark skin tone	man	rocket	space
+👨🏿‍🚒	man firefighter dark skin tone	dark skin tone	fire	firefighter	firetruck	man
+👨🏿‍🤝‍👨🏻	men holding hands dark skin tone light skin tone	bae	bestie	bff	boys	brothers	couple	dark skin tone	dating	flirt	friends	hand	hold	light skin tone	men	twins
+👨🏿‍🤝‍👨🏼	men holding hands dark skin tone medium light skin tone	bae	bestie	bff	boys	brothers	couple	dark skin tone	dating	flirt	friends	hand	hold	medium light skin tone	men	twins
+👨🏿‍🤝‍👨🏽	men holding hands dark skin tone medium skin tone	bae	bestie	bff	boys	brothers	couple	dark skin tone	dating	flirt	friends	hand	hold	medium skin tone	men	twins
+👨🏿‍🤝‍👨🏾	men holding hands dark skin tone medium dark skin tone	bae	bestie	bff	boys	brothers	couple	dark skin tone	dating	flirt	friends	hand	hold	medium dark skin tone	men	twins
+👨🏿‍🦯	man with white cane dark skin tone	accessibility	blind	cane	dark skin tone	man	probing	white
+👨🏿‍🦯‍➡️	man with white cane dark skin tone facing right	accessibility	blind	cane	dark skin tone	facing	man	probing	right	white
+👨🏿‍🦰	man dark skin tone red hair	adult	bro	dark skin tone	man	red hair
+👨🏿‍🦱	man dark skin tone curly hair	adult	bro	curly hair	dark skin tone	man
+👨🏿‍🦲	man dark skin tone bald	adult	bald	bro	dark skin tone	man
+👨🏿‍🦳	man dark skin tone white hair	adult	bro	dark skin tone	man	white hair
+👨🏿‍🦼	man in motorized wheelchair dark skin tone	accessibility	dark skin tone	man	motorized	wheelchair
+👨🏿‍🦼‍➡️	man in motorized wheelchair dark skin tone facing right	accessibility	dark skin tone	facing	man	motorized	right	wheelchair
+👨🏿‍🦽	man in manual wheelchair dark skin tone	accessibility	dark skin tone	man	manual	wheelchair
+👨🏿‍🦽‍➡️	man in manual wheelchair dark skin tone facing right	accessibility	dark skin tone	facing	man	manual	right	wheelchair
+👨🏿‍🫯‍👨🏻	men wrestling dark skin tone light skin tone	combat	dark skin tone	duel	grapple	light skin tone	men	ring	tournament	wrestle	wrestling
+👨🏿‍🫯‍👨🏼	men wrestling dark skin tone medium light skin tone	combat	dark skin tone	duel	grapple	medium light skin tone	men	ring	tournament	wrestle	wrestling
+👨🏿‍🫯‍👨🏽	men wrestling dark skin tone medium skin tone	combat	dark skin tone	duel	grapple	medium skin tone	men	ring	tournament	wrestle	wrestling
+👨🏿‍🫯‍👨🏾	men wrestling dark skin tone medium dark skin tone	combat	dark skin tone	duel	grapple	medium dark skin tone	men	ring	tournament	wrestle	wrestling
 👩	woman	adult	lady
 👩‍⚕️	woman health worker	doctor	health	healthcare	nurse	therapist	woman	worker
 👩‍⚖️	woman judge	judge	justice	law	scales	woman
 👩‍✈️	woman pilot	pilot	plane	woman
+👩‍❤️‍👨	couple with heart woman man	anniversary	babe	bae	couple	dating	heart	kiss	love	man	person	relationship	romance	together	woman	you
+👩‍❤️‍👩	couple with heart woman woman	anniversary	babe	bae	couple	dating	heart	kiss	love	person	relationship	romance	together	woman	you
+👩‍❤️‍💋‍👨	kiss woman man	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	mwah	person	romance	together	woman	xoxo
+👩‍❤️‍💋‍👩	kiss woman woman	anniversary	babe	bae	couple	date	dating	heart	kiss	love	mwah	person	romance	together	woman	xoxo
 👩‍🌾	woman farmer	farmer	gardener	rancher	woman
 👩‍🍳	woman cook	chef	cook	woman
 👩‍🍼	woman feeding baby	baby	feed	feeding	mom	mother	nanny	newborn	nursing	woman
@@ -973,6 +1539,18 @@ object EmojiAnnotations {
 👩‍🎨	woman artist	artist	palette	woman
 👩‍🏫	woman teacher	instructor	lecturer	professor	teacher	woman
 👩‍🏭	woman factory worker	assembly	factory	industrial	woman	worker
+👩‍👦	family woman boy	boy	child	family	woman
+👩‍👦‍👦	family woman boy boy	boy	child	family	woman
+👩‍👧	family woman girl	child	family	girl	woman
+👩‍👧‍👦	family woman girl boy	boy	child	family	girl	woman
+👩‍👧‍👧	family woman girl girl	child	family	girl	woman
+👩‍👩‍👦	family woman woman boy	boy	child	family	woman
+👩‍👩‍👦‍👦	family woman woman boy boy	boy	child	family	woman
+👩‍👩‍👧	family woman woman girl	child	family	girl	woman
+👩‍👩‍👧‍👦	family woman woman girl boy	boy	child	family	girl	woman
+👩‍👩‍👧‍👧	family woman woman girl girl	child	family	girl	woman
+        """,
+        """
 👩‍💻	woman technologist	coder	computer	developer	inventor	software	technologist	woman
 👩‍💼	woman office worker	architect	business	manager	office	white collar	woman	worker
 👩‍🔧	woman mechanic	electrician	mechanic	plumber	tradesperson	woman
@@ -980,42 +1558,467 @@ object EmojiAnnotations {
 👩‍🚀	woman astronaut	astronaut	rocket	space	woman
 👩‍🚒	woman firefighter	fire	firefighter	firetruck	woman
 👩‍🦯	woman with white cane	accessibility	blind	cane	probing	white	woman
+👩‍🦯‍➡️	woman with white cane facing right	accessibility	blind	cane	facing	probing	right	white	woman
 👩‍🦰	woman red hair	adult	lady	red hair	woman
 👩‍🦱	woman curly hair	adult	curly hair	lady	woman
 👩‍🦲	woman bald	adult	bald	lady	woman
 👩‍🦳	woman white hair	adult	lady	white hair	woman
 👩‍🦼	woman in motorized wheelchair	accessibility	motorized	wheelchair	woman
+👩‍🦼‍➡️	woman in motorized wheelchair facing right	accessibility	facing	motorized	right	wheelchair	woman
 👩‍🦽	woman in manual wheelchair	accessibility	manual	wheelchair	woman
+👩‍🦽‍➡️	woman in manual wheelchair facing right	accessibility	facing	manual	right	wheelchair	woman
 👩🏻	woman light skin tone	adult	lady	light skin tone	woman
+👩🏻‍⚕️	woman health worker light skin tone	doctor	health	healthcare	light skin tone	nurse	therapist	woman	worker
+👩🏻‍⚖️	woman judge light skin tone	judge	justice	law	light skin tone	scales	woman
+👩🏻‍✈️	woman pilot light skin tone	light skin tone	pilot	plane	woman
+👩🏻‍❤️‍👨🏻	couple with heart woman man light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	man	person	relationship	romance	together	woman	you
+👩🏻‍❤️‍👨🏼	couple with heart woman man light skin tone medium light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	man	medium light skin tone	person	relationship	romance	together	woman	you
+👩🏻‍❤️‍👨🏽	couple with heart woman man light skin tone medium skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	man	medium skin tone	person	relationship	romance	together	woman	you
+👩🏻‍❤️‍👨🏾	couple with heart woman man light skin tone medium dark skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	man	medium dark skin tone	person	relationship	romance	together	woman	you
+👩🏻‍❤️‍👨🏿	couple with heart woman man light skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	light skin tone	love	man	person	relationship	romance	together	woman	you
+👩🏻‍❤️‍👩🏻	couple with heart woman woman light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	person	relationship	romance	together	woman	you
+👩🏻‍❤️‍👩🏼	couple with heart woman woman light skin tone medium light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	medium light skin tone	person	relationship	romance	together	woman	you
+👩🏻‍❤️‍👩🏽	couple with heart woman woman light skin tone medium skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	medium skin tone	person	relationship	romance	together	woman	you
+👩🏻‍❤️‍👩🏾	couple with heart woman woman light skin tone medium dark skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	medium dark skin tone	person	relationship	romance	together	woman	you
+👩🏻‍❤️‍👩🏿	couple with heart woman woman light skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	light skin tone	love	person	relationship	romance	together	woman	you
+👩🏻‍❤️‍💋‍👨🏻	kiss woman man light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	man	mwah	person	romance	together	woman	xoxo
+👩🏻‍❤️‍💋‍👨🏼	kiss woman man light skin tone medium light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	man	medium light skin tone	mwah	person	romance	together	woman	xoxo
+👩🏻‍❤️‍💋‍👨🏽	kiss woman man light skin tone medium skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	man	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏻‍❤️‍💋‍👨🏾	kiss woman man light skin tone medium dark skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	man	medium dark skin tone	mwah	person	romance	together	woman	xoxo
+👩🏻‍❤️‍💋‍👨🏿	kiss woman man light skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	light skin tone	love	man	mwah	person	romance	together	woman	xoxo
+👩🏻‍❤️‍💋‍👩🏻	kiss woman woman light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	mwah	person	romance	together	woman	xoxo
+👩🏻‍❤️‍💋‍👩🏼	kiss woman woman light skin tone medium light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	medium light skin tone	mwah	person	romance	together	woman	xoxo
+👩🏻‍❤️‍💋‍👩🏽	kiss woman woman light skin tone medium skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏻‍❤️‍💋‍👩🏾	kiss woman woman light skin tone medium dark skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	medium dark skin tone	mwah	person	romance	together	woman	xoxo
+👩🏻‍❤️‍💋‍👩🏿	kiss woman woman light skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	light skin tone	love	mwah	person	romance	together	woman	xoxo
+👩🏻‍🌾	woman farmer light skin tone	farmer	gardener	light skin tone	rancher	woman
+👩🏻‍🍳	woman cook light skin tone	chef	cook	light skin tone	woman
+👩🏻‍🍼	woman feeding baby light skin tone	baby	feed	feeding	light skin tone	mom	mother	nanny	newborn	nursing	woman
+👩🏻‍🎓	woman student light skin tone	graduate	light skin tone	student	woman
+👩🏻‍🎤	woman singer light skin tone	actor	entertainer	light skin tone	rock	rockstar	singer	star	woman
+👩🏻‍🎨	woman artist light skin tone	artist	light skin tone	palette	woman
+👩🏻‍🏫	woman teacher light skin tone	instructor	lecturer	light skin tone	professor	teacher	woman
+👩🏻‍🏭	woman factory worker light skin tone	assembly	factory	industrial	light skin tone	woman	worker
+👩🏻‍🐰‍👩🏼	women with bunny ears light skin tone medium light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium light skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏻‍🐰‍👩🏽	women with bunny ears light skin tone medium skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏻‍🐰‍👩🏾	women with bunny ears light skin tone medium dark skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium dark skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏻‍🐰‍👩🏿	women with bunny ears light skin tone dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	light skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏻‍💻	woman technologist light skin tone	coder	computer	developer	inventor	light skin tone	software	technologist	woman
+👩🏻‍💼	woman office worker light skin tone	architect	business	light skin tone	manager	office	white collar	woman	worker
+👩🏻‍🔧	woman mechanic light skin tone	electrician	light skin tone	mechanic	plumber	tradesperson	woman
+👩🏻‍🔬	woman scientist light skin tone	biologist	chemist	engineer	light skin tone	mathematician	physicist	scientist	woman
+👩🏻‍🚀	woman astronaut light skin tone	astronaut	light skin tone	rocket	space	woman
+👩🏻‍🚒	woman firefighter light skin tone	fire	firefighter	firetruck	light skin tone	woman
+👩🏻‍🤝‍👨🏼	woman and man holding hands light skin tone medium light skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	light skin tone	man	medium light skin tone	twins	woman
+👩🏻‍🤝‍👨🏽	woman and man holding hands light skin tone medium skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	light skin tone	man	medium skin tone	twins	woman
+👩🏻‍🤝‍👨🏾	woman and man holding hands light skin tone medium dark skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	light skin tone	man	medium dark skin tone	twins	woman
+👩🏻‍🤝‍👨🏿	woman and man holding hands light skin tone dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	light skin tone	man	twins	woman
+👩🏻‍🤝‍👩🏼	women holding hands light skin tone medium light skin tone	bae	bestie	bff	couple	dating	flirt	friends	girls	hand	hold	light skin tone	medium light skin tone	sisters	twins	women
+👩🏻‍🤝‍👩🏽	women holding hands light skin tone medium skin tone	bae	bestie	bff	couple	dating	flirt	friends	girls	hand	hold	light skin tone	medium skin tone	sisters	twins	women
+👩🏻‍🤝‍👩🏾	women holding hands light skin tone medium dark skin tone	bae	bestie	bff	couple	dating	flirt	friends	girls	hand	hold	light skin tone	medium dark skin tone	sisters	twins	women
+👩🏻‍🤝‍👩🏿	women holding hands light skin tone dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	girls	hand	hold	light skin tone	sisters	twins	women
+        """,
+        """
+👩🏻‍🦯	woman with white cane light skin tone	accessibility	blind	cane	light skin tone	probing	white	woman
+👩🏻‍🦯‍➡️	woman with white cane light skin tone facing right	accessibility	blind	cane	facing	light skin tone	probing	right	white	woman
+👩🏻‍🦰	woman light skin tone red hair	adult	lady	light skin tone	red hair	woman
+👩🏻‍🦱	woman light skin tone curly hair	adult	curly hair	lady	light skin tone	woman
+👩🏻‍🦲	woman light skin tone bald	adult	bald	lady	light skin tone	woman
+👩🏻‍🦳	woman light skin tone white hair	adult	lady	light skin tone	white hair	woman
+👩🏻‍🦼	woman in motorized wheelchair light skin tone	accessibility	light skin tone	motorized	wheelchair	woman
+👩🏻‍🦼‍➡️	woman in motorized wheelchair light skin tone facing right	accessibility	facing	light skin tone	motorized	right	wheelchair	woman
+👩🏻‍🦽	woman in manual wheelchair light skin tone	accessibility	light skin tone	manual	wheelchair	woman
+👩🏻‍🦽‍➡️	woman in manual wheelchair light skin tone facing right	accessibility	facing	light skin tone	manual	right	wheelchair	woman
+👩🏻‍🫯‍👩🏼	women wrestling light skin tone medium light skin tone	combat	duel	grapple	light skin tone	medium light skin tone	ring	tournament	women	wrestle	wrestling
+👩🏻‍🫯‍👩🏽	women wrestling light skin tone medium skin tone	combat	duel	grapple	light skin tone	medium skin tone	ring	tournament	women	wrestle	wrestling
+👩🏻‍🫯‍👩🏾	women wrestling light skin tone medium dark skin tone	combat	duel	grapple	light skin tone	medium dark skin tone	ring	tournament	women	wrestle	wrestling
+👩🏻‍🫯‍👩🏿	women wrestling light skin tone dark skin tone	combat	dark skin tone	duel	grapple	light skin tone	ring	tournament	women	wrestle	wrestling
 👩🏼	woman medium light skin tone	adult	lady	medium light skin tone	woman
+👩🏼‍⚕️	woman health worker medium light skin tone	doctor	health	healthcare	medium light skin tone	nurse	therapist	woman	worker
+👩🏼‍⚖️	woman judge medium light skin tone	judge	justice	law	medium light skin tone	scales	woman
+👩🏼‍✈️	woman pilot medium light skin tone	medium light skin tone	pilot	plane	woman
+👩🏼‍❤️‍👨🏻	couple with heart woman man medium light skin tone light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	man	medium light skin tone	person	relationship	romance	together	woman	you
+👩🏼‍❤️‍👨🏼	couple with heart woman man medium light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium light skin tone	person	relationship	romance	together	woman	you
+👩🏼‍❤️‍👨🏽	couple with heart woman man medium light skin tone medium skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium light skin tone	medium skin tone	person	relationship	romance	together	woman	you
+👩🏼‍❤️‍👨🏾	couple with heart woman man medium light skin tone medium dark skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium dark skin tone	medium light skin tone	person	relationship	romance	together	woman	you
+👩🏼‍❤️‍👨🏿	couple with heart woman man medium light skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	man	medium light skin tone	person	relationship	romance	together	woman	you
+👩🏼‍❤️‍👩🏻	couple with heart woman woman medium light skin tone light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	medium light skin tone	person	relationship	romance	together	woman	you
+👩🏼‍❤️‍👩🏼	couple with heart woman woman medium light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium light skin tone	person	relationship	romance	together	woman	you
+👩🏼‍❤️‍👩🏽	couple with heart woman woman medium light skin tone medium skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium light skin tone	medium skin tone	person	relationship	romance	together	woman	you
+👩🏼‍❤️‍👩🏾	couple with heart woman woman medium light skin tone medium dark skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium dark skin tone	medium light skin tone	person	relationship	romance	together	woman	you
+👩🏼‍❤️‍👩🏿	couple with heart woman woman medium light skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	medium light skin tone	person	relationship	romance	together	woman	you
+👩🏼‍❤️‍💋‍👨🏻	kiss woman man medium light skin tone light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	man	medium light skin tone	mwah	person	romance	together	woman	xoxo
+👩🏼‍❤️‍💋‍👨🏼	kiss woman man medium light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium light skin tone	mwah	person	romance	together	woman	xoxo
+👩🏼‍❤️‍💋‍👨🏽	kiss woman man medium light skin tone medium skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium light skin tone	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏼‍❤️‍💋‍👨🏾	kiss woman man medium light skin tone medium dark skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium dark skin tone	medium light skin tone	mwah	person	romance	together	woman	xoxo
+👩🏼‍❤️‍💋‍👨🏿	kiss woman man medium light skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	man	medium light skin tone	mwah	person	romance	together	woman	xoxo
+👩🏼‍❤️‍💋‍👩🏻	kiss woman woman medium light skin tone light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	medium light skin tone	mwah	person	romance	together	woman	xoxo
+👩🏼‍❤️‍💋‍👩🏼	kiss woman woman medium light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium light skin tone	mwah	person	romance	together	woman	xoxo
+👩🏼‍❤️‍💋‍👩🏽	kiss woman woman medium light skin tone medium skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium light skin tone	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏼‍❤️‍💋‍👩🏾	kiss woman woman medium light skin tone medium dark skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium dark skin tone	medium light skin tone	mwah	person	romance	together	woman	xoxo
+👩🏼‍❤️‍💋‍👩🏿	kiss woman woman medium light skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	medium light skin tone	mwah	person	romance	together	woman	xoxo
+👩🏼‍🌾	woman farmer medium light skin tone	farmer	gardener	medium light skin tone	rancher	woman
+👩🏼‍🍳	woman cook medium light skin tone	chef	cook	medium light skin tone	woman
+👩🏼‍🍼	woman feeding baby medium light skin tone	baby	feed	feeding	medium light skin tone	mom	mother	nanny	newborn	nursing	woman
+👩🏼‍🎓	woman student medium light skin tone	graduate	medium light skin tone	student	woman
+👩🏼‍🎤	woman singer medium light skin tone	actor	entertainer	medium light skin tone	rock	rockstar	singer	star	woman
+👩🏼‍🎨	woman artist medium light skin tone	artist	medium light skin tone	palette	woman
+👩🏼‍🏫	woman teacher medium light skin tone	instructor	lecturer	medium light skin tone	professor	teacher	woman
+👩🏼‍🏭	woman factory worker medium light skin tone	assembly	factory	industrial	medium light skin tone	woman	worker
+👩🏼‍🐰‍👩🏻	women with bunny ears medium light skin tone light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium light skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏼‍🐰‍👩🏽	women with bunny ears medium light skin tone medium skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium light skin tone	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏼‍🐰‍👩🏾	women with bunny ears medium light skin tone medium dark skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium dark skin tone	medium light skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏼‍🐰‍👩🏿	women with bunny ears medium light skin tone dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium light skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏼‍💻	woman technologist medium light skin tone	coder	computer	developer	inventor	medium light skin tone	software	technologist	woman
+👩🏼‍💼	woman office worker medium light skin tone	architect	business	manager	medium light skin tone	office	white collar	woman	worker
+👩🏼‍🔧	woman mechanic medium light skin tone	electrician	mechanic	medium light skin tone	plumber	tradesperson	woman
+👩🏼‍🔬	woman scientist medium light skin tone	biologist	chemist	engineer	mathematician	medium light skin tone	physicist	scientist	woman
+👩🏼‍🚀	woman astronaut medium light skin tone	astronaut	medium light skin tone	rocket	space	woman
+👩🏼‍🚒	woman firefighter medium light skin tone	fire	firefighter	firetruck	medium light skin tone	woman
+👩🏼‍🤝‍👨🏻	woman and man holding hands medium light skin tone light skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	light skin tone	man	medium light skin tone	twins	woman
+👩🏼‍🤝‍👨🏽	woman and man holding hands medium light skin tone medium skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	man	medium light skin tone	medium skin tone	twins	woman
+        """,
+        """
+👩🏼‍🤝‍👨🏾	woman and man holding hands medium light skin tone medium dark skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	man	medium dark skin tone	medium light skin tone	twins	woman
+👩🏼‍🤝‍👨🏿	woman and man holding hands medium light skin tone dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	man	medium light skin tone	twins	woman
+👩🏼‍🤝‍👩🏻	women holding hands medium light skin tone light skin tone	bae	bestie	bff	couple	dating	flirt	friends	girls	hand	hold	light skin tone	medium light skin tone	sisters	twins	women
+👩🏼‍🤝‍👩🏽	women holding hands medium light skin tone medium skin tone	bae	bestie	bff	couple	dating	flirt	friends	girls	hand	hold	medium light skin tone	medium skin tone	sisters	twins	women
+👩🏼‍🤝‍👩🏾	women holding hands medium light skin tone medium dark skin tone	bae	bestie	bff	couple	dating	flirt	friends	girls	hand	hold	medium dark skin tone	medium light skin tone	sisters	twins	women
+👩🏼‍🤝‍👩🏿	women holding hands medium light skin tone dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	girls	hand	hold	medium light skin tone	sisters	twins	women
+👩🏼‍🦯	woman with white cane medium light skin tone	accessibility	blind	cane	medium light skin tone	probing	white	woman
+👩🏼‍🦯‍➡️	woman with white cane medium light skin tone facing right	accessibility	blind	cane	facing	medium light skin tone	probing	right	white	woman
+👩🏼‍🦰	woman medium light skin tone red hair	adult	lady	medium light skin tone	red hair	woman
+👩🏼‍🦱	woman medium light skin tone curly hair	adult	curly hair	lady	medium light skin tone	woman
+👩🏼‍🦲	woman medium light skin tone bald	adult	bald	lady	medium light skin tone	woman
+👩🏼‍🦳	woman medium light skin tone white hair	adult	lady	medium light skin tone	white hair	woman
+👩🏼‍🦼	woman in motorized wheelchair medium light skin tone	accessibility	medium light skin tone	motorized	wheelchair	woman
+👩🏼‍🦼‍➡️	woman in motorized wheelchair medium light skin tone facing right	accessibility	facing	medium light skin tone	motorized	right	wheelchair	woman
+👩🏼‍🦽	woman in manual wheelchair medium light skin tone	accessibility	manual	medium light skin tone	wheelchair	woman
+👩🏼‍🦽‍➡️	woman in manual wheelchair medium light skin tone facing right	accessibility	facing	manual	medium light skin tone	right	wheelchair	woman
+👩🏼‍🫯‍👩🏻	women wrestling medium light skin tone light skin tone	combat	duel	grapple	light skin tone	medium light skin tone	ring	tournament	women	wrestle	wrestling
+👩🏼‍🫯‍👩🏽	women wrestling medium light skin tone medium skin tone	combat	duel	grapple	medium light skin tone	medium skin tone	ring	tournament	women	wrestle	wrestling
+👩🏼‍🫯‍👩🏾	women wrestling medium light skin tone medium dark skin tone	combat	duel	grapple	medium dark skin tone	medium light skin tone	ring	tournament	women	wrestle	wrestling
+👩🏼‍🫯‍👩🏿	women wrestling medium light skin tone dark skin tone	combat	dark skin tone	duel	grapple	medium light skin tone	ring	tournament	women	wrestle	wrestling
 👩🏽	woman medium skin tone	adult	lady	medium skin tone	woman
+👩🏽‍⚕️	woman health worker medium skin tone	doctor	health	healthcare	medium skin tone	nurse	therapist	woman	worker
+👩🏽‍⚖️	woman judge medium skin tone	judge	justice	law	medium skin tone	scales	woman
+👩🏽‍✈️	woman pilot medium skin tone	medium skin tone	pilot	plane	woman
+👩🏽‍❤️‍👨🏻	couple with heart woman man medium skin tone light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	man	medium skin tone	person	relationship	romance	together	woman	you
+👩🏽‍❤️‍👨🏼	couple with heart woman man medium skin tone medium light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium light skin tone	medium skin tone	person	relationship	romance	together	woman	you
+👩🏽‍❤️‍👨🏽	couple with heart woman man medium skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium skin tone	person	relationship	romance	together	woman	you
+👩🏽‍❤️‍👨🏾	couple with heart woman man medium skin tone medium dark skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium dark skin tone	medium skin tone	person	relationship	romance	together	woman	you
+👩🏽‍❤️‍👨🏿	couple with heart woman man medium skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	man	medium skin tone	person	relationship	romance	together	woman	you
+👩🏽‍❤️‍👩🏻	couple with heart woman woman medium skin tone light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	medium skin tone	person	relationship	romance	together	woman	you
+👩🏽‍❤️‍👩🏼	couple with heart woman woman medium skin tone medium light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium light skin tone	medium skin tone	person	relationship	romance	together	woman	you
+👩🏽‍❤️‍👩🏽	couple with heart woman woman medium skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium skin tone	person	relationship	romance	together	woman	you
+👩🏽‍❤️‍👩🏾	couple with heart woman woman medium skin tone medium dark skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium dark skin tone	medium skin tone	person	relationship	romance	together	woman	you
+👩🏽‍❤️‍👩🏿	couple with heart woman woman medium skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	medium skin tone	person	relationship	romance	together	woman	you
+👩🏽‍❤️‍💋‍👨🏻	kiss woman man medium skin tone light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	man	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏽‍❤️‍💋‍👨🏼	kiss woman man medium skin tone medium light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium light skin tone	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏽‍❤️‍💋‍👨🏽	kiss woman man medium skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏽‍❤️‍💋‍👨🏾	kiss woman man medium skin tone medium dark skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium dark skin tone	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏽‍❤️‍💋‍👨🏿	kiss woman man medium skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	man	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏽‍❤️‍💋‍👩🏻	kiss woman woman medium skin tone light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏽‍❤️‍💋‍👩🏼	kiss woman woman medium skin tone medium light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium light skin tone	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏽‍❤️‍💋‍👩🏽	kiss woman woman medium skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏽‍❤️‍💋‍👩🏾	kiss woman woman medium skin tone medium dark skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium dark skin tone	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏽‍❤️‍💋‍👩🏿	kiss woman woman medium skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏽‍🌾	woman farmer medium skin tone	farmer	gardener	medium skin tone	rancher	woman
+👩🏽‍🍳	woman cook medium skin tone	chef	cook	medium skin tone	woman
+👩🏽‍🍼	woman feeding baby medium skin tone	baby	feed	feeding	medium skin tone	mom	mother	nanny	newborn	nursing	woman
+👩🏽‍🎓	woman student medium skin tone	graduate	medium skin tone	student	woman
+👩🏽‍🎤	woman singer medium skin tone	actor	entertainer	medium skin tone	rock	rockstar	singer	star	woman
+👩🏽‍🎨	woman artist medium skin tone	artist	medium skin tone	palette	woman
+👩🏽‍🏫	woman teacher medium skin tone	instructor	lecturer	medium skin tone	professor	teacher	woman
+👩🏽‍🏭	woman factory worker medium skin tone	assembly	factory	industrial	medium skin tone	woman	worker
+👩🏽‍🐰‍👩🏻	women with bunny ears medium skin tone light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏽‍🐰‍👩🏼	women with bunny ears medium skin tone medium light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium light skin tone	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏽‍🐰‍👩🏾	women with bunny ears medium skin tone medium dark skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium dark skin tone	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏽‍🐰‍👩🏿	women with bunny ears medium skin tone dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏽‍💻	woman technologist medium skin tone	coder	computer	developer	inventor	medium skin tone	software	technologist	woman
+        """,
+        """
+👩🏽‍💼	woman office worker medium skin tone	architect	business	manager	medium skin tone	office	white collar	woman	worker
+👩🏽‍🔧	woman mechanic medium skin tone	electrician	mechanic	medium skin tone	plumber	tradesperson	woman
+👩🏽‍🔬	woman scientist medium skin tone	biologist	chemist	engineer	mathematician	medium skin tone	physicist	scientist	woman
+👩🏽‍🚀	woman astronaut medium skin tone	astronaut	medium skin tone	rocket	space	woman
+👩🏽‍🚒	woman firefighter medium skin tone	fire	firefighter	firetruck	medium skin tone	woman
+👩🏽‍🤝‍👨🏻	woman and man holding hands medium skin tone light skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	light skin tone	man	medium skin tone	twins	woman
+👩🏽‍🤝‍👨🏼	woman and man holding hands medium skin tone medium light skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	man	medium light skin tone	medium skin tone	twins	woman
+👩🏽‍🤝‍👨🏾	woman and man holding hands medium skin tone medium dark skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	man	medium dark skin tone	medium skin tone	twins	woman
+👩🏽‍🤝‍👨🏿	woman and man holding hands medium skin tone dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	man	medium skin tone	twins	woman
+👩🏽‍🤝‍👩🏻	women holding hands medium skin tone light skin tone	bae	bestie	bff	couple	dating	flirt	friends	girls	hand	hold	light skin tone	medium skin tone	sisters	twins	women
+👩🏽‍🤝‍👩🏼	women holding hands medium skin tone medium light skin tone	bae	bestie	bff	couple	dating	flirt	friends	girls	hand	hold	medium light skin tone	medium skin tone	sisters	twins	women
+👩🏽‍🤝‍👩🏾	women holding hands medium skin tone medium dark skin tone	bae	bestie	bff	couple	dating	flirt	friends	girls	hand	hold	medium dark skin tone	medium skin tone	sisters	twins	women
+👩🏽‍🤝‍👩🏿	women holding hands medium skin tone dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	girls	hand	hold	medium skin tone	sisters	twins	women
+👩🏽‍🦯	woman with white cane medium skin tone	accessibility	blind	cane	medium skin tone	probing	white	woman
+👩🏽‍🦯‍➡️	woman with white cane medium skin tone facing right	accessibility	blind	cane	facing	medium skin tone	probing	right	white	woman
+👩🏽‍🦰	woman medium skin tone red hair	adult	lady	medium skin tone	red hair	woman
+👩🏽‍🦱	woman medium skin tone curly hair	adult	curly hair	lady	medium skin tone	woman
+👩🏽‍🦲	woman medium skin tone bald	adult	bald	lady	medium skin tone	woman
+👩🏽‍🦳	woman medium skin tone white hair	adult	lady	medium skin tone	white hair	woman
+👩🏽‍🦼	woman in motorized wheelchair medium skin tone	accessibility	medium skin tone	motorized	wheelchair	woman
+👩🏽‍🦼‍➡️	woman in motorized wheelchair medium skin tone facing right	accessibility	facing	medium skin tone	motorized	right	wheelchair	woman
+👩🏽‍🦽	woman in manual wheelchair medium skin tone	accessibility	manual	medium skin tone	wheelchair	woman
+👩🏽‍🦽‍➡️	woman in manual wheelchair medium skin tone facing right	accessibility	facing	manual	medium skin tone	right	wheelchair	woman
+👩🏽‍🫯‍👩🏻	women wrestling medium skin tone light skin tone	combat	duel	grapple	light skin tone	medium skin tone	ring	tournament	women	wrestle	wrestling
+👩🏽‍🫯‍👩🏼	women wrestling medium skin tone medium light skin tone	combat	duel	grapple	medium light skin tone	medium skin tone	ring	tournament	women	wrestle	wrestling
+👩🏽‍🫯‍👩🏾	women wrestling medium skin tone medium dark skin tone	combat	duel	grapple	medium dark skin tone	medium skin tone	ring	tournament	women	wrestle	wrestling
+👩🏽‍🫯‍👩🏿	women wrestling medium skin tone dark skin tone	combat	dark skin tone	duel	grapple	medium skin tone	ring	tournament	women	wrestle	wrestling
 👩🏾	woman medium dark skin tone	adult	lady	medium dark skin tone	woman
+👩🏾‍⚕️	woman health worker medium dark skin tone	doctor	health	healthcare	medium dark skin tone	nurse	therapist	woman	worker
+👩🏾‍⚖️	woman judge medium dark skin tone	judge	justice	law	medium dark skin tone	scales	woman
+👩🏾‍✈️	woman pilot medium dark skin tone	medium dark skin tone	pilot	plane	woman
+👩🏾‍❤️‍👨🏻	couple with heart woman man medium dark skin tone light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	man	medium dark skin tone	person	relationship	romance	together	woman	you
+👩🏾‍❤️‍👨🏼	couple with heart woman man medium dark skin tone medium light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium dark skin tone	medium light skin tone	person	relationship	romance	together	woman	you
+👩🏾‍❤️‍👨🏽	couple with heart woman man medium dark skin tone medium skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium dark skin tone	medium skin tone	person	relationship	romance	together	woman	you
+👩🏾‍❤️‍👨🏾	couple with heart woman man medium dark skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	man	medium dark skin tone	person	relationship	romance	together	woman	you
+👩🏾‍❤️‍👨🏿	couple with heart woman man medium dark skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	man	medium dark skin tone	person	relationship	romance	together	woman	you
+👩🏾‍❤️‍👩🏻	couple with heart woman woman medium dark skin tone light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	medium dark skin tone	person	relationship	romance	together	woman	you
+👩🏾‍❤️‍👩🏼	couple with heart woman woman medium dark skin tone medium light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium dark skin tone	medium light skin tone	person	relationship	romance	together	woman	you
+👩🏾‍❤️‍👩🏽	couple with heart woman woman medium dark skin tone medium skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium dark skin tone	medium skin tone	person	relationship	romance	together	woman	you
+👩🏾‍❤️‍👩🏾	couple with heart woman woman medium dark skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium dark skin tone	person	relationship	romance	together	woman	you
+👩🏾‍❤️‍👩🏿	couple with heart woman woman medium dark skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	medium dark skin tone	person	relationship	romance	together	woman	you
+👩🏾‍❤️‍💋‍👨🏻	kiss woman man medium dark skin tone light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	man	medium dark skin tone	mwah	person	romance	together	woman	xoxo
+👩🏾‍❤️‍💋‍👨🏼	kiss woman man medium dark skin tone medium light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium dark skin tone	medium light skin tone	mwah	person	romance	together	woman	xoxo
+👩🏾‍❤️‍💋‍👨🏽	kiss woman man medium dark skin tone medium skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium dark skin tone	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏾‍❤️‍💋‍👨🏾	kiss woman man medium dark skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	man	medium dark skin tone	mwah	person	romance	together	woman	xoxo
+👩🏾‍❤️‍💋‍👨🏿	kiss woman man medium dark skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	man	medium dark skin tone	mwah	person	romance	together	woman	xoxo
+👩🏾‍❤️‍💋‍👩🏻	kiss woman woman medium dark skin tone light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	medium dark skin tone	mwah	person	romance	together	woman	xoxo
+👩🏾‍❤️‍💋‍👩🏼	kiss woman woman medium dark skin tone medium light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium dark skin tone	medium light skin tone	mwah	person	romance	together	woman	xoxo
+👩🏾‍❤️‍💋‍👩🏽	kiss woman woman medium dark skin tone medium skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium dark skin tone	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏾‍❤️‍💋‍👩🏾	kiss woman woman medium dark skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium dark skin tone	mwah	person	romance	together	woman	xoxo
+👩🏾‍❤️‍💋‍👩🏿	kiss woman woman medium dark skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	medium dark skin tone	mwah	person	romance	together	woman	xoxo
+👩🏾‍🌾	woman farmer medium dark skin tone	farmer	gardener	medium dark skin tone	rancher	woman
+👩🏾‍🍳	woman cook medium dark skin tone	chef	cook	medium dark skin tone	woman
+👩🏾‍🍼	woman feeding baby medium dark skin tone	baby	feed	feeding	medium dark skin tone	mom	mother	nanny	newborn	nursing	woman
+👩🏾‍🎓	woman student medium dark skin tone	graduate	medium dark skin tone	student	woman
+👩🏾‍🎤	woman singer medium dark skin tone	actor	entertainer	medium dark skin tone	rock	rockstar	singer	star	woman
+👩🏾‍🎨	woman artist medium dark skin tone	artist	medium dark skin tone	palette	woman
+👩🏾‍🏫	woman teacher medium dark skin tone	instructor	lecturer	medium dark skin tone	professor	teacher	woman
+👩🏾‍🏭	woman factory worker medium dark skin tone	assembly	factory	industrial	medium dark skin tone	woman	worker
+        """,
+        """
+👩🏾‍🐰‍👩🏻	women with bunny ears medium dark skin tone light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium dark skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏾‍🐰‍👩🏼	women with bunny ears medium dark skin tone medium light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium dark skin tone	medium light skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏾‍🐰‍👩🏽	women with bunny ears medium dark skin tone medium skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium dark skin tone	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏾‍🐰‍👩🏿	women with bunny ears medium dark skin tone dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium dark skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏾‍💻	woman technologist medium dark skin tone	coder	computer	developer	inventor	medium dark skin tone	software	technologist	woman
+👩🏾‍💼	woman office worker medium dark skin tone	architect	business	manager	medium dark skin tone	office	white collar	woman	worker
+👩🏾‍🔧	woman mechanic medium dark skin tone	electrician	mechanic	medium dark skin tone	plumber	tradesperson	woman
+👩🏾‍🔬	woman scientist medium dark skin tone	biologist	chemist	engineer	mathematician	medium dark skin tone	physicist	scientist	woman
+👩🏾‍🚀	woman astronaut medium dark skin tone	astronaut	medium dark skin tone	rocket	space	woman
+👩🏾‍🚒	woman firefighter medium dark skin tone	fire	firefighter	firetruck	medium dark skin tone	woman
+👩🏾‍🤝‍👨🏻	woman and man holding hands medium dark skin tone light skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	light skin tone	man	medium dark skin tone	twins	woman
+👩🏾‍🤝‍👨🏼	woman and man holding hands medium dark skin tone medium light skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	man	medium dark skin tone	medium light skin tone	twins	woman
+👩🏾‍🤝‍👨🏽	woman and man holding hands medium dark skin tone medium skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	man	medium dark skin tone	medium skin tone	twins	woman
+👩🏾‍🤝‍👨🏿	woman and man holding hands medium dark skin tone dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	man	medium dark skin tone	twins	woman
+👩🏾‍🤝‍👩🏻	women holding hands medium dark skin tone light skin tone	bae	bestie	bff	couple	dating	flirt	friends	girls	hand	hold	light skin tone	medium dark skin tone	sisters	twins	women
+👩🏾‍🤝‍👩🏼	women holding hands medium dark skin tone medium light skin tone	bae	bestie	bff	couple	dating	flirt	friends	girls	hand	hold	medium dark skin tone	medium light skin tone	sisters	twins	women
+👩🏾‍🤝‍👩🏽	women holding hands medium dark skin tone medium skin tone	bae	bestie	bff	couple	dating	flirt	friends	girls	hand	hold	medium dark skin tone	medium skin tone	sisters	twins	women
+👩🏾‍🤝‍👩🏿	women holding hands medium dark skin tone dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	girls	hand	hold	medium dark skin tone	sisters	twins	women
+👩🏾‍🦯	woman with white cane medium dark skin tone	accessibility	blind	cane	medium dark skin tone	probing	white	woman
+👩🏾‍🦯‍➡️	woman with white cane medium dark skin tone facing right	accessibility	blind	cane	facing	medium dark skin tone	probing	right	white	woman
+👩🏾‍🦰	woman medium dark skin tone red hair	adult	lady	medium dark skin tone	red hair	woman
+👩🏾‍🦱	woman medium dark skin tone curly hair	adult	curly hair	lady	medium dark skin tone	woman
+👩🏾‍🦲	woman medium dark skin tone bald	adult	bald	lady	medium dark skin tone	woman
+👩🏾‍🦳	woman medium dark skin tone white hair	adult	lady	medium dark skin tone	white hair	woman
+👩🏾‍🦼	woman in motorized wheelchair medium dark skin tone	accessibility	medium dark skin tone	motorized	wheelchair	woman
+👩🏾‍🦼‍➡️	woman in motorized wheelchair medium dark skin tone facing right	accessibility	facing	medium dark skin tone	motorized	right	wheelchair	woman
+👩🏾‍🦽	woman in manual wheelchair medium dark skin tone	accessibility	manual	medium dark skin tone	wheelchair	woman
+👩🏾‍🦽‍➡️	woman in manual wheelchair medium dark skin tone facing right	accessibility	facing	manual	medium dark skin tone	right	wheelchair	woman
+👩🏾‍🫯‍👩🏻	women wrestling medium dark skin tone light skin tone	combat	duel	grapple	light skin tone	medium dark skin tone	ring	tournament	women	wrestle	wrestling
+👩🏾‍🫯‍👩🏼	women wrestling medium dark skin tone medium light skin tone	combat	duel	grapple	medium dark skin tone	medium light skin tone	ring	tournament	women	wrestle	wrestling
+👩🏾‍🫯‍👩🏽	women wrestling medium dark skin tone medium skin tone	combat	duel	grapple	medium dark skin tone	medium skin tone	ring	tournament	women	wrestle	wrestling
+👩🏾‍🫯‍👩🏿	women wrestling medium dark skin tone dark skin tone	combat	dark skin tone	duel	grapple	medium dark skin tone	ring	tournament	women	wrestle	wrestling
 👩🏿	woman dark skin tone	adult	dark skin tone	lady	woman
+👩🏿‍⚕️	woman health worker dark skin tone	dark skin tone	doctor	health	healthcare	nurse	therapist	woman	worker
+👩🏿‍⚖️	woman judge dark skin tone	dark skin tone	judge	justice	law	scales	woman
+👩🏿‍✈️	woman pilot dark skin tone	dark skin tone	pilot	plane	woman
+👩🏿‍❤️‍👨🏻	couple with heart woman man dark skin tone light skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	light skin tone	love	man	person	relationship	romance	together	woman	you
+👩🏿‍❤️‍👨🏼	couple with heart woman man dark skin tone medium light skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	man	medium light skin tone	person	relationship	romance	together	woman	you
+👩🏿‍❤️‍👨🏽	couple with heart woman man dark skin tone medium skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	man	medium skin tone	person	relationship	romance	together	woman	you
+👩🏿‍❤️‍👨🏾	couple with heart woman man dark skin tone medium dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	man	medium dark skin tone	person	relationship	romance	together	woman	you
+👩🏿‍❤️‍👨🏿	couple with heart woman man dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	man	person	relationship	romance	together	woman	you
+👩🏿‍❤️‍👩🏻	couple with heart woman woman dark skin tone light skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	light skin tone	love	person	relationship	romance	together	woman	you
+👩🏿‍❤️‍👩🏼	couple with heart woman woman dark skin tone medium light skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	medium light skin tone	person	relationship	romance	together	woman	you
+👩🏿‍❤️‍👩🏽	couple with heart woman woman dark skin tone medium skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	medium skin tone	person	relationship	romance	together	woman	you
+👩🏿‍❤️‍👩🏾	couple with heart woman woman dark skin tone medium dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	medium dark skin tone	person	relationship	romance	together	woman	you
+👩🏿‍❤️‍👩🏿	couple with heart woman woman dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	person	relationship	romance	together	woman	you
+👩🏿‍❤️‍💋‍👨🏻	kiss woman man dark skin tone light skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	light skin tone	love	man	mwah	person	romance	together	woman	xoxo
+👩🏿‍❤️‍💋‍👨🏼	kiss woman man dark skin tone medium light skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	man	medium light skin tone	mwah	person	romance	together	woman	xoxo
+👩🏿‍❤️‍💋‍👨🏽	kiss woman man dark skin tone medium skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	man	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏿‍❤️‍💋‍👨🏾	kiss woman man dark skin tone medium dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	man	medium dark skin tone	mwah	person	romance	together	woman	xoxo
+👩🏿‍❤️‍💋‍👨🏿	kiss woman man dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	man	mwah	person	romance	together	woman	xoxo
+👩🏿‍❤️‍💋‍👩🏻	kiss woman woman dark skin tone light skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	light skin tone	love	mwah	person	romance	together	woman	xoxo
+👩🏿‍❤️‍💋‍👩🏼	kiss woman woman dark skin tone medium light skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	medium light skin tone	mwah	person	romance	together	woman	xoxo
+👩🏿‍❤️‍💋‍👩🏽	kiss woman woman dark skin tone medium skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	medium skin tone	mwah	person	romance	together	woman	xoxo
+👩🏿‍❤️‍💋‍👩🏾	kiss woman woman dark skin tone medium dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	medium dark skin tone	mwah	person	romance	together	woman	xoxo
+        """,
+        """
+👩🏿‍❤️‍💋‍👩🏿	kiss woman woman dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	mwah	person	romance	together	woman	xoxo
+👩🏿‍🌾	woman farmer dark skin tone	dark skin tone	farmer	gardener	rancher	woman
+👩🏿‍🍳	woman cook dark skin tone	chef	cook	dark skin tone	woman
+👩🏿‍🍼	woman feeding baby dark skin tone	baby	dark skin tone	feed	feeding	mom	mother	nanny	newborn	nursing	woman
+👩🏿‍🎓	woman student dark skin tone	dark skin tone	graduate	student	woman
+👩🏿‍🎤	woman singer dark skin tone	actor	dark skin tone	entertainer	rock	rockstar	singer	star	woman
+👩🏿‍🎨	woman artist dark skin tone	artist	dark skin tone	palette	woman
+👩🏿‍🏫	woman teacher dark skin tone	dark skin tone	instructor	lecturer	professor	teacher	woman
+👩🏿‍🏭	woman factory worker dark skin tone	assembly	dark skin tone	factory	industrial	woman	worker
+👩🏿‍🐰‍👩🏻	women with bunny ears dark skin tone light skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	light skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏿‍🐰‍👩🏼	women with bunny ears dark skin tone medium light skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium light skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏿‍🐰‍👩🏽	women with bunny ears dark skin tone medium skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏿‍🐰‍👩🏾	women with bunny ears dark skin tone medium dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium dark skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👩🏿‍💻	woman technologist dark skin tone	coder	computer	dark skin tone	developer	inventor	software	technologist	woman
+👩🏿‍💼	woman office worker dark skin tone	architect	business	dark skin tone	manager	office	white collar	woman	worker
+👩🏿‍🔧	woman mechanic dark skin tone	dark skin tone	electrician	mechanic	plumber	tradesperson	woman
+👩🏿‍🔬	woman scientist dark skin tone	biologist	chemist	dark skin tone	engineer	mathematician	physicist	scientist	woman
+👩🏿‍🚀	woman astronaut dark skin tone	astronaut	dark skin tone	rocket	space	woman
+👩🏿‍🚒	woman firefighter dark skin tone	dark skin tone	fire	firefighter	firetruck	woman
+👩🏿‍🤝‍👨🏻	woman and man holding hands dark skin tone light skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	light skin tone	man	twins	woman
+👩🏿‍🤝‍👨🏼	woman and man holding hands dark skin tone medium light skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	man	medium light skin tone	twins	woman
+👩🏿‍🤝‍👨🏽	woman and man holding hands dark skin tone medium skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	man	medium skin tone	twins	woman
+👩🏿‍🤝‍👨🏾	woman and man holding hands dark skin tone medium dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	man	medium dark skin tone	twins	woman
+👩🏿‍🤝‍👩🏻	women holding hands dark skin tone light skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	girls	hand	hold	light skin tone	sisters	twins	women
+👩🏿‍🤝‍👩🏼	women holding hands dark skin tone medium light skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	girls	hand	hold	medium light skin tone	sisters	twins	women
+👩🏿‍🤝‍👩🏽	women holding hands dark skin tone medium skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	girls	hand	hold	medium skin tone	sisters	twins	women
+👩🏿‍🤝‍👩🏾	women holding hands dark skin tone medium dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	girls	hand	hold	medium dark skin tone	sisters	twins	women
+👩🏿‍🦯	woman with white cane dark skin tone	accessibility	blind	cane	dark skin tone	probing	white	woman
+👩🏿‍🦯‍➡️	woman with white cane dark skin tone facing right	accessibility	blind	cane	dark skin tone	facing	probing	right	white	woman
+👩🏿‍🦰	woman dark skin tone red hair	adult	dark skin tone	lady	red hair	woman
+👩🏿‍🦱	woman dark skin tone curly hair	adult	curly hair	dark skin tone	lady	woman
+👩🏿‍🦲	woman dark skin tone bald	adult	bald	dark skin tone	lady	woman
+👩🏿‍🦳	woman dark skin tone white hair	adult	dark skin tone	lady	white hair	woman
+👩🏿‍🦼	woman in motorized wheelchair dark skin tone	accessibility	dark skin tone	motorized	wheelchair	woman
+👩🏿‍🦼‍➡️	woman in motorized wheelchair dark skin tone facing right	accessibility	dark skin tone	facing	motorized	right	wheelchair	woman
+👩🏿‍🦽	woman in manual wheelchair dark skin tone	accessibility	dark skin tone	manual	wheelchair	woman
+👩🏿‍🦽‍➡️	woman in manual wheelchair dark skin tone facing right	accessibility	dark skin tone	facing	manual	right	wheelchair	woman
+👩🏿‍🫯‍👩🏻	women wrestling dark skin tone light skin tone	combat	dark skin tone	duel	grapple	light skin tone	ring	tournament	women	wrestle	wrestling
+👩🏿‍🫯‍👩🏼	women wrestling dark skin tone medium light skin tone	combat	dark skin tone	duel	grapple	medium light skin tone	ring	tournament	women	wrestle	wrestling
+👩🏿‍🫯‍👩🏽	women wrestling dark skin tone medium skin tone	combat	dark skin tone	duel	grapple	medium skin tone	ring	tournament	women	wrestle	wrestling
+👩🏿‍🫯‍👩🏾	women wrestling dark skin tone medium dark skin tone	combat	dark skin tone	duel	grapple	medium dark skin tone	ring	tournament	women	wrestle	wrestling
 👪	family	child
 👫	woman and man holding hands	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	man	twins	woman
+👫🏻	woman and man holding hands light skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	light skin tone	man	twins	woman
+👫🏼	woman and man holding hands medium light skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	man	medium light skin tone	twins	woman
+👫🏽	woman and man holding hands medium skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	man	medium skin tone	twins	woman
+👫🏾	woman and man holding hands medium dark skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	man	medium dark skin tone	twins	woman
+👫🏿	woman and man holding hands dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	man	twins	woman
 👬	men holding hands	bae	bestie	bff	boys	brothers	couple	dating	flirt	friends	hand	hold	men	twins
+👬🏻	men holding hands light skin tone	bae	bestie	bff	boys	brothers	couple	dating	flirt	friends	hand	hold	light skin tone	men	twins
+👬🏼	men holding hands medium light skin tone	bae	bestie	bff	boys	brothers	couple	dating	flirt	friends	hand	hold	medium light skin tone	men	twins
+👬🏽	men holding hands medium skin tone	bae	bestie	bff	boys	brothers	couple	dating	flirt	friends	hand	hold	medium skin tone	men	twins
+👬🏾	men holding hands medium dark skin tone	bae	bestie	bff	boys	brothers	couple	dating	flirt	friends	hand	hold	medium dark skin tone	men	twins
+👬🏿	men holding hands dark skin tone	bae	bestie	bff	boys	brothers	couple	dark skin tone	dating	flirt	friends	hand	hold	men	twins
 👭	women holding hands	bae	bestie	bff	couple	dating	flirt	friends	girls	hand	hold	sisters	twins	women
+👭🏻	women holding hands light skin tone	bae	bestie	bff	couple	dating	flirt	friends	girls	hand	hold	light skin tone	sisters	twins	women
+👭🏼	women holding hands medium light skin tone	bae	bestie	bff	couple	dating	flirt	friends	girls	hand	hold	medium light skin tone	sisters	twins	women
+👭🏽	women holding hands medium skin tone	bae	bestie	bff	couple	dating	flirt	friends	girls	hand	hold	medium skin tone	sisters	twins	women
+👭🏾	women holding hands medium dark skin tone	bae	bestie	bff	couple	dating	flirt	friends	girls	hand	hold	medium dark skin tone	sisters	twins	women
+👭🏿	women holding hands dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	girls	hand	hold	sisters	twins	women
 👮	police officer	apprehend	arrest	citation	cop	law	officer	over	police	pulled	undercover
 👮‍♀️	woman police officer	apprehend	arrest	citation	cop	law	officer	over	police	pulled	undercover	woman
 👮‍♂️	man police officer	apprehend	arrest	citation	cop	law	man	officer	over	police	pulled	undercover
+👮🏻	police officer light skin tone	apprehend	arrest	citation	cop	law	light skin tone	officer	over	police	pulled	undercover
+👮🏻‍♀️	woman police officer light skin tone	apprehend	arrest	citation	cop	law	light skin tone	officer	over	police	pulled	undercover	woman
+👮🏻‍♂️	man police officer light skin tone	apprehend	arrest	citation	cop	law	light skin tone	man	officer	over	police	pulled	undercover
+👮🏼	police officer medium light skin tone	apprehend	arrest	citation	cop	law	medium light skin tone	officer	over	police	pulled	undercover
+👮🏼‍♀️	woman police officer medium light skin tone	apprehend	arrest	citation	cop	law	medium light skin tone	officer	over	police	pulled	undercover	woman
+👮🏼‍♂️	man police officer medium light skin tone	apprehend	arrest	citation	cop	law	man	medium light skin tone	officer	over	police	pulled	undercover
+👮🏽	police officer medium skin tone	apprehend	arrest	citation	cop	law	medium skin tone	officer	over	police	pulled	undercover
+👮🏽‍♀️	woman police officer medium skin tone	apprehend	arrest	citation	cop	law	medium skin tone	officer	over	police	pulled	undercover	woman
         """,
         """
+👮🏽‍♂️	man police officer medium skin tone	apprehend	arrest	citation	cop	law	man	medium skin tone	officer	over	police	pulled	undercover
+👮🏾	police officer medium dark skin tone	apprehend	arrest	citation	cop	law	medium dark skin tone	officer	over	police	pulled	undercover
+👮🏾‍♀️	woman police officer medium dark skin tone	apprehend	arrest	citation	cop	law	medium dark skin tone	officer	over	police	pulled	undercover	woman
+👮🏾‍♂️	man police officer medium dark skin tone	apprehend	arrest	citation	cop	law	man	medium dark skin tone	officer	over	police	pulled	undercover
+👮🏿	police officer dark skin tone	apprehend	arrest	citation	cop	dark skin tone	law	officer	over	police	pulled	undercover
+👮🏿‍♀️	woman police officer dark skin tone	apprehend	arrest	citation	cop	dark skin tone	law	officer	over	police	pulled	undercover	woman
+👮🏿‍♂️	man police officer dark skin tone	apprehend	arrest	citation	cop	dark skin tone	law	man	officer	over	police	pulled	undercover
 👯	people with bunny ears	bestie	bff	bunny	counterpart	dancer	double	ear	identical	pair	party	partying	people	soulmate	twin	twinsies
 👯‍♀️	women with bunny ears	bestie	bff	bunny	counterpart	dancer	double	ear	identical	pair	party	partying	people	soulmate	twin	twinsies	women
 👯‍♂️	men with bunny ears	bestie	bff	bunny	counterpart	dancer	double	ear	identical	men	pair	party	partying	people	soulmate	twin	twinsies
+👯🏻	people with bunny ears light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	pair	party	partying	people	soulmate	twin	twinsies
+👯🏻‍♀️	women with bunny ears light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👯🏻‍♂️	men with bunny ears light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👯🏼	people with bunny ears medium light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium light skin tone	pair	party	partying	people	soulmate	twin	twinsies
+👯🏼‍♀️	women with bunny ears medium light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium light skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👯🏼‍♂️	men with bunny ears medium light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium light skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👯🏽	people with bunny ears medium skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies
+👯🏽‍♀️	women with bunny ears medium skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👯🏽‍♂️	men with bunny ears medium skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👯🏾	people with bunny ears medium dark skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium dark skin tone	pair	party	partying	people	soulmate	twin	twinsies
+👯🏾‍♀️	women with bunny ears medium dark skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium dark skin tone	pair	party	partying	people	soulmate	twin	twinsies	women
+👯🏾‍♂️	men with bunny ears medium dark skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium dark skin tone	men	pair	party	partying	people	soulmate	twin	twinsies
+👯🏿	people with bunny ears dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	pair	party	partying	people	soulmate	twin	twinsies
+👯🏿‍♀️	women with bunny ears dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	pair	party	partying	people	soulmate	twin	twinsies	women
+👯🏿‍♂️	men with bunny ears dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	men	pair	party	partying	people	soulmate	twin	twinsies
 👰	person with veil	person	veil	wedding
 👰‍♀️	woman with veil	bride	veil	wedding	woman
 👰‍♂️	man with veil	man	veil	wedding
+👰🏻	person with veil light skin tone	light skin tone	person	veil	wedding
+👰🏻‍♀️	woman with veil light skin tone	bride	light skin tone	veil	wedding	woman
+👰🏻‍♂️	man with veil light skin tone	light skin tone	man	veil	wedding
+👰🏼	person with veil medium light skin tone	medium light skin tone	person	veil	wedding
+👰🏼‍♀️	woman with veil medium light skin tone	bride	medium light skin tone	veil	wedding	woman
+👰🏼‍♂️	man with veil medium light skin tone	man	medium light skin tone	veil	wedding
+👰🏽	person with veil medium skin tone	medium skin tone	person	veil	wedding
+👰🏽‍♀️	woman with veil medium skin tone	bride	medium skin tone	veil	wedding	woman
+👰🏽‍♂️	man with veil medium skin tone	man	medium skin tone	veil	wedding
+👰🏾	person with veil medium dark skin tone	medium dark skin tone	person	veil	wedding
+👰🏾‍♀️	woman with veil medium dark skin tone	bride	medium dark skin tone	veil	wedding	woman
+👰🏾‍♂️	man with veil medium dark skin tone	man	medium dark skin tone	veil	wedding
+👰🏿	person with veil dark skin tone	dark skin tone	person	veil	wedding
+👰🏿‍♀️	woman with veil dark skin tone	bride	dark skin tone	veil	wedding	woman
+👰🏿‍♂️	man with veil dark skin tone	dark skin tone	man	veil	wedding
 👱	person blond hair	blond	blond haired	human	person
 👱‍♀️	woman blond hair	blond	blond haired	blonde	hair	woman
 👱‍♂️	man blond hair	blond	blond haired	hair	man
+👱🏻	person light skin tone blond hair	blond	blond hair	blond haired	human	light skin tone	person
+👱🏻‍♀️	woman light skin tone blond hair	blond	blond haired	blonde	hair	light skin tone	woman
+👱🏻‍♂️	man light skin tone blond hair	blond	blond haired	hair	light skin tone	man
+👱🏼	person medium light skin tone blond hair	blond	blond hair	blond haired	human	medium light skin tone	person
+👱🏼‍♀️	woman medium light skin tone blond hair	blond	blond haired	blonde	hair	medium light skin tone	woman
+👱🏼‍♂️	man medium light skin tone blond hair	blond	blond haired	hair	man	medium light skin tone
+👱🏽	person medium skin tone blond hair	blond	blond hair	blond haired	human	medium skin tone	person
+👱🏽‍♀️	woman medium skin tone blond hair	blond	blond haired	blonde	hair	medium skin tone	woman
+👱🏽‍♂️	man medium skin tone blond hair	blond	blond haired	hair	man	medium skin tone
+👱🏾	person medium dark skin tone blond hair	blond	blond hair	blond haired	human	medium dark skin tone	person
+👱🏾‍♀️	woman medium dark skin tone blond hair	blond	blond haired	blonde	hair	medium dark skin tone	woman
+👱🏾‍♂️	man medium dark skin tone blond hair	blond	blond haired	hair	man	medium dark skin tone
+👱🏿	person dark skin tone blond hair	blond	blond hair	blond haired	dark skin tone	human	person
+👱🏿‍♀️	woman dark skin tone blond hair	blond	blond haired	blonde	dark skin tone	hair	woman
+👱🏿‍♂️	man dark skin tone blond hair	blond	blond haired	dark skin tone	hair	man
 👲	person with skullcap	cap	chinese	gua	guapi	hat	mao	person	pi	skullcap
+👲🏻	person with skullcap light skin tone	cap	chinese	gua	guapi	hat	light skin tone	mao	person	pi	skullcap
+👲🏼	person with skullcap medium light skin tone	cap	chinese	gua	guapi	hat	mao	medium light skin tone	person	pi	skullcap
+👲🏽	person with skullcap medium skin tone	cap	chinese	gua	guapi	hat	mao	medium skin tone	person	pi	skullcap
+👲🏾	person with skullcap medium dark skin tone	cap	chinese	gua	guapi	hat	mao	medium dark skin tone	person	pi	skullcap
+👲🏿	person with skullcap dark skin tone	cap	chinese	dark skin tone	gua	guapi	hat	mao	person	pi	skullcap
 👳	person wearing turban	person	turban	wearing
 👳‍♀️	woman wearing turban	turban	wearing	woman
 👳‍♂️	man wearing turban	man	turban	wearing
+👳🏻	person wearing turban light skin tone	light skin tone	person	turban	wearing
+👳🏻‍♀️	woman wearing turban light skin tone	light skin tone	turban	wearing	woman
+👳🏻‍♂️	man wearing turban light skin tone	light skin tone	man	turban	wearing
+👳🏼	person wearing turban medium light skin tone	medium light skin tone	person	turban	wearing
+👳🏼‍♀️	woman wearing turban medium light skin tone	medium light skin tone	turban	wearing	woman
+👳🏼‍♂️	man wearing turban medium light skin tone	man	medium light skin tone	turban	wearing
+👳🏽	person wearing turban medium skin tone	medium skin tone	person	turban	wearing
+👳🏽‍♀️	woman wearing turban medium skin tone	medium skin tone	turban	wearing	woman
+👳🏽‍♂️	man wearing turban medium skin tone	man	medium skin tone	turban	wearing
+👳🏾	person wearing turban medium dark skin tone	medium dark skin tone	person	turban	wearing
+👳🏾‍♀️	woman wearing turban medium dark skin tone	medium dark skin tone	turban	wearing	woman
+👳🏾‍♂️	man wearing turban medium dark skin tone	man	medium dark skin tone	turban	wearing
+👳🏿	person wearing turban dark skin tone	dark skin tone	person	turban	wearing
+👳🏿‍♀️	woman wearing turban dark skin tone	dark skin tone	turban	wearing	woman
+👳🏿‍♂️	man wearing turban dark skin tone	dark skin tone	man	turban	wearing
 👴	old man	adult	bald	elderly	gramps	grandfather	grandpa	man	old	wise
 👴🏻	old man light skin tone	adult	bald	elderly	gramps	grandfather	grandpa	light skin tone	man	old	wise
 👴🏼	old man medium light skin tone	adult	bald	elderly	gramps	grandfather	grandpa	man	medium light skin tone	old	wise
+        """,
+        """
 👴🏽	old man medium skin tone	adult	bald	elderly	gramps	grandfather	grandpa	man	medium skin tone	old	wise
 👴🏾	old man medium dark skin tone	adult	bald	elderly	gramps	grandfather	grandpa	man	medium dark skin tone	old	wise
 👴🏿	old man dark skin tone	adult	bald	dark skin tone	elderly	gramps	grandfather	grandpa	man	old	wise
@@ -1034,11 +2037,36 @@ object EmojiAnnotations {
 👷	construction worker	build	construction	fix	hardhat	hat	man	person	rebuild	remodel	repair	work	worker
 👷‍♀️	woman construction worker	build	construction	fix	hardhat	hat	man	rebuild	remodel	repair	woman	work	worker
 👷‍♂️	man construction worker	build	construction	fix	hardhat	hat	man	rebuild	remodel	repair	work	worker
+👷🏻	construction worker light skin tone	build	construction	fix	hardhat	hat	light skin tone	man	person	rebuild	remodel	repair	work	worker
+👷🏻‍♀️	woman construction worker light skin tone	build	construction	fix	hardhat	hat	light skin tone	man	rebuild	remodel	repair	woman	work	worker
+👷🏻‍♂️	man construction worker light skin tone	build	construction	fix	hardhat	hat	light skin tone	man	rebuild	remodel	repair	work	worker
+👷🏼	construction worker medium light skin tone	build	construction	fix	hardhat	hat	man	medium light skin tone	person	rebuild	remodel	repair	work	worker
+👷🏼‍♀️	woman construction worker medium light skin tone	build	construction	fix	hardhat	hat	man	medium light skin tone	rebuild	remodel	repair	woman	work	worker
+👷🏼‍♂️	man construction worker medium light skin tone	build	construction	fix	hardhat	hat	man	medium light skin tone	rebuild	remodel	repair	work	worker
+👷🏽	construction worker medium skin tone	build	construction	fix	hardhat	hat	man	medium skin tone	person	rebuild	remodel	repair	work	worker
+👷🏽‍♀️	woman construction worker medium skin tone	build	construction	fix	hardhat	hat	man	medium skin tone	rebuild	remodel	repair	woman	work	worker
+👷🏽‍♂️	man construction worker medium skin tone	build	construction	fix	hardhat	hat	man	medium skin tone	rebuild	remodel	repair	work	worker
+👷🏾	construction worker medium dark skin tone	build	construction	fix	hardhat	hat	man	medium dark skin tone	person	rebuild	remodel	repair	work	worker
+👷🏾‍♀️	woman construction worker medium dark skin tone	build	construction	fix	hardhat	hat	man	medium dark skin tone	rebuild	remodel	repair	woman	work	worker
+👷🏾‍♂️	man construction worker medium dark skin tone	build	construction	fix	hardhat	hat	man	medium dark skin tone	rebuild	remodel	repair	work	worker
+👷🏿	construction worker dark skin tone	build	construction	dark skin tone	fix	hardhat	hat	man	person	rebuild	remodel	repair	work	worker
+👷🏿‍♀️	woman construction worker dark skin tone	build	construction	dark skin tone	fix	hardhat	hat	man	rebuild	remodel	repair	woman	work	worker
+👷🏿‍♂️	man construction worker dark skin tone	build	construction	dark skin tone	fix	hardhat	hat	man	rebuild	remodel	repair	work	worker
 👸	princess	crown	fairy	fairytale	fantasy	queen	royal	royalty	tale
+👸🏻	princess light skin tone	crown	fairy	fairytale	fantasy	light skin tone	princess	queen	royal	royalty	tale
+👸🏼	princess medium light skin tone	crown	fairy	fairytale	fantasy	medium light skin tone	princess	queen	royal	royalty	tale
+👸🏽	princess medium skin tone	crown	fairy	fairytale	fantasy	medium skin tone	princess	queen	royal	royalty	tale
+👸🏾	princess medium dark skin tone	crown	fairy	fairytale	fantasy	medium dark skin tone	princess	queen	royal	royalty	tale
+👸🏿	princess dark skin tone	crown	dark skin tone	fairy	fairytale	fantasy	princess	queen	royal	royalty	tale
 👹	ogre	creature	devil	face	fairy	fairytale	fantasy	mask	monster	scary	tale
 👺	goblin	angry	creature	face	fairy	fairytale	fantasy	mask	mean	monster	tale
 👻	ghost	boo	creature	excited	face	fairy	fairytale	fantasy	halloween	haunting	monster	scary	silly	tale
 👼	baby angel	angel	baby	church	face	fairy	fairytale	fantasy	tale
+👼🏻	baby angel light skin tone	angel	baby	church	face	fairy	fairytale	fantasy	light skin tone	tale
+👼🏼	baby angel medium light skin tone	angel	baby	church	face	fairy	fairytale	fantasy	medium light skin tone	tale
+👼🏽	baby angel medium skin tone	angel	baby	church	face	fairy	fairytale	fantasy	medium skin tone	tale
+👼🏾	baby angel medium dark skin tone	angel	baby	church	face	fairy	fairytale	fantasy	medium dark skin tone	tale
+👼🏿	baby angel dark skin tone	angel	baby	church	dark skin tone	face	fairy	fairytale	fantasy	tale
 👽	alien	creature	extraterrestrial	face	fairy	fairytale	fantasy	monster	space	tale	ufo
 👾	alien monster	alien	creature	extraterrestrial	face	fairy	fairytale	fantasy	game	gamer	games	monster	pixelated	space	tale	ufo
 👿	angry face with horns	angry	demon	devil	evil	face	fairy	fairytale	fantasy	horns	imp	mischievous	purple	shade	tale
@@ -1046,30 +2074,112 @@ object EmojiAnnotations {
 💁	person tipping hand	fetch	flick	flip	gossip	hand	person	sarcasm	sarcastic	sassy	seriously	tipping	whatever
 💁‍♀️	woman tipping hand	fetch	flick	flip	gossip	hand	sarcasm	sarcastic	sassy	seriously	tipping	whatever	woman
 💁‍♂️	man tipping hand	fetch	flick	flip	gossip	hand	man	sarcasm	sarcastic	sassy	seriously	tipping	whatever
+💁🏻	person tipping hand light skin tone	fetch	flick	flip	gossip	hand	light skin tone	person	sarcasm	sarcastic	sassy	seriously	tipping	whatever
+💁🏻‍♀️	woman tipping hand light skin tone	fetch	flick	flip	gossip	hand	light skin tone	sarcasm	sarcastic	sassy	seriously	tipping	whatever	woman
+💁🏻‍♂️	man tipping hand light skin tone	fetch	flick	flip	gossip	hand	light skin tone	man	sarcasm	sarcastic	sassy	seriously	tipping	whatever
+💁🏼	person tipping hand medium light skin tone	fetch	flick	flip	gossip	hand	medium light skin tone	person	sarcasm	sarcastic	sassy	seriously	tipping	whatever
+💁🏼‍♀️	woman tipping hand medium light skin tone	fetch	flick	flip	gossip	hand	medium light skin tone	sarcasm	sarcastic	sassy	seriously	tipping	whatever	woman
+💁🏼‍♂️	man tipping hand medium light skin tone	fetch	flick	flip	gossip	hand	man	medium light skin tone	sarcasm	sarcastic	sassy	seriously	tipping	whatever
+💁🏽	person tipping hand medium skin tone	fetch	flick	flip	gossip	hand	medium skin tone	person	sarcasm	sarcastic	sassy	seriously	tipping	whatever
+💁🏽‍♀️	woman tipping hand medium skin tone	fetch	flick	flip	gossip	hand	medium skin tone	sarcasm	sarcastic	sassy	seriously	tipping	whatever	woman
+💁🏽‍♂️	man tipping hand medium skin tone	fetch	flick	flip	gossip	hand	man	medium skin tone	sarcasm	sarcastic	sassy	seriously	tipping	whatever
+💁🏾	person tipping hand medium dark skin tone	fetch	flick	flip	gossip	hand	medium dark skin tone	person	sarcasm	sarcastic	sassy	seriously	tipping	whatever
+💁🏾‍♀️	woman tipping hand medium dark skin tone	fetch	flick	flip	gossip	hand	medium dark skin tone	sarcasm	sarcastic	sassy	seriously	tipping	whatever	woman
+💁🏾‍♂️	man tipping hand medium dark skin tone	fetch	flick	flip	gossip	hand	man	medium dark skin tone	sarcasm	sarcastic	sassy	seriously	tipping	whatever
+💁🏿	person tipping hand dark skin tone	dark skin tone	fetch	flick	flip	gossip	hand	person	sarcasm	sarcastic	sassy	seriously	tipping	whatever
+💁🏿‍♀️	woman tipping hand dark skin tone	dark skin tone	fetch	flick	flip	gossip	hand	sarcasm	sarcastic	sassy	seriously	tipping	whatever	woman
+💁🏿‍♂️	man tipping hand dark skin tone	dark skin tone	fetch	flick	flip	gossip	hand	man	sarcasm	sarcastic	sassy	seriously	tipping	whatever
 💂	guard	buckingham	helmet	london	palace
 💂‍♀️	woman guard	buckingham	guard	helmet	london	palace	woman
 💂‍♂️	man guard	buckingham	guard	helmet	london	man	palace
+💂🏻	guard light skin tone	buckingham	guard	helmet	light skin tone	london	palace
+💂🏻‍♀️	woman guard light skin tone	buckingham	guard	helmet	light skin tone	london	palace	woman
+💂🏻‍♂️	man guard light skin tone	buckingham	guard	helmet	light skin tone	london	man	palace
+💂🏼	guard medium light skin tone	buckingham	guard	helmet	london	medium light skin tone	palace
+💂🏼‍♀️	woman guard medium light skin tone	buckingham	guard	helmet	london	medium light skin tone	palace	woman
+💂🏼‍♂️	man guard medium light skin tone	buckingham	guard	helmet	london	man	medium light skin tone	palace
+💂🏽	guard medium skin tone	buckingham	guard	helmet	london	medium skin tone	palace
+💂🏽‍♀️	woman guard medium skin tone	buckingham	guard	helmet	london	medium skin tone	palace	woman
+💂🏽‍♂️	man guard medium skin tone	buckingham	guard	helmet	london	man	medium skin tone	palace
+        """,
+        """
+💂🏾	guard medium dark skin tone	buckingham	guard	helmet	london	medium dark skin tone	palace
+💂🏾‍♀️	woman guard medium dark skin tone	buckingham	guard	helmet	london	medium dark skin tone	palace	woman
+💂🏾‍♂️	man guard medium dark skin tone	buckingham	guard	helmet	london	man	medium dark skin tone	palace
+💂🏿	guard dark skin tone	buckingham	dark skin tone	guard	helmet	london	palace
+💂🏿‍♀️	woman guard dark skin tone	buckingham	dark skin tone	guard	helmet	london	palace	woman
+💂🏿‍♂️	man guard dark skin tone	buckingham	dark skin tone	guard	helmet	london	man	palace
 💃	woman dancing	dance	dancer	dancing	elegant	festive	flair	flamenco	groove	let s	salsa	tango	woman
 💃🏻	woman dancing light skin tone	dance	dancer	dancing	elegant	festive	flair	flamenco	groove	let s	light skin tone	salsa	tango	woman
 💃🏼	woman dancing medium light skin tone	dance	dancer	dancing	elegant	festive	flair	flamenco	groove	let s	medium light skin tone	salsa	tango	woman
 💃🏽	woman dancing medium skin tone	dance	dancer	dancing	elegant	festive	flair	flamenco	groove	let s	medium skin tone	salsa	tango	woman
 💃🏾	woman dancing medium dark skin tone	dance	dancer	dancing	elegant	festive	flair	flamenco	groove	let s	medium dark skin tone	salsa	tango	woman
 💃🏿	woman dancing dark skin tone	dance	dancer	dancing	dark skin tone	elegant	festive	flair	flamenco	groove	let s	salsa	tango	woman
+💄	lipstick	cosmetics	date	makeup
 💅	nail polish	bored	care	cosmetics	done	makeup	manicure	nail	polish	whatever
+💅🏻	nail polish light skin tone	bored	care	cosmetics	done	light skin tone	makeup	manicure	nail	polish	whatever
+💅🏼	nail polish medium light skin tone	bored	care	cosmetics	done	makeup	manicure	medium light skin tone	nail	polish	whatever
+💅🏽	nail polish medium skin tone	bored	care	cosmetics	done	makeup	manicure	medium skin tone	nail	polish	whatever
+💅🏾	nail polish medium dark skin tone	bored	care	cosmetics	done	makeup	manicure	medium dark skin tone	nail	polish	whatever
+💅🏿	nail polish dark skin tone	bored	care	cosmetics	dark skin tone	done	makeup	manicure	nail	polish	whatever
 💆	person getting massage	face	getting	headache	massage	person	relax	relaxing	salon	soothe	spa	tension	therapy	treatment
 💆‍♀️	woman getting massage	face	getting	headache	massage	relax	relaxing	salon	soothe	spa	tension	therapy	treatment	woman
 💆‍♂️	man getting massage	face	getting	headache	man	massage	relax	relaxing	salon	soothe	spa	tension	therapy	treatment
+💆🏻	person getting massage light skin tone	face	getting	headache	light skin tone	massage	person	relax	relaxing	salon	soothe	spa	tension	therapy	treatment
+💆🏻‍♀️	woman getting massage light skin tone	face	getting	headache	light skin tone	massage	relax	relaxing	salon	soothe	spa	tension	therapy	treatment	woman
+💆🏻‍♂️	man getting massage light skin tone	face	getting	headache	light skin tone	man	massage	relax	relaxing	salon	soothe	spa	tension	therapy	treatment
+💆🏼	person getting massage medium light skin tone	face	getting	headache	massage	medium light skin tone	person	relax	relaxing	salon	soothe	spa	tension	therapy	treatment
+💆🏼‍♀️	woman getting massage medium light skin tone	face	getting	headache	massage	medium light skin tone	relax	relaxing	salon	soothe	spa	tension	therapy	treatment	woman
+💆🏼‍♂️	man getting massage medium light skin tone	face	getting	headache	man	massage	medium light skin tone	relax	relaxing	salon	soothe	spa	tension	therapy	treatment
+💆🏽	person getting massage medium skin tone	face	getting	headache	massage	medium skin tone	person	relax	relaxing	salon	soothe	spa	tension	therapy	treatment
+💆🏽‍♀️	woman getting massage medium skin tone	face	getting	headache	massage	medium skin tone	relax	relaxing	salon	soothe	spa	tension	therapy	treatment	woman
+💆🏽‍♂️	man getting massage medium skin tone	face	getting	headache	man	massage	medium skin tone	relax	relaxing	salon	soothe	spa	tension	therapy	treatment
+💆🏾	person getting massage medium dark skin tone	face	getting	headache	massage	medium dark skin tone	person	relax	relaxing	salon	soothe	spa	tension	therapy	treatment
+💆🏾‍♀️	woman getting massage medium dark skin tone	face	getting	headache	massage	medium dark skin tone	relax	relaxing	salon	soothe	spa	tension	therapy	treatment	woman
+💆🏾‍♂️	man getting massage medium dark skin tone	face	getting	headache	man	massage	medium dark skin tone	relax	relaxing	salon	soothe	spa	tension	therapy	treatment
+💆🏿	person getting massage dark skin tone	dark skin tone	face	getting	headache	massage	person	relax	relaxing	salon	soothe	spa	tension	therapy	treatment
+💆🏿‍♀️	woman getting massage dark skin tone	dark skin tone	face	getting	headache	massage	relax	relaxing	salon	soothe	spa	tension	therapy	treatment	woman
+💆🏿‍♂️	man getting massage dark skin tone	dark skin tone	face	getting	headache	man	massage	relax	relaxing	salon	soothe	spa	tension	therapy	treatment
 💇	person getting haircut	barber	beauty	chop	cosmetology	cut	groom	hair	haircut	parlor	person	shears	style
 💇‍♀️	woman getting haircut	barber	beauty	chop	cosmetology	cut	groom	hair	haircut	parlor	person	shears	style	woman
 💇‍♂️	man getting haircut	barber	beauty	chop	cosmetology	cut	groom	hair	haircut	man	parlor	person	shears	style
+💇🏻	person getting haircut light skin tone	barber	beauty	chop	cosmetology	cut	groom	hair	haircut	light skin tone	parlor	person	shears	style
+💇🏻‍♀️	woman getting haircut light skin tone	barber	beauty	chop	cosmetology	cut	groom	hair	haircut	light skin tone	parlor	person	shears	style	woman
+💇🏻‍♂️	man getting haircut light skin tone	barber	beauty	chop	cosmetology	cut	groom	hair	haircut	light skin tone	man	parlor	person	shears	style
+💇🏼	person getting haircut medium light skin tone	barber	beauty	chop	cosmetology	cut	groom	hair	haircut	medium light skin tone	parlor	person	shears	style
+💇🏼‍♀️	woman getting haircut medium light skin tone	barber	beauty	chop	cosmetology	cut	groom	hair	haircut	medium light skin tone	parlor	person	shears	style	woman
+💇🏼‍♂️	man getting haircut medium light skin tone	barber	beauty	chop	cosmetology	cut	groom	hair	haircut	man	medium light skin tone	parlor	person	shears	style
+💇🏽	person getting haircut medium skin tone	barber	beauty	chop	cosmetology	cut	groom	hair	haircut	medium skin tone	parlor	person	shears	style
+💇🏽‍♀️	woman getting haircut medium skin tone	barber	beauty	chop	cosmetology	cut	groom	hair	haircut	medium skin tone	parlor	person	shears	style	woman
+💇🏽‍♂️	man getting haircut medium skin tone	barber	beauty	chop	cosmetology	cut	groom	hair	haircut	man	medium skin tone	parlor	person	shears	style
+💇🏾	person getting haircut medium dark skin tone	barber	beauty	chop	cosmetology	cut	groom	hair	haircut	medium dark skin tone	parlor	person	shears	style
+💇🏾‍♀️	woman getting haircut medium dark skin tone	barber	beauty	chop	cosmetology	cut	groom	hair	haircut	medium dark skin tone	parlor	person	shears	style	woman
+💇🏾‍♂️	man getting haircut medium dark skin tone	barber	beauty	chop	cosmetology	cut	groom	hair	haircut	man	medium dark skin tone	parlor	person	shears	style
+💇🏿	person getting haircut dark skin tone	barber	beauty	chop	cosmetology	cut	dark skin tone	groom	hair	haircut	parlor	person	shears	style
+💇🏿‍♀️	woman getting haircut dark skin tone	barber	beauty	chop	cosmetology	cut	dark skin tone	groom	hair	haircut	parlor	person	shears	style	woman
+💇🏿‍♂️	man getting haircut dark skin tone	barber	beauty	chop	cosmetology	cut	dark skin tone	groom	hair	haircut	man	parlor	person	shears	style
 💈	barber pole	barber	cut	fresh	haircut	pole	shave
 💉	syringe	doctor	flu	medicine	needle	shot	sick	tool	vaccination
 💊	pill	doctor	drugs	medicated	medicine	pills	sick	vitamin
+💋	kiss mark	dating	emotion	heart	kiss	kissing	lips	mark	romance	sexy
 💌	love letter	heart	letter	love	mail	romance	valentine
+💍	ring	diamond	engaged	engagement	married	romance	shiny	sparkling	wedding
 💎	gem stone	diamond	engagement	gem	jewel	money	romance	stone	wedding
 💏	kiss	anniversary	babe	bae	couple	date	dating	heart	love	mwah	person	romance	together	xoxo
+💏🏻	kiss light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	mwah	person	romance	together	xoxo
+💏🏼	kiss medium light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium light skin tone	mwah	person	romance	together	xoxo
+💏🏽	kiss medium skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium skin tone	mwah	person	romance	together	xoxo
+💏🏾	kiss medium dark skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium dark skin tone	mwah	person	romance	together	xoxo
+💏🏿	kiss dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	mwah	person	romance	together	xoxo
 💐	bouquet	anniversary	birthday	date	flower	love	plant	romance
 💑	couple with heart	anniversary	babe	bae	couple	dating	heart	kiss	love	person	relationship	romance	together	you
+💑🏻	couple with heart light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	person	relationship	romance	together	you
+💑🏼	couple with heart medium light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium light skin tone	person	relationship	romance	together	you
+💑🏽	couple with heart medium skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium skin tone	person	relationship	romance	together	you
+💑🏾	couple with heart medium dark skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium dark skin tone	person	relationship	romance	together	you
+💑🏿	couple with heart dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	person	relationship	romance	together	you
+        """,
+        """
 💒	wedding	chapel	hitched	nuptials	romance
 💓	beating heart	143	beating	cardio	emotion	heart	heartbeat	ily	love	pulsating	pulse
 💔	broken heart	break	broken	crushed	emotion	heart	heartbroken	lonely	sad
@@ -1117,6 +2227,7 @@ object EmojiAnnotations {
 💹	chart increasing with yen	bank	chart	currency	graph	growth	increasing	market	money	rise	trend	upward	yen
 💺	seat	chair
 💻	laptop	computer	office	pc	personal
+💼	briefcase	office
 💽	computer disk	computer	disk	minidisk	optical
 💾	floppy disk	computer	disk	floppy
 💿	optical disk	blu ray	cd	computer	disk	dvd	optical
@@ -1144,8 +2255,6 @@ object EmojiAnnotations {
 📕	closed book	book	closed	education
 📖	open book	book	education	fantasy	knowledge	library	novels	open	reading
 📗	green book	book	education	fantasy	green	library	reading
-        """,
-        """
 📘	blue book	blue	book	education	fantasy	library	reading
 📙	orange book	book	education	fantasy	library	orange	reading
 📚	books	book	education	fantasy	knowledge	library	novels	reading	school	study
@@ -1233,6 +2342,8 @@ object EmojiAnnotations {
 🔭	telescope	contact	extraterrestrial	science	tool
 🔮	crystal ball	ball	crystal	fairy	fairytale	fantasy	fortune	future	magic	tale	tool
 🔯	dotted six pointed star	dotted	fortune	jewish	judaism	six pointed	star
+        """,
+        """
 🔰	japanese symbol for beginner	beginner	chevron	green	japanese	leaf	symbol	tool	yellow
 🔱	trident emblem	anchor	emblem	poseidon	ship	tool	trident
 🔲	black square button	black	button	geometric	square
@@ -1265,13 +2376,46 @@ object EmojiAnnotations {
 🕙	ten o clock	0	10	10 00	clock	o clock	ten
 🕚	eleven o clock	11	11 00	clock	eleven	o clock	time
 🕛	twelve o clock	12	12 00	clock	o clock	time	twelve
+🕜	one thirty	1	1 30	30	clock	one	thirty	time
+🕝	two thirty	2	2 30	30	clock	thirty	time	two
+🕞	three thirty	3	3 30	30	clock	thirty	three	time
+🕟	four thirty	30	4	4 30	clock	four	thirty	time
+🕠	five thirty	30	5	5 30	clock	five	thirty	time
+🕡	six thirty	30	6	6 30	clock	six	thirty
+🕢	seven thirty	30	7	7 30	clock	seven	thirty
+🕣	eight thirty	30	8	8 30	clock	eight	thirty	time
+🕤	nine thirty	30	9	9 30	clock	nine	thirty	time
+🕥	ten thirty	10	10 30	30	clock	ten	thirty	time
+🕦	eleven thirty	11	11 30	30	clock	eleven	thirty	time
+🕧	twelve thirty	12	12 30	30	clock	thirty	time	twelve
 🕯️	candle	light
 🕰️	mantelpiece clock	clock	mantelpiece	time
 🕳️	hole
 🕴️	person in suit levitating	business	levitating	person	suit
+🕴🏻	person in suit levitating light skin tone	business	levitating	light skin tone	person	suit
+🕴🏼	person in suit levitating medium light skin tone	business	levitating	medium light skin tone	person	suit
+🕴🏽	person in suit levitating medium skin tone	business	levitating	medium skin tone	person	suit
+🕴🏾	person in suit levitating medium dark skin tone	business	levitating	medium dark skin tone	person	suit
+🕴🏿	person in suit levitating dark skin tone	business	dark skin tone	levitating	person	suit
 🕵️	detective	sleuth	spy
 🕵️‍♀️	woman detective	detective	sleuth	spy	woman
 🕵️‍♂️	man detective	detective	man	sleuth	spy
+🕵🏻	detective light skin tone	detective	light skin tone	sleuth	spy
+🕵🏻‍♀️	woman detective light skin tone	detective	light skin tone	sleuth	spy	woman
+🕵🏻‍♂️	man detective light skin tone	detective	light skin tone	man	sleuth	spy
+🕵🏼	detective medium light skin tone	detective	medium light skin tone	sleuth	spy
+🕵🏼‍♀️	woman detective medium light skin tone	detective	medium light skin tone	sleuth	spy	woman
+🕵🏼‍♂️	man detective medium light skin tone	detective	man	medium light skin tone	sleuth	spy
+🕵🏽	detective medium skin tone	detective	medium skin tone	sleuth	spy
+🕵🏽‍♀️	woman detective medium skin tone	detective	medium skin tone	sleuth	spy	woman
+🕵🏽‍♂️	man detective medium skin tone	detective	man	medium skin tone	sleuth	spy
+🕵🏾	detective medium dark skin tone	detective	medium dark skin tone	sleuth	spy
+🕵🏾‍♀️	woman detective medium dark skin tone	detective	medium dark skin tone	sleuth	spy	woman
+🕵🏾‍♂️	man detective medium dark skin tone	detective	man	medium dark skin tone	sleuth	spy
+🕵🏿	detective dark skin tone	dark skin tone	detective	sleuth	spy
+🕵🏿‍♀️	woman detective dark skin tone	dark skin tone	detective	sleuth	spy	woman
+🕵🏿‍♂️	man detective dark skin tone	dark skin tone	detective	man	sleuth	spy
+🕶️	sunglasses	dark	eye	eyewear	glasses
 🕷️	spider	animal	insect
 🕸️	spider web	spider	web
 🕹️	joystick	game	video	videogame
@@ -1287,12 +2431,17 @@ object EmojiAnnotations {
 🖌️	paintbrush	painting
 🖍️	crayon
 🖐️	hand with fingers splayed	finger	fingers	hand	raised	splayed	stop
-🖐️🏻	hand with fingers splayed light skin tone	finger	fingers	hand	light skin tone	raised	splayed	stop
-🖐️🏼	hand with fingers splayed medium light skin tone	finger	fingers	hand	medium light skin tone	raised	splayed	stop
-🖐️🏽	hand with fingers splayed medium skin tone	finger	fingers	hand	medium skin tone	raised	splayed	stop
-🖐️🏾	hand with fingers splayed medium dark skin tone	finger	fingers	hand	medium dark skin tone	raised	splayed	stop
-🖐️🏿	hand with fingers splayed dark skin tone	dark skin tone	finger	fingers	hand	raised	splayed	stop
+🖐🏻	hand with fingers splayed light skin tone	finger	fingers	hand	light skin tone	raised	splayed	stop
+🖐🏼	hand with fingers splayed medium light skin tone	finger	fingers	hand	medium light skin tone	raised	splayed	stop
+🖐🏽	hand with fingers splayed medium skin tone	finger	fingers	hand	medium skin tone	raised	splayed	stop
+🖐🏾	hand with fingers splayed medium dark skin tone	finger	fingers	hand	medium dark skin tone	raised	splayed	stop
+🖐🏿	hand with fingers splayed dark skin tone	dark skin tone	finger	fingers	hand	raised	splayed	stop
 🖕	middle finger	finger	hand	middle
+🖕🏻	middle finger light skin tone	finger	hand	light skin tone	middle
+🖕🏼	middle finger medium light skin tone	finger	hand	medium light skin tone	middle
+🖕🏽	middle finger medium skin tone	finger	hand	medium skin tone	middle
+🖕🏾	middle finger medium dark skin tone	finger	hand	medium dark skin tone	middle
+🖕🏿	middle finger dark skin tone	dark skin tone	finger	hand	middle
 🖖	vulcan salute	finger	hand	hands	salute	vulcan
 🖖🏻	vulcan salute light skin tone	finger	hand	hands	light skin tone	salute	vulcan
 🖖🏼	vulcan salute medium light skin tone	finger	hand	hands	medium light skin tone	salute	vulcan
@@ -1316,6 +2465,7 @@ object EmojiAnnotations {
 🗞️	rolled up newspaper	news	newspaper	paper	rolled	rolled up
 🗡️	dagger	knife	weapon
 🗣️	speaking head	face	head	silhouette	speak	speaking
+🗨️	left speech bubble	balloon	bubble	dialog	left	speech
 🗯️	right anger bubble	anger	angry	balloon	bubble	mad	right
 🗳️	ballot box with ballot	ballot	box
 🗺️	world map	map	world
@@ -1340,10 +2490,10 @@ object EmojiAnnotations {
 😍	smiling face with heart eyes	143	bae	eye	face	feels	heart eyes	hearts	ily	kisses	love	romance	romantic	smile	xoxo
 😎	smiling face with sunglasses	awesome	beach	bright	bro	chilling	cool	face	rad	relaxed	shades	slay	smile	style	sunglasses	swag	win
 😏	smirking face	boss	dapper	face	flirt	homie	kidding	leer	shade	slick	sly	smirk	smug	snicker	suave	suspicious	swag
-😐	neutral face	awkward	blank	deadpan	expressionless	face	fine	jealous	meh	neutral	oh	shade	straight	unamused	unhappy	unimpressed	whatever
-😑	expressionless face	awkward	dead	expressionless	face	fine	inexpressive	jealous	meh	not	oh	omg	straight	uh	unhappy	unimpressed	whatever
         """,
         """
+😐	neutral face	awkward	blank	deadpan	expressionless	face	fine	jealous	meh	neutral	oh	shade	straight	unamused	unhappy	unimpressed	whatever
+😑	expressionless face	awkward	dead	expressionless	face	fine	inexpressive	jealous	meh	not	oh	omg	straight	uh	unhappy	unimpressed	whatever
 😒	unamused face	bored	face	fine	jealous	jel	jelly	pissed	smh	ugh	uhh	unamused	unhappy	weird	whatever
 😓	downcast face with sweat	close	cold	downcast	face	feels	headache	nervous	sad	scared	sweat	yikes
 😔	pensive face	awful	bored	dejected	died	disappointed	face	losing	lost	pensive	sad	sucks
@@ -1403,12 +2553,59 @@ object EmojiAnnotations {
 🙅	person gesturing no	forbidden	gesture	hand	no	not	person	prohibit
 🙅‍♀️	woman gesturing no	forbidden	gesture	hand	no	not	prohibit	woman
 🙅‍♂️	man gesturing no	forbidden	gesture	hand	man	no	not	prohibit
+🙅🏻	person gesturing no light skin tone	forbidden	gesture	hand	light skin tone	no	not	person	prohibit
+🙅🏻‍♀️	woman gesturing no light skin tone	forbidden	gesture	hand	light skin tone	no	not	prohibit	woman
+🙅🏻‍♂️	man gesturing no light skin tone	forbidden	gesture	hand	light skin tone	man	no	not	prohibit
+🙅🏼	person gesturing no medium light skin tone	forbidden	gesture	hand	medium light skin tone	no	not	person	prohibit
+🙅🏼‍♀️	woman gesturing no medium light skin tone	forbidden	gesture	hand	medium light skin tone	no	not	prohibit	woman
+🙅🏼‍♂️	man gesturing no medium light skin tone	forbidden	gesture	hand	man	medium light skin tone	no	not	prohibit
+🙅🏽	person gesturing no medium skin tone	forbidden	gesture	hand	medium skin tone	no	not	person	prohibit
+🙅🏽‍♀️	woman gesturing no medium skin tone	forbidden	gesture	hand	medium skin tone	no	not	prohibit	woman
+🙅🏽‍♂️	man gesturing no medium skin tone	forbidden	gesture	hand	man	medium skin tone	no	not	prohibit
+🙅🏾	person gesturing no medium dark skin tone	forbidden	gesture	hand	medium dark skin tone	no	not	person	prohibit
+🙅🏾‍♀️	woman gesturing no medium dark skin tone	forbidden	gesture	hand	medium dark skin tone	no	not	prohibit	woman
+🙅🏾‍♂️	man gesturing no medium dark skin tone	forbidden	gesture	hand	man	medium dark skin tone	no	not	prohibit
+🙅🏿	person gesturing no dark skin tone	dark skin tone	forbidden	gesture	hand	no	not	person	prohibit
+🙅🏿‍♀️	woman gesturing no dark skin tone	dark skin tone	forbidden	gesture	hand	no	not	prohibit	woman
+🙅🏿‍♂️	man gesturing no dark skin tone	dark skin tone	forbidden	gesture	hand	man	no	not	prohibit
 🙆	person gesturing ok	exercise	gesture	gesturing	hand	ok	omg	person
 🙆‍♀️	woman gesturing ok	exercise	gesture	gesturing	hand	ok	omg	woman
 🙆‍♂️	man gesturing ok	exercise	gesture	gesturing	hand	man	ok	omg
+🙆🏻	person gesturing ok light skin tone	exercise	gesture	gesturing	hand	light skin tone	ok	omg	person
+🙆🏻‍♀️	woman gesturing ok light skin tone	exercise	gesture	gesturing	hand	light skin tone	ok	omg	woman
+🙆🏻‍♂️	man gesturing ok light skin tone	exercise	gesture	gesturing	hand	light skin tone	man	ok	omg
+🙆🏼	person gesturing ok medium light skin tone	exercise	gesture	gesturing	hand	medium light skin tone	ok	omg	person
+🙆🏼‍♀️	woman gesturing ok medium light skin tone	exercise	gesture	gesturing	hand	medium light skin tone	ok	omg	woman
+🙆🏼‍♂️	man gesturing ok medium light skin tone	exercise	gesture	gesturing	hand	man	medium light skin tone	ok	omg
+🙆🏽	person gesturing ok medium skin tone	exercise	gesture	gesturing	hand	medium skin tone	ok	omg	person
+🙆🏽‍♀️	woman gesturing ok medium skin tone	exercise	gesture	gesturing	hand	medium skin tone	ok	omg	woman
+🙆🏽‍♂️	man gesturing ok medium skin tone	exercise	gesture	gesturing	hand	man	medium skin tone	ok	omg
+🙆🏾	person gesturing ok medium dark skin tone	exercise	gesture	gesturing	hand	medium dark skin tone	ok	omg	person
+🙆🏾‍♀️	woman gesturing ok medium dark skin tone	exercise	gesture	gesturing	hand	medium dark skin tone	ok	omg	woman
+🙆🏾‍♂️	man gesturing ok medium dark skin tone	exercise	gesture	gesturing	hand	man	medium dark skin tone	ok	omg
+🙆🏿	person gesturing ok dark skin tone	dark skin tone	exercise	gesture	gesturing	hand	ok	omg	person
+🙆🏿‍♀️	woman gesturing ok dark skin tone	dark skin tone	exercise	gesture	gesturing	hand	ok	omg	woman
+🙆🏿‍♂️	man gesturing ok dark skin tone	dark skin tone	exercise	gesture	gesturing	hand	man	ok	omg
 🙇	person bowing	apology	ask	beg	bow	bowing	favor	forgive	gesture	meditate	meditation	person	pity	regret	sorry
 🙇‍♀️	woman bowing	apology	ask	beg	bow	bowing	favor	forgive	gesture	meditate	meditation	pity	regret	sorry	woman
 🙇‍♂️	man bowing	apology	ask	beg	bow	bowing	favor	forgive	gesture	man	meditate	meditation	pity	regret	sorry
+🙇🏻	person bowing light skin tone	apology	ask	beg	bow	bowing	favor	forgive	gesture	light skin tone	meditate	meditation	person	pity	regret	sorry
+🙇🏻‍♀️	woman bowing light skin tone	apology	ask	beg	bow	bowing	favor	forgive	gesture	light skin tone	meditate	meditation	pity	regret	sorry	woman
+🙇🏻‍♂️	man bowing light skin tone	apology	ask	beg	bow	bowing	favor	forgive	gesture	light skin tone	man	meditate	meditation	pity	regret	sorry
+        """,
+        """
+🙇🏼	person bowing medium light skin tone	apology	ask	beg	bow	bowing	favor	forgive	gesture	meditate	meditation	medium light skin tone	person	pity	regret	sorry
+🙇🏼‍♀️	woman bowing medium light skin tone	apology	ask	beg	bow	bowing	favor	forgive	gesture	meditate	meditation	medium light skin tone	pity	regret	sorry	woman
+🙇🏼‍♂️	man bowing medium light skin tone	apology	ask	beg	bow	bowing	favor	forgive	gesture	man	meditate	meditation	medium light skin tone	pity	regret	sorry
+🙇🏽	person bowing medium skin tone	apology	ask	beg	bow	bowing	favor	forgive	gesture	meditate	meditation	medium skin tone	person	pity	regret	sorry
+🙇🏽‍♀️	woman bowing medium skin tone	apology	ask	beg	bow	bowing	favor	forgive	gesture	meditate	meditation	medium skin tone	pity	regret	sorry	woman
+🙇🏽‍♂️	man bowing medium skin tone	apology	ask	beg	bow	bowing	favor	forgive	gesture	man	meditate	meditation	medium skin tone	pity	regret	sorry
+🙇🏾	person bowing medium dark skin tone	apology	ask	beg	bow	bowing	favor	forgive	gesture	meditate	meditation	medium dark skin tone	person	pity	regret	sorry
+🙇🏾‍♀️	woman bowing medium dark skin tone	apology	ask	beg	bow	bowing	favor	forgive	gesture	meditate	meditation	medium dark skin tone	pity	regret	sorry	woman
+🙇🏾‍♂️	man bowing medium dark skin tone	apology	ask	beg	bow	bowing	favor	forgive	gesture	man	meditate	meditation	medium dark skin tone	pity	regret	sorry
+🙇🏿	person bowing dark skin tone	apology	ask	beg	bow	bowing	dark skin tone	favor	forgive	gesture	meditate	meditation	person	pity	regret	sorry
+🙇🏿‍♀️	woman bowing dark skin tone	apology	ask	beg	bow	bowing	dark skin tone	favor	forgive	gesture	meditate	meditation	pity	regret	sorry	woman
+🙇🏿‍♂️	man bowing dark skin tone	apology	ask	beg	bow	bowing	dark skin tone	favor	forgive	gesture	man	meditate	meditation	pity	regret	sorry
 🙈	see no evil monkey	embarrassed	evil	face	forbidden	forgot	gesture	hide	monkey	no	omg	prohibited	scared	secret	smh	watch
 🙉	hear no evil monkey	animal	ears	evil	face	forbidden	gesture	hear	listen	monkey	no	not	prohibited	secret	shh	tmi
 🙊	speak no evil monkey	animal	evil	face	forbidden	gesture	monkey	no	not	oops	prohibited	quiet	secret	speak	stealth
@@ -1416,10 +2613,20 @@ object EmojiAnnotations {
 🙋‍♀️	woman raising hand	gesture	hand	here	know	me	pick	question	raise	raising	woman
 🙋‍♂️	man raising hand	gesture	hand	here	know	man	me	pick	question	raise	raising
 🙋🏻	person raising hand light skin tone	gesture	hand	here	know	light skin tone	me	person	pick	question	raise	raising
+🙋🏻‍♀️	woman raising hand light skin tone	gesture	hand	here	know	light skin tone	me	pick	question	raise	raising	woman
+🙋🏻‍♂️	man raising hand light skin tone	gesture	hand	here	know	light skin tone	man	me	pick	question	raise	raising
 🙋🏼	person raising hand medium light skin tone	gesture	hand	here	know	me	medium light skin tone	person	pick	question	raise	raising
+🙋🏼‍♀️	woman raising hand medium light skin tone	gesture	hand	here	know	me	medium light skin tone	pick	question	raise	raising	woman
+🙋🏼‍♂️	man raising hand medium light skin tone	gesture	hand	here	know	man	me	medium light skin tone	pick	question	raise	raising
 🙋🏽	person raising hand medium skin tone	gesture	hand	here	know	me	medium skin tone	person	pick	question	raise	raising
+🙋🏽‍♀️	woman raising hand medium skin tone	gesture	hand	here	know	me	medium skin tone	pick	question	raise	raising	woman
+🙋🏽‍♂️	man raising hand medium skin tone	gesture	hand	here	know	man	me	medium skin tone	pick	question	raise	raising
 🙋🏾	person raising hand medium dark skin tone	gesture	hand	here	know	me	medium dark skin tone	person	pick	question	raise	raising
+🙋🏾‍♀️	woman raising hand medium dark skin tone	gesture	hand	here	know	me	medium dark skin tone	pick	question	raise	raising	woman
+🙋🏾‍♂️	man raising hand medium dark skin tone	gesture	hand	here	know	man	me	medium dark skin tone	pick	question	raise	raising
 🙋🏿	person raising hand dark skin tone	dark skin tone	gesture	hand	here	know	me	person	pick	question	raise	raising
+🙋🏿‍♀️	woman raising hand dark skin tone	dark skin tone	gesture	hand	here	know	me	pick	question	raise	raising	woman
+🙋🏿‍♂️	man raising hand dark skin tone	dark skin tone	gesture	hand	here	know	man	me	pick	question	raise	raising
 🙌	raising hands	celebration	gesture	hand	hands	hooray	praise	raised	raising
 🙌🏻	raising hands light skin tone	celebration	gesture	hand	hands	hooray	light skin tone	praise	raised	raising
 🙌🏼	raising hands medium light skin tone	celebration	gesture	hand	hands	hooray	medium light skin tone	praise	raised	raising
@@ -1429,9 +2636,41 @@ object EmojiAnnotations {
 🙍	person frowning	annoyed	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	person	upset
 🙍‍♀️	woman frowning	annoyed	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	upset	woman
 🙍‍♂️	man frowning	annoyed	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	man	upset
+🙍🏻	person frowning light skin tone	annoyed	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	light skin tone	person	upset
+🙍🏻‍♀️	woman frowning light skin tone	annoyed	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	light skin tone	upset	woman
+🙍🏻‍♂️	man frowning light skin tone	annoyed	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	light skin tone	man	upset
+🙍🏼	person frowning medium light skin tone	annoyed	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	medium light skin tone	person	upset
+🙍🏼‍♀️	woman frowning medium light skin tone	annoyed	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	medium light skin tone	upset	woman
+🙍🏼‍♂️	man frowning medium light skin tone	annoyed	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	man	medium light skin tone	upset
+🙍🏽	person frowning medium skin tone	annoyed	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	medium skin tone	person	upset
+🙍🏽‍♀️	woman frowning medium skin tone	annoyed	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	medium skin tone	upset	woman
+🙍🏽‍♂️	man frowning medium skin tone	annoyed	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	man	medium skin tone	upset
+🙍🏾	person frowning medium dark skin tone	annoyed	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	medium dark skin tone	person	upset
+🙍🏾‍♀️	woman frowning medium dark skin tone	annoyed	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	medium dark skin tone	upset	woman
+🙍🏾‍♂️	man frowning medium dark skin tone	annoyed	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	man	medium dark skin tone	upset
+🙍🏿	person frowning dark skin tone	annoyed	dark skin tone	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	person	upset
+🙍🏿‍♀️	woman frowning dark skin tone	annoyed	dark skin tone	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	upset	woman
+🙍🏿‍♂️	man frowning dark skin tone	annoyed	dark skin tone	disappointed	disgruntled	disturbed	frown	frowning	frustrated	gesture	irritated	man	upset
 🙎	person pouting	disappointed	downtrodden	frown	grimace	person	pouting	scowl	sulk	upset	whine
 🙎‍♀️	woman pouting	disappointed	downtrodden	frown	grimace	pouting	scowl	sulk	upset	whine	woman
 🙎‍♂️	man pouting	disappointed	downtrodden	frown	grimace	man	pouting	scowl	sulk	upset	whine
+🙎🏻	person pouting light skin tone	disappointed	downtrodden	frown	grimace	light skin tone	person	pouting	scowl	sulk	upset	whine
+🙎🏻‍♀️	woman pouting light skin tone	disappointed	downtrodden	frown	grimace	light skin tone	pouting	scowl	sulk	upset	whine	woman
+🙎🏻‍♂️	man pouting light skin tone	disappointed	downtrodden	frown	grimace	light skin tone	man	pouting	scowl	sulk	upset	whine
+🙎🏼	person pouting medium light skin tone	disappointed	downtrodden	frown	grimace	medium light skin tone	person	pouting	scowl	sulk	upset	whine
+🙎🏼‍♀️	woman pouting medium light skin tone	disappointed	downtrodden	frown	grimace	medium light skin tone	pouting	scowl	sulk	upset	whine	woman
+🙎🏼‍♂️	man pouting medium light skin tone	disappointed	downtrodden	frown	grimace	man	medium light skin tone	pouting	scowl	sulk	upset	whine
+🙎🏽	person pouting medium skin tone	disappointed	downtrodden	frown	grimace	medium skin tone	person	pouting	scowl	sulk	upset	whine
+🙎🏽‍♀️	woman pouting medium skin tone	disappointed	downtrodden	frown	grimace	medium skin tone	pouting	scowl	sulk	upset	whine	woman
+🙎🏽‍♂️	man pouting medium skin tone	disappointed	downtrodden	frown	grimace	man	medium skin tone	pouting	scowl	sulk	upset	whine
+🙎🏾	person pouting medium dark skin tone	disappointed	downtrodden	frown	grimace	medium dark skin tone	person	pouting	scowl	sulk	upset	whine
+🙎🏾‍♀️	woman pouting medium dark skin tone	disappointed	downtrodden	frown	grimace	medium dark skin tone	pouting	scowl	sulk	upset	whine	woman
+        """,
+        """
+🙎🏾‍♂️	man pouting medium dark skin tone	disappointed	downtrodden	frown	grimace	man	medium dark skin tone	pouting	scowl	sulk	upset	whine
+🙎🏿	person pouting dark skin tone	dark skin tone	disappointed	downtrodden	frown	grimace	person	pouting	scowl	sulk	upset	whine
+🙎🏿‍♀️	woman pouting dark skin tone	dark skin tone	disappointed	downtrodden	frown	grimace	pouting	scowl	sulk	upset	whine	woman
+🙎🏿‍♂️	man pouting dark skin tone	dark skin tone	disappointed	downtrodden	frown	grimace	man	pouting	scowl	sulk	upset	whine
 🙏	folded hands	appreciate	ask	beg	blessed	bow	cmon	five	folded	gesture	hand	high	please	pray	thanks	thx
 🙏🏻	folded hands light skin tone	appreciate	ask	beg	blessed	bow	cmon	five	folded	gesture	hand	high	light skin tone	please	pray	thanks	thx
 🙏🏼	folded hands medium light skin tone	appreciate	ask	beg	blessed	bow	cmon	five	folded	gesture	hand	high	medium light skin tone	please	pray	thanks	thx
@@ -1453,6 +2692,7 @@ object EmojiAnnotations {
 🚌	bus	school	vehicle
 🚍	oncoming bus	bus	cars	oncoming
 🚎	trolleybus	bus	tram	trolley
+🚏	bus stop	bus	busstop	stop
 🚐	minibus	bus	drive	van	vehicle
 🚑	ambulance	emergency	vehicle
 🚒	fire engine	engine	fire	truck
@@ -1475,6 +2715,21 @@ object EmojiAnnotations {
 🚣	person rowing boat	boat	canoe	cruise	fishing	lake	oar	paddle	person	raft	river	row	rowboat	rowing
 🚣‍♀️	woman rowing boat	boat	canoe	cruise	fishing	lake	oar	paddle	raft	river	row	rowboat	rowing	woman
 🚣‍♂️	man rowing boat	boat	canoe	cruise	fishing	lake	man	oar	paddle	raft	river	row	rowboat	rowing
+🚣🏻	person rowing boat light skin tone	boat	canoe	cruise	fishing	lake	light skin tone	oar	paddle	person	raft	river	row	rowboat	rowing
+🚣🏻‍♀️	woman rowing boat light skin tone	boat	canoe	cruise	fishing	lake	light skin tone	oar	paddle	raft	river	row	rowboat	rowing	woman
+🚣🏻‍♂️	man rowing boat light skin tone	boat	canoe	cruise	fishing	lake	light skin tone	man	oar	paddle	raft	river	row	rowboat	rowing
+🚣🏼	person rowing boat medium light skin tone	boat	canoe	cruise	fishing	lake	medium light skin tone	oar	paddle	person	raft	river	row	rowboat	rowing
+🚣🏼‍♀️	woman rowing boat medium light skin tone	boat	canoe	cruise	fishing	lake	medium light skin tone	oar	paddle	raft	river	row	rowboat	rowing	woman
+🚣🏼‍♂️	man rowing boat medium light skin tone	boat	canoe	cruise	fishing	lake	man	medium light skin tone	oar	paddle	raft	river	row	rowboat	rowing
+🚣🏽	person rowing boat medium skin tone	boat	canoe	cruise	fishing	lake	medium skin tone	oar	paddle	person	raft	river	row	rowboat	rowing
+🚣🏽‍♀️	woman rowing boat medium skin tone	boat	canoe	cruise	fishing	lake	medium skin tone	oar	paddle	raft	river	row	rowboat	rowing	woman
+🚣🏽‍♂️	man rowing boat medium skin tone	boat	canoe	cruise	fishing	lake	man	medium skin tone	oar	paddle	raft	river	row	rowboat	rowing
+🚣🏾	person rowing boat medium dark skin tone	boat	canoe	cruise	fishing	lake	medium dark skin tone	oar	paddle	person	raft	river	row	rowboat	rowing
+🚣🏾‍♀️	woman rowing boat medium dark skin tone	boat	canoe	cruise	fishing	lake	medium dark skin tone	oar	paddle	raft	river	row	rowboat	rowing	woman
+🚣🏾‍♂️	man rowing boat medium dark skin tone	boat	canoe	cruise	fishing	lake	man	medium dark skin tone	oar	paddle	raft	river	row	rowboat	rowing
+🚣🏿	person rowing boat dark skin tone	boat	canoe	cruise	dark skin tone	fishing	lake	oar	paddle	person	raft	river	row	rowboat	rowing
+🚣🏿‍♀️	woman rowing boat dark skin tone	boat	canoe	cruise	dark skin tone	fishing	lake	oar	paddle	raft	river	row	rowboat	rowing	woman
+🚣🏿‍♂️	man rowing boat dark skin tone	boat	canoe	cruise	dark skin tone	fishing	lake	man	oar	paddle	raft	river	row	rowboat	rowing
 🚤	speedboat	billionaire	boat	lake	luxury	millionaire	summer	travel
 🚥	horizontal traffic light	horizontal	intersection	light	signal	stop	stoplight	traffic
 🚦	vertical traffic light	drove	intersection	light	signal	stop	stoplight	traffic	vertical
@@ -1490,23 +2745,81 @@ object EmojiAnnotations {
 🚰	potable water	drinking	potable	water
 🚱	non potable water	dry	non drinking	non potable	prohibited	water
 🚲	bicycle	bike	class	cycle	cycling	cyclist	gang	ride	spin	spinning
-        """,
-        """
 🚳	no bicycles	bicycle	bicycles	bike	forbidden	no	not	prohibited
 🚴	person biking	bicycle	bicyclist	bike	biking	cycle	cyclist	person	riding	sport
 🚴‍♀️	woman biking	bicycle	bicyclist	bike	biking	cycle	cyclist	riding	sport	woman
 🚴‍♂️	man biking	bicycle	bicyclist	bike	biking	cycle	cyclist	man	riding	sport
+🚴🏻	person biking light skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	light skin tone	person	riding	sport
+🚴🏻‍♀️	woman biking light skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	light skin tone	riding	sport	woman
+🚴🏻‍♂️	man biking light skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	light skin tone	man	riding	sport
+🚴🏼	person biking medium light skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	medium light skin tone	person	riding	sport
+🚴🏼‍♀️	woman biking medium light skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	medium light skin tone	riding	sport	woman
+🚴🏼‍♂️	man biking medium light skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	man	medium light skin tone	riding	sport
+🚴🏽	person biking medium skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	medium skin tone	person	riding	sport
+🚴🏽‍♀️	woman biking medium skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	medium skin tone	riding	sport	woman
+🚴🏽‍♂️	man biking medium skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	man	medium skin tone	riding	sport
+🚴🏾	person biking medium dark skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	medium dark skin tone	person	riding	sport
+🚴🏾‍♀️	woman biking medium dark skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	medium dark skin tone	riding	sport	woman
+🚴🏾‍♂️	man biking medium dark skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	man	medium dark skin tone	riding	sport
+🚴🏿	person biking dark skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	dark skin tone	person	riding	sport
+🚴🏿‍♀️	woman biking dark skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	dark skin tone	riding	sport	woman
+🚴🏿‍♂️	man biking dark skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	dark skin tone	man	riding	sport
 🚵	person mountain biking	bicycle	bicyclist	bike	biking	cycle	cyclist	mountain	person	riding	sport
 🚵‍♀️	woman mountain biking	bicycle	bicyclist	bike	biking	cycle	cyclist	mountain	riding	sport	woman
 🚵‍♂️	man mountain biking	bicycle	bicyclist	bike	biking	cycle	cyclist	man	mountain	riding	sport
+🚵🏻	person mountain biking light skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	light skin tone	mountain	person	riding	sport
+🚵🏻‍♀️	woman mountain biking light skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	light skin tone	mountain	riding	sport	woman
+🚵🏻‍♂️	man mountain biking light skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	light skin tone	man	mountain	riding	sport
+🚵🏼	person mountain biking medium light skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	medium light skin tone	mountain	person	riding	sport
+🚵🏼‍♀️	woman mountain biking medium light skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	medium light skin tone	mountain	riding	sport	woman
+🚵🏼‍♂️	man mountain biking medium light skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	man	medium light skin tone	mountain	riding	sport
+🚵🏽	person mountain biking medium skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	medium skin tone	mountain	person	riding	sport
+        """,
+        """
+🚵🏽‍♀️	woman mountain biking medium skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	medium skin tone	mountain	riding	sport	woman
+🚵🏽‍♂️	man mountain biking medium skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	man	medium skin tone	mountain	riding	sport
+🚵🏾	person mountain biking medium dark skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	medium dark skin tone	mountain	person	riding	sport
+🚵🏾‍♀️	woman mountain biking medium dark skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	medium dark skin tone	mountain	riding	sport	woman
+🚵🏾‍♂️	man mountain biking medium dark skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	man	medium dark skin tone	mountain	riding	sport
+🚵🏿	person mountain biking dark skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	dark skin tone	mountain	person	riding	sport
+🚵🏿‍♀️	woman mountain biking dark skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	dark skin tone	mountain	riding	sport	woman
+🚵🏿‍♂️	man mountain biking dark skin tone	bicycle	bicyclist	bike	biking	cycle	cyclist	dark skin tone	man	mountain	riding	sport
 🚶	person walking	amble	gait	hike	man	pace	pedestrian	person	stride	stroll	walk	walking
 🚶‍♀️	woman walking	amble	gait	hike	man	pace	pedestrian	stride	stroll	walk	walking	woman
+🚶‍♀️‍➡️	woman walking facing right	amble	facing	gait	hike	man	pace	pedestrian	right	stride	stroll	walk	walking	woman
 🚶‍♂️	man walking	amble	gait	hike	man	pace	pedestrian	stride	stroll	walk	walking
+🚶‍♂️‍➡️	man walking facing right	amble	facing	gait	hike	man	pace	pedestrian	right	stride	stroll	walk	walking
+🚶‍➡️	person walking facing right	amble	facing	gait	hike	man	pace	pedestrian	person	right	stride	stroll	walk	walking
 🚶🏻	person walking light skin tone	amble	gait	hike	light skin tone	man	pace	pedestrian	person	stride	stroll	walk	walking
+🚶🏻‍♀️	woman walking light skin tone	amble	gait	hike	light skin tone	man	pace	pedestrian	stride	stroll	walk	walking	woman
+🚶🏻‍♀️‍➡️	woman walking light skin tone facing right	amble	facing	gait	hike	light skin tone	man	pace	pedestrian	right	stride	stroll	walk	walking	woman
+🚶🏻‍♂️	man walking light skin tone	amble	gait	hike	light skin tone	man	pace	pedestrian	stride	stroll	walk	walking
+🚶🏻‍♂️‍➡️	man walking light skin tone facing right	amble	facing	gait	hike	light skin tone	man	pace	pedestrian	right	stride	stroll	walk	walking
+🚶🏻‍➡️	person walking light skin tone facing right	amble	facing	gait	hike	light skin tone	man	pace	pedestrian	person	right	stride	stroll	walk	walking
 🚶🏼	person walking medium light skin tone	amble	gait	hike	man	medium light skin tone	pace	pedestrian	person	stride	stroll	walk	walking
+🚶🏼‍♀️	woman walking medium light skin tone	amble	gait	hike	man	medium light skin tone	pace	pedestrian	stride	stroll	walk	walking	woman
+🚶🏼‍♀️‍➡️	woman walking medium light skin tone facing right	amble	facing	gait	hike	man	medium light skin tone	pace	pedestrian	right	stride	stroll	walk	walking	woman
+🚶🏼‍♂️	man walking medium light skin tone	amble	gait	hike	man	medium light skin tone	pace	pedestrian	stride	stroll	walk	walking
+🚶🏼‍♂️‍➡️	man walking medium light skin tone facing right	amble	facing	gait	hike	man	medium light skin tone	pace	pedestrian	right	stride	stroll	walk	walking
+🚶🏼‍➡️	person walking medium light skin tone facing right	amble	facing	gait	hike	man	medium light skin tone	pace	pedestrian	person	right	stride	stroll	walk	walking
 🚶🏽	person walking medium skin tone	amble	gait	hike	man	medium skin tone	pace	pedestrian	person	stride	stroll	walk	walking
+🚶🏽‍♀️	woman walking medium skin tone	amble	gait	hike	man	medium skin tone	pace	pedestrian	stride	stroll	walk	walking	woman
+🚶🏽‍♀️‍➡️	woman walking medium skin tone facing right	amble	facing	gait	hike	man	medium skin tone	pace	pedestrian	right	stride	stroll	walk	walking	woman
+🚶🏽‍♂️	man walking medium skin tone	amble	gait	hike	man	medium skin tone	pace	pedestrian	stride	stroll	walk	walking
+🚶🏽‍♂️‍➡️	man walking medium skin tone facing right	amble	facing	gait	hike	man	medium skin tone	pace	pedestrian	right	stride	stroll	walk	walking
+🚶🏽‍➡️	person walking medium skin tone facing right	amble	facing	gait	hike	man	medium skin tone	pace	pedestrian	person	right	stride	stroll	walk	walking
 🚶🏾	person walking medium dark skin tone	amble	gait	hike	man	medium dark skin tone	pace	pedestrian	person	stride	stroll	walk	walking
+🚶🏾‍♀️	woman walking medium dark skin tone	amble	gait	hike	man	medium dark skin tone	pace	pedestrian	stride	stroll	walk	walking	woman
+🚶🏾‍♀️‍➡️	woman walking medium dark skin tone facing right	amble	facing	gait	hike	man	medium dark skin tone	pace	pedestrian	right	stride	stroll	walk	walking	woman
+🚶🏾‍♂️	man walking medium dark skin tone	amble	gait	hike	man	medium dark skin tone	pace	pedestrian	stride	stroll	walk	walking
+🚶🏾‍♂️‍➡️	man walking medium dark skin tone facing right	amble	facing	gait	hike	man	medium dark skin tone	pace	pedestrian	right	stride	stroll	walk	walking
+🚶🏾‍➡️	person walking medium dark skin tone facing right	amble	facing	gait	hike	man	medium dark skin tone	pace	pedestrian	person	right	stride	stroll	walk	walking
 🚶🏿	person walking dark skin tone	amble	dark skin tone	gait	hike	man	pace	pedestrian	person	stride	stroll	walk	walking
+🚶🏿‍♀️	woman walking dark skin tone	amble	dark skin tone	gait	hike	man	pace	pedestrian	stride	stroll	walk	walking	woman
+🚶🏿‍♀️‍➡️	woman walking dark skin tone facing right	amble	dark skin tone	facing	gait	hike	man	pace	pedestrian	right	stride	stroll	walk	walking	woman
+🚶🏿‍♂️	man walking dark skin tone	amble	dark skin tone	gait	hike	man	pace	pedestrian	stride	stroll	walk	walking
+🚶🏿‍♂️‍➡️	man walking dark skin tone facing right	amble	dark skin tone	facing	gait	hike	man	pace	pedestrian	right	stride	stroll	walk	walking
+🚶🏿‍➡️	person walking dark skin tone facing right	amble	dark skin tone	facing	gait	hike	man	pace	pedestrian	person	right	stride	stroll	walk	walking
 🚷	no pedestrians	forbidden	no	not	pedestrian	pedestrians	prohibited
 🚸	children crossing	child	children	crossing	pedestrian	traffic
 🚹	men s room	bathroom	lavatory	man	men s	restroom	room	toilet	wc
@@ -1517,6 +2830,11 @@ object EmojiAnnotations {
 🚾	water closet	bathroom	closet	lavatory	restroom	toilet	water	wc
 🚿	shower	water
 🛀	person taking bath	bath	bathtub	person	taking	tub
+🛀🏻	person taking bath light skin tone	bath	bathtub	light skin tone	person	taking	tub
+🛀🏼	person taking bath medium light skin tone	bath	bathtub	medium light skin tone	person	taking	tub
+🛀🏽	person taking bath medium skin tone	bath	bathtub	medium skin tone	person	taking	tub
+🛀🏾	person taking bath medium dark skin tone	bath	bathtub	medium dark skin tone	person	taking	tub
+🛀🏿	person taking bath dark skin tone	bath	bathtub	dark skin tone	person	taking	tub
 🛁	bathtub	bath
 🛂	passport control	control	passport
 🛃	customs	packing
@@ -1524,6 +2842,11 @@ object EmojiAnnotations {
 🛅	left luggage	baggage	case	left	locker	luggage
 🛋️	couch and lamp	couch	hotel	lamp
 🛌	person in bed	bed	bedtime	good	goodnight	hotel	nap	night	person	sleep	tired	zzz
+🛌🏻	person in bed light skin tone	bed	bedtime	good	goodnight	hotel	light skin tone	nap	night	person	sleep	tired	zzz
+🛌🏼	person in bed medium light skin tone	bed	bedtime	good	goodnight	hotel	medium light skin tone	nap	night	person	sleep	tired	zzz
+🛌🏽	person in bed medium skin tone	bed	bedtime	good	goodnight	hotel	medium skin tone	nap	night	person	sleep	tired	zzz
+🛌🏾	person in bed medium dark skin tone	bed	bedtime	good	goodnight	hotel	medium dark skin tone	nap	night	person	sleep	tired	zzz
+🛌🏿	person in bed dark skin tone	bed	bedtime	dark skin tone	good	goodnight	hotel	nap	night	person	sleep	tired	zzz
 🛍️	shopping bags	bag	bags	hotel	shopping
 🛎️	bellhop bell	bell	bellhop	hotel
 🛏️	bed	hotel	sleep
@@ -1533,6 +2856,12 @@ object EmojiAnnotations {
 🛕	hindu temple	hindu	temple
 🛖	hut	home	house	roundhouse	shelter	yurt
 🛗	elevator	accessibility	hoist	lift
+🛘	landslide	avalanche	danger	disaster	earthquake	mountain	mudslide	rocks
+🛙	lighthouse	beacon	enlightenment	guidance	hope	light	maritime	navigation	sea	signal
+🛜	wireless	broadband	computer	connectivity	hotspot	internet	network	router	smartphone	wi fi	wifi	wlan
+🛝	playground slide	amusement	park	play	playground	playing	slide	sliding	theme
+🛞	wheel	car	circle	tire	turn	vehicle
+🛟	ring buoy	buoy	float	life	lifesaver	preserver	rescue	ring	safety	save	saver	swim
 🛠️	hammer and wrench	hammer	spanner	tool	wrench
 🛡️	shield	weapon
 🛢️	oil drum	drum	oil
@@ -1552,6 +2881,8 @@ object EmojiAnnotations {
 🛹	skateboard	board	skate	skater	wheels
 🛺	auto rickshaw	auto	rickshaw	tuk
 🛻	pickup truck	automobile	car	flatbed	pick up	pickup	transportation	truck
+        """,
+        """
 🛼	roller skate	blades	roller	skate	skates	sport
 🟠	orange circle	circle	orange
 🟡	yellow circle	circle	yellow
@@ -1607,8 +2938,23 @@ object EmojiAnnotations {
 🤚🏾	raised back of hand medium dark skin tone	back	backhand	hand	medium dark skin tone	raised
 🤚🏿	raised back of hand dark skin tone	back	backhand	dark skin tone	hand	raised
 🤛	left facing fist	fist	left facing	leftwards
+🤛🏻	left facing fist light skin tone	fist	left facing	leftwards	light skin tone
+🤛🏼	left facing fist medium light skin tone	fist	left facing	leftwards	medium light skin tone
+🤛🏽	left facing fist medium skin tone	fist	left facing	leftwards	medium skin tone
+🤛🏾	left facing fist medium dark skin tone	fist	left facing	leftwards	medium dark skin tone
+🤛🏿	left facing fist dark skin tone	dark skin tone	fist	left facing	leftwards
 🤜	right facing fist	fist	right facing	rightwards
+🤜🏻	right facing fist light skin tone	fist	light skin tone	right facing	rightwards
+🤜🏼	right facing fist medium light skin tone	fist	medium light skin tone	right facing	rightwards
+🤜🏽	right facing fist medium skin tone	fist	medium skin tone	right facing	rightwards
+🤜🏾	right facing fist medium dark skin tone	fist	medium dark skin tone	right facing	rightwards
+🤜🏿	right facing fist dark skin tone	dark skin tone	fist	right facing	rightwards
 🤝	handshake	agreement	deal	hand	meeting	shake
+🤝🏻	handshake light skin tone	agreement	deal	hand	handshake	light skin tone	meeting	shake
+🤝🏼	handshake medium light skin tone	agreement	deal	hand	handshake	medium light skin tone	meeting	shake
+🤝🏽	handshake medium skin tone	agreement	deal	hand	handshake	medium skin tone	meeting	shake
+🤝🏾	handshake medium dark skin tone	agreement	deal	hand	handshake	medium dark skin tone	meeting	shake
+🤝🏿	handshake dark skin tone	agreement	dark skin tone	deal	hand	handshake	meeting	shake
 🤞	crossed fingers	cross	crossed	finger	fingers	hand	luck
 🤞🏻	crossed fingers light skin tone	cross	crossed	finger	fingers	hand	light skin tone	luck
 🤞🏼	crossed fingers medium light skin tone	cross	crossed	finger	fingers	hand	luck	medium light skin tone
@@ -1631,12 +2977,24 @@ object EmojiAnnotations {
 🤦‍♀️	woman facepalming	again	bewilder	disbelief	exasperation	facepalm	no	not	oh	omg	shock	smh	woman
 🤦‍♂️	man facepalming	again	bewilder	disbelief	exasperation	facepalm	man	no	not	oh	omg	shock	smh
 🤦🏻	person facepalming light skin tone	again	bewilder	disbelief	exasperation	facepalm	light skin tone	no	not	oh	omg	person	shock	smh
+🤦🏻‍♀️	woman facepalming light skin tone	again	bewilder	disbelief	exasperation	facepalm	light skin tone	no	not	oh	omg	shock	smh	woman
+🤦🏻‍♂️	man facepalming light skin tone	again	bewilder	disbelief	exasperation	facepalm	light skin tone	man	no	not	oh	omg	shock	smh
 🤦🏼	person facepalming medium light skin tone	again	bewilder	disbelief	exasperation	facepalm	medium light skin tone	no	not	oh	omg	person	shock	smh
+🤦🏼‍♀️	woman facepalming medium light skin tone	again	bewilder	disbelief	exasperation	facepalm	medium light skin tone	no	not	oh	omg	shock	smh	woman
+🤦🏼‍♂️	man facepalming medium light skin tone	again	bewilder	disbelief	exasperation	facepalm	man	medium light skin tone	no	not	oh	omg	shock	smh
 🤦🏽	person facepalming medium skin tone	again	bewilder	disbelief	exasperation	facepalm	medium skin tone	no	not	oh	omg	person	shock	smh
+🤦🏽‍♀️	woman facepalming medium skin tone	again	bewilder	disbelief	exasperation	facepalm	medium skin tone	no	not	oh	omg	shock	smh	woman
+🤦🏽‍♂️	man facepalming medium skin tone	again	bewilder	disbelief	exasperation	facepalm	man	medium skin tone	no	not	oh	omg	shock	smh
 🤦🏾	person facepalming medium dark skin tone	again	bewilder	disbelief	exasperation	facepalm	medium dark skin tone	no	not	oh	omg	person	shock	smh
+🤦🏾‍♀️	woman facepalming medium dark skin tone	again	bewilder	disbelief	exasperation	facepalm	medium dark skin tone	no	not	oh	omg	shock	smh	woman
+🤦🏾‍♂️	man facepalming medium dark skin tone	again	bewilder	disbelief	exasperation	facepalm	man	medium dark skin tone	no	not	oh	omg	shock	smh
 🤦🏿	person facepalming dark skin tone	again	bewilder	dark skin tone	disbelief	exasperation	facepalm	no	not	oh	omg	person	shock	smh
+🤦🏿‍♀️	woman facepalming dark skin tone	again	bewilder	dark skin tone	disbelief	exasperation	facepalm	no	not	oh	omg	shock	smh	woman
+🤦🏿‍♂️	man facepalming dark skin tone	again	bewilder	dark skin tone	disbelief	exasperation	facepalm	man	no	not	oh	omg	shock	smh
 🤧	sneezing face	face	fever	flu	gesundheit	sick	sneeze	sneezing
 🤨	face with raised eyebrow	disapproval	disbelief	distrust	emoji	eyebrow	face	hmm	mild	raised	skeptic	skeptical	skepticism	surprise	what
+        """,
+        """
 🤩	star struck	excited	eyes	face	grinning	smile	star	starry eyed	wow
 🤪	zany face	crazy	eye	eyes	face	goofy	large	small	zany
 🤫	shushing face	face	quiet	shh	shush	shushing
@@ -1645,45 +3003,172 @@ object EmojiAnnotations {
 🤮	face vomiting	barf	ew	face	gross	puke	sick	spew	throw	up	vomit	vomiting
 🤯	exploding head	blown	explode	exploding	head	mind	mindblown	no	shocked	way
 🤰	pregnant woman	pregnant	woman
+🤰🏻	pregnant woman light skin tone	light skin tone	pregnant	woman
+🤰🏼	pregnant woman medium light skin tone	medium light skin tone	pregnant	woman
+🤰🏽	pregnant woman medium skin tone	medium skin tone	pregnant	woman
+🤰🏾	pregnant woman medium dark skin tone	medium dark skin tone	pregnant	woman
+🤰🏿	pregnant woman dark skin tone	dark skin tone	pregnant	woman
 🤱	breast feeding	baby	breast	feeding	mom	mother	nursing	woman
+🤱🏻	breast feeding light skin tone	baby	breast	breast feeding	feeding	light skin tone	mom	mother	nursing	woman
+🤱🏼	breast feeding medium light skin tone	baby	breast	breast feeding	feeding	medium light skin tone	mom	mother	nursing	woman
+🤱🏽	breast feeding medium skin tone	baby	breast	breast feeding	feeding	medium skin tone	mom	mother	nursing	woman
+🤱🏾	breast feeding medium dark skin tone	baby	breast	breast feeding	feeding	medium dark skin tone	mom	mother	nursing	woman
+🤱🏿	breast feeding dark skin tone	baby	breast	breast feeding	dark skin tone	feeding	mom	mother	nursing	woman
 🤲	palms up together	cupped	dua	hands	palms	pray	prayer	together	up	wish
 🤲🏻	palms up together light skin tone	cupped	dua	hands	light skin tone	palms	pray	prayer	together	up	wish
 🤲🏼	palms up together medium light skin tone	cupped	dua	hands	medium light skin tone	palms	pray	prayer	together	up	wish
 🤲🏽	palms up together medium skin tone	cupped	dua	hands	medium skin tone	palms	pray	prayer	together	up	wish
 🤲🏾	palms up together medium dark skin tone	cupped	dua	hands	medium dark skin tone	palms	pray	prayer	together	up	wish
 🤲🏿	palms up together dark skin tone	cupped	dark skin tone	dua	hands	palms	pray	prayer	together	up	wish
-        """,
-        """
 🤳	selfie	camera	phone
+🤳🏻	selfie light skin tone	camera	light skin tone	phone	selfie
+🤳🏼	selfie medium light skin tone	camera	medium light skin tone	phone	selfie
+🤳🏽	selfie medium skin tone	camera	medium skin tone	phone	selfie
+🤳🏾	selfie medium dark skin tone	camera	medium dark skin tone	phone	selfie
+🤳🏿	selfie dark skin tone	camera	dark skin tone	phone	selfie
 🤴	prince	crown	fairy	fairytale	fantasy	king	royal	royalty	tale
+🤴🏻	prince light skin tone	crown	fairy	fairytale	fantasy	king	light skin tone	prince	royal	royalty	tale
+🤴🏼	prince medium light skin tone	crown	fairy	fairytale	fantasy	king	medium light skin tone	prince	royal	royalty	tale
+🤴🏽	prince medium skin tone	crown	fairy	fairytale	fantasy	king	medium skin tone	prince	royal	royalty	tale
+🤴🏾	prince medium dark skin tone	crown	fairy	fairytale	fantasy	king	medium dark skin tone	prince	royal	royalty	tale
+🤴🏿	prince dark skin tone	crown	dark skin tone	fairy	fairytale	fantasy	king	prince	royal	royalty	tale
 🤵	person in tuxedo	formal	person	tuxedo	wedding
 🤵‍♀️	woman in tuxedo	formal	tuxedo	wedding	woman
 🤵‍♂️	man in tuxedo	formal	groom	man	tuxedo	wedding
+🤵🏻	person in tuxedo light skin tone	formal	light skin tone	person	tuxedo	wedding
+🤵🏻‍♀️	woman in tuxedo light skin tone	formal	light skin tone	tuxedo	wedding	woman
+🤵🏻‍♂️	man in tuxedo light skin tone	formal	groom	light skin tone	man	tuxedo	wedding
+🤵🏼	person in tuxedo medium light skin tone	formal	medium light skin tone	person	tuxedo	wedding
+🤵🏼‍♀️	woman in tuxedo medium light skin tone	formal	medium light skin tone	tuxedo	wedding	woman
+🤵🏼‍♂️	man in tuxedo medium light skin tone	formal	groom	man	medium light skin tone	tuxedo	wedding
+🤵🏽	person in tuxedo medium skin tone	formal	medium skin tone	person	tuxedo	wedding
+🤵🏽‍♀️	woman in tuxedo medium skin tone	formal	medium skin tone	tuxedo	wedding	woman
+🤵🏽‍♂️	man in tuxedo medium skin tone	formal	groom	man	medium skin tone	tuxedo	wedding
+🤵🏾	person in tuxedo medium dark skin tone	formal	medium dark skin tone	person	tuxedo	wedding
+🤵🏾‍♀️	woman in tuxedo medium dark skin tone	formal	medium dark skin tone	tuxedo	wedding	woman
+🤵🏾‍♂️	man in tuxedo medium dark skin tone	formal	groom	man	medium dark skin tone	tuxedo	wedding
+🤵🏿	person in tuxedo dark skin tone	dark skin tone	formal	person	tuxedo	wedding
+🤵🏿‍♀️	woman in tuxedo dark skin tone	dark skin tone	formal	tuxedo	wedding	woman
+🤵🏿‍♂️	man in tuxedo dark skin tone	dark skin tone	formal	groom	man	tuxedo	wedding
 🤶	mrs claus	celebration	christmas	claus	fairy	fantasy	holiday	merry	mother	mrs	santa	tale	xmas
+🤶🏻	mrs claus light skin tone	celebration	christmas	claus	fairy	fantasy	holiday	light skin tone	merry	mother	mrs	santa	tale	xmas
+🤶🏼	mrs claus medium light skin tone	celebration	christmas	claus	fairy	fantasy	holiday	medium light skin tone	merry	mother	mrs	santa	tale	xmas
+🤶🏽	mrs claus medium skin tone	celebration	christmas	claus	fairy	fantasy	holiday	medium skin tone	merry	mother	mrs	santa	tale	xmas
+🤶🏾	mrs claus medium dark skin tone	celebration	christmas	claus	fairy	fantasy	holiday	medium dark skin tone	merry	mother	mrs	santa	tale	xmas
+🤶🏿	mrs claus dark skin tone	celebration	christmas	claus	dark skin tone	fairy	fantasy	holiday	merry	mother	mrs	santa	tale	xmas
 🤷	person shrugging	doubt	dunno	guess	idk	ignorance	indifference	knows	maybe	person	shrug	shrugging	whatever	who
 🤷‍♀️	woman shrugging	doubt	dunno	guess	idk	ignorance	indifference	knows	maybe	shrug	shrugging	whatever	who	woman
 🤷‍♂️	man shrugging	doubt	dunno	guess	idk	ignorance	indifference	knows	man	maybe	shrug	shrugging	whatever	who
 🤷🏻	person shrugging light skin tone	doubt	dunno	guess	idk	ignorance	indifference	knows	light skin tone	maybe	person	shrug	shrugging	whatever	who
+🤷🏻‍♀️	woman shrugging light skin tone	doubt	dunno	guess	idk	ignorance	indifference	knows	light skin tone	maybe	shrug	shrugging	whatever	who	woman
+🤷🏻‍♂️	man shrugging light skin tone	doubt	dunno	guess	idk	ignorance	indifference	knows	light skin tone	man	maybe	shrug	shrugging	whatever	who
 🤷🏼	person shrugging medium light skin tone	doubt	dunno	guess	idk	ignorance	indifference	knows	maybe	medium light skin tone	person	shrug	shrugging	whatever	who
+🤷🏼‍♀️	woman shrugging medium light skin tone	doubt	dunno	guess	idk	ignorance	indifference	knows	maybe	medium light skin tone	shrug	shrugging	whatever	who	woman
+🤷🏼‍♂️	man shrugging medium light skin tone	doubt	dunno	guess	idk	ignorance	indifference	knows	man	maybe	medium light skin tone	shrug	shrugging	whatever	who
 🤷🏽	person shrugging medium skin tone	doubt	dunno	guess	idk	ignorance	indifference	knows	maybe	medium skin tone	person	shrug	shrugging	whatever	who
+🤷🏽‍♀️	woman shrugging medium skin tone	doubt	dunno	guess	idk	ignorance	indifference	knows	maybe	medium skin tone	shrug	shrugging	whatever	who	woman
+🤷🏽‍♂️	man shrugging medium skin tone	doubt	dunno	guess	idk	ignorance	indifference	knows	man	maybe	medium skin tone	shrug	shrugging	whatever	who
 🤷🏾	person shrugging medium dark skin tone	doubt	dunno	guess	idk	ignorance	indifference	knows	maybe	medium dark skin tone	person	shrug	shrugging	whatever	who
+🤷🏾‍♀️	woman shrugging medium dark skin tone	doubt	dunno	guess	idk	ignorance	indifference	knows	maybe	medium dark skin tone	shrug	shrugging	whatever	who	woman
+🤷🏾‍♂️	man shrugging medium dark skin tone	doubt	dunno	guess	idk	ignorance	indifference	knows	man	maybe	medium dark skin tone	shrug	shrugging	whatever	who
 🤷🏿	person shrugging dark skin tone	dark skin tone	doubt	dunno	guess	idk	ignorance	indifference	knows	maybe	person	shrug	shrugging	whatever	who
+🤷🏿‍♀️	woman shrugging dark skin tone	dark skin tone	doubt	dunno	guess	idk	ignorance	indifference	knows	maybe	shrug	shrugging	whatever	who	woman
+🤷🏿‍♂️	man shrugging dark skin tone	dark skin tone	doubt	dunno	guess	idk	ignorance	indifference	knows	man	maybe	shrug	shrugging	whatever	who
 🤸	person cartwheeling	active	cartwheel	cartwheeling	excited	flip	gymnastics	happy	person	somersault
 🤸‍♀️	woman cartwheeling	active	cartwheel	cartwheeling	excited	flip	gymnastics	happy	somersault	woman
 🤸‍♂️	man cartwheeling	active	cartwheel	cartwheeling	excited	flip	gymnastics	happy	man	somersault
+🤸🏻	person cartwheeling light skin tone	active	cartwheel	cartwheeling	excited	flip	gymnastics	happy	light skin tone	person	somersault
+🤸🏻‍♀️	woman cartwheeling light skin tone	active	cartwheel	cartwheeling	excited	flip	gymnastics	happy	light skin tone	somersault	woman
+🤸🏻‍♂️	man cartwheeling light skin tone	active	cartwheel	cartwheeling	excited	flip	gymnastics	happy	light skin tone	man	somersault
+🤸🏼	person cartwheeling medium light skin tone	active	cartwheel	cartwheeling	excited	flip	gymnastics	happy	medium light skin tone	person	somersault
+🤸🏼‍♀️	woman cartwheeling medium light skin tone	active	cartwheel	cartwheeling	excited	flip	gymnastics	happy	medium light skin tone	somersault	woman
+🤸🏼‍♂️	man cartwheeling medium light skin tone	active	cartwheel	cartwheeling	excited	flip	gymnastics	happy	man	medium light skin tone	somersault
+🤸🏽	person cartwheeling medium skin tone	active	cartwheel	cartwheeling	excited	flip	gymnastics	happy	medium skin tone	person	somersault
+🤸🏽‍♀️	woman cartwheeling medium skin tone	active	cartwheel	cartwheeling	excited	flip	gymnastics	happy	medium skin tone	somersault	woman
+        """,
+        """
+🤸🏽‍♂️	man cartwheeling medium skin tone	active	cartwheel	cartwheeling	excited	flip	gymnastics	happy	man	medium skin tone	somersault
+🤸🏾	person cartwheeling medium dark skin tone	active	cartwheel	cartwheeling	excited	flip	gymnastics	happy	medium dark skin tone	person	somersault
+🤸🏾‍♀️	woman cartwheeling medium dark skin tone	active	cartwheel	cartwheeling	excited	flip	gymnastics	happy	medium dark skin tone	somersault	woman
+🤸🏾‍♂️	man cartwheeling medium dark skin tone	active	cartwheel	cartwheeling	excited	flip	gymnastics	happy	man	medium dark skin tone	somersault
+🤸🏿	person cartwheeling dark skin tone	active	cartwheel	cartwheeling	dark skin tone	excited	flip	gymnastics	happy	person	somersault
+🤸🏿‍♀️	woman cartwheeling dark skin tone	active	cartwheel	cartwheeling	dark skin tone	excited	flip	gymnastics	happy	somersault	woman
+🤸🏿‍♂️	man cartwheeling dark skin tone	active	cartwheel	cartwheeling	dark skin tone	excited	flip	gymnastics	happy	man	somersault
 🤹	person juggling	act	balance	balancing	handle	juggle	juggling	manage	multitask	person	skill
 🤹‍♀️	woman juggling	act	balance	balancing	handle	juggle	juggling	manage	multitask	skill	woman
 🤹‍♂️	man juggling	act	balance	balancing	handle	juggle	juggling	man	manage	multitask	skill
+🤹🏻	person juggling light skin tone	act	balance	balancing	handle	juggle	juggling	light skin tone	manage	multitask	person	skill
+🤹🏻‍♀️	woman juggling light skin tone	act	balance	balancing	handle	juggle	juggling	light skin tone	manage	multitask	skill	woman
+🤹🏻‍♂️	man juggling light skin tone	act	balance	balancing	handle	juggle	juggling	light skin tone	man	manage	multitask	skill
+🤹🏼	person juggling medium light skin tone	act	balance	balancing	handle	juggle	juggling	manage	medium light skin tone	multitask	person	skill
+🤹🏼‍♀️	woman juggling medium light skin tone	act	balance	balancing	handle	juggle	juggling	manage	medium light skin tone	multitask	skill	woman
+🤹🏼‍♂️	man juggling medium light skin tone	act	balance	balancing	handle	juggle	juggling	man	manage	medium light skin tone	multitask	skill
+🤹🏽	person juggling medium skin tone	act	balance	balancing	handle	juggle	juggling	manage	medium skin tone	multitask	person	skill
+🤹🏽‍♀️	woman juggling medium skin tone	act	balance	balancing	handle	juggle	juggling	manage	medium skin tone	multitask	skill	woman
+🤹🏽‍♂️	man juggling medium skin tone	act	balance	balancing	handle	juggle	juggling	man	manage	medium skin tone	multitask	skill
+🤹🏾	person juggling medium dark skin tone	act	balance	balancing	handle	juggle	juggling	manage	medium dark skin tone	multitask	person	skill
+🤹🏾‍♀️	woman juggling medium dark skin tone	act	balance	balancing	handle	juggle	juggling	manage	medium dark skin tone	multitask	skill	woman
+🤹🏾‍♂️	man juggling medium dark skin tone	act	balance	balancing	handle	juggle	juggling	man	manage	medium dark skin tone	multitask	skill
+🤹🏿	person juggling dark skin tone	act	balance	balancing	dark skin tone	handle	juggle	juggling	manage	multitask	person	skill
+🤹🏿‍♀️	woman juggling dark skin tone	act	balance	balancing	dark skin tone	handle	juggle	juggling	manage	multitask	skill	woman
+🤹🏿‍♂️	man juggling dark skin tone	act	balance	balancing	dark skin tone	handle	juggle	juggling	man	manage	multitask	skill
 🤺	person fencing	fencer	fencing	person	sword
 🤼	people wrestling	combat	duel	grapple	people	ring	tournament	wrestle	wrestling
 🤼‍♀️	women wrestling	combat	duel	grapple	ring	tournament	women	wrestle	wrestling
 🤼‍♂️	men wrestling	combat	duel	grapple	men	ring	tournament	wrestle	wrestling
+🤼🏻	people wrestling light skin tone	combat	duel	grapple	light skin tone	people	ring	tournament	wrestle	wrestling
+🤼🏻‍♀️	women wrestling light skin tone	combat	duel	grapple	light skin tone	ring	tournament	women	wrestle	wrestling
+🤼🏻‍♂️	men wrestling light skin tone	combat	duel	grapple	light skin tone	men	ring	tournament	wrestle	wrestling
+🤼🏼	people wrestling medium light skin tone	combat	duel	grapple	medium light skin tone	people	ring	tournament	wrestle	wrestling
+🤼🏼‍♀️	women wrestling medium light skin tone	combat	duel	grapple	medium light skin tone	ring	tournament	women	wrestle	wrestling
+🤼🏼‍♂️	men wrestling medium light skin tone	combat	duel	grapple	medium light skin tone	men	ring	tournament	wrestle	wrestling
+🤼🏽	people wrestling medium skin tone	combat	duel	grapple	medium skin tone	people	ring	tournament	wrestle	wrestling
+🤼🏽‍♀️	women wrestling medium skin tone	combat	duel	grapple	medium skin tone	ring	tournament	women	wrestle	wrestling
+🤼🏽‍♂️	men wrestling medium skin tone	combat	duel	grapple	medium skin tone	men	ring	tournament	wrestle	wrestling
+🤼🏾	people wrestling medium dark skin tone	combat	duel	grapple	medium dark skin tone	people	ring	tournament	wrestle	wrestling
+🤼🏾‍♀️	women wrestling medium dark skin tone	combat	duel	grapple	medium dark skin tone	ring	tournament	women	wrestle	wrestling
+🤼🏾‍♂️	men wrestling medium dark skin tone	combat	duel	grapple	medium dark skin tone	men	ring	tournament	wrestle	wrestling
+🤼🏿	people wrestling dark skin tone	combat	dark skin tone	duel	grapple	people	ring	tournament	wrestle	wrestling
+🤼🏿‍♀️	women wrestling dark skin tone	combat	dark skin tone	duel	grapple	ring	tournament	women	wrestle	wrestling
+🤼🏿‍♂️	men wrestling dark skin tone	combat	dark skin tone	duel	grapple	men	ring	tournament	wrestle	wrestling
 🤽	person playing water polo	person	playing	polo	sport	swimming	water	waterpolo
 🤽‍♀️	woman playing water polo	playing	polo	sport	swimming	water	waterpolo	woman
 🤽‍♂️	man playing water polo	man	playing	polo	sport	swimming	water	waterpolo
+🤽🏻	person playing water polo light skin tone	light skin tone	person	playing	polo	sport	swimming	water	waterpolo
+🤽🏻‍♀️	woman playing water polo light skin tone	light skin tone	playing	polo	sport	swimming	water	waterpolo	woman
+🤽🏻‍♂️	man playing water polo light skin tone	light skin tone	man	playing	polo	sport	swimming	water	waterpolo
+🤽🏼	person playing water polo medium light skin tone	medium light skin tone	person	playing	polo	sport	swimming	water	waterpolo
+🤽🏼‍♀️	woman playing water polo medium light skin tone	medium light skin tone	playing	polo	sport	swimming	water	waterpolo	woman
+🤽🏼‍♂️	man playing water polo medium light skin tone	man	medium light skin tone	playing	polo	sport	swimming	water	waterpolo
+🤽🏽	person playing water polo medium skin tone	medium skin tone	person	playing	polo	sport	swimming	water	waterpolo
+🤽🏽‍♀️	woman playing water polo medium skin tone	medium skin tone	playing	polo	sport	swimming	water	waterpolo	woman
+🤽🏽‍♂️	man playing water polo medium skin tone	man	medium skin tone	playing	polo	sport	swimming	water	waterpolo
+🤽🏾	person playing water polo medium dark skin tone	medium dark skin tone	person	playing	polo	sport	swimming	water	waterpolo
+🤽🏾‍♀️	woman playing water polo medium dark skin tone	medium dark skin tone	playing	polo	sport	swimming	water	waterpolo	woman
+🤽🏾‍♂️	man playing water polo medium dark skin tone	man	medium dark skin tone	playing	polo	sport	swimming	water	waterpolo
+🤽🏿	person playing water polo dark skin tone	dark skin tone	person	playing	polo	sport	swimming	water	waterpolo
+🤽🏿‍♀️	woman playing water polo dark skin tone	dark skin tone	playing	polo	sport	swimming	water	waterpolo	woman
+🤽🏿‍♂️	man playing water polo dark skin tone	dark skin tone	man	playing	polo	sport	swimming	water	waterpolo
 🤾	person playing handball	athletics	ball	catch	chuck	handball	hurl	lob	person	pitch	playing	sport	throw	toss
 🤾‍♀️	woman playing handball	athletics	ball	catch	chuck	handball	hurl	lob	pitch	playing	sport	throw	toss	woman
 🤾‍♂️	man playing handball	athletics	ball	catch	chuck	handball	hurl	lob	man	pitch	playing	sport	throw	toss
+🤾🏻	person playing handball light skin tone	athletics	ball	catch	chuck	handball	hurl	light skin tone	lob	person	pitch	playing	sport	throw	toss
+🤾🏻‍♀️	woman playing handball light skin tone	athletics	ball	catch	chuck	handball	hurl	light skin tone	lob	pitch	playing	sport	throw	toss	woman
+🤾🏻‍♂️	man playing handball light skin tone	athletics	ball	catch	chuck	handball	hurl	light skin tone	lob	man	pitch	playing	sport	throw	toss
+🤾🏼	person playing handball medium light skin tone	athletics	ball	catch	chuck	handball	hurl	lob	medium light skin tone	person	pitch	playing	sport	throw	toss
+🤾🏼‍♀️	woman playing handball medium light skin tone	athletics	ball	catch	chuck	handball	hurl	lob	medium light skin tone	pitch	playing	sport	throw	toss	woman
+🤾🏼‍♂️	man playing handball medium light skin tone	athletics	ball	catch	chuck	handball	hurl	lob	man	medium light skin tone	pitch	playing	sport	throw	toss
+🤾🏽	person playing handball medium skin tone	athletics	ball	catch	chuck	handball	hurl	lob	medium skin tone	person	pitch	playing	sport	throw	toss
+🤾🏽‍♀️	woman playing handball medium skin tone	athletics	ball	catch	chuck	handball	hurl	lob	medium skin tone	pitch	playing	sport	throw	toss	woman
+🤾🏽‍♂️	man playing handball medium skin tone	athletics	ball	catch	chuck	handball	hurl	lob	man	medium skin tone	pitch	playing	sport	throw	toss
+🤾🏾	person playing handball medium dark skin tone	athletics	ball	catch	chuck	handball	hurl	lob	medium dark skin tone	person	pitch	playing	sport	throw	toss
+🤾🏾‍♀️	woman playing handball medium dark skin tone	athletics	ball	catch	chuck	handball	hurl	lob	medium dark skin tone	pitch	playing	sport	throw	toss	woman
+        """,
+        """
+🤾🏾‍♂️	man playing handball medium dark skin tone	athletics	ball	catch	chuck	handball	hurl	lob	man	medium dark skin tone	pitch	playing	sport	throw	toss
+🤾🏿	person playing handball dark skin tone	athletics	ball	catch	chuck	dark skin tone	handball	hurl	lob	person	pitch	playing	sport	throw	toss
+🤾🏿‍♀️	woman playing handball dark skin tone	athletics	ball	catch	chuck	dark skin tone	handball	hurl	lob	pitch	playing	sport	throw	toss	woman
+🤾🏿‍♂️	man playing handball dark skin tone	athletics	ball	catch	chuck	dark skin tone	handball	hurl	lob	man	pitch	playing	sport	throw	toss
 🤿	diving mask	diving	mask	scuba	snorkeling
 🥀	wilted flower	dying	flower	wilted
 🥁	drum	drumsticks	music
@@ -1740,9 +3225,19 @@ object EmojiAnnotations {
 🥵	hot face	dying	face	feverish	heat	hot	panting	red faced	stroke	sweating	tongue
 🥶	cold face	blue	blue faced	cold	face	freezing	frostbite	icicles	subzero	teeth
 🥷	ninja	assassin	fight	fighter	hidden	person	secret	skills	sly	soldier	stealth	war
+🥷🏻	ninja light skin tone	assassin	fight	fighter	hidden	light skin tone	ninja	person	secret	skills	sly	soldier	stealth	war
+🥷🏼	ninja medium light skin tone	assassin	fight	fighter	hidden	medium light skin tone	ninja	person	secret	skills	sly	soldier	stealth	war
+🥷🏽	ninja medium skin tone	assassin	fight	fighter	hidden	medium skin tone	ninja	person	secret	skills	sly	soldier	stealth	war
+🥷🏾	ninja medium dark skin tone	assassin	fight	fighter	hidden	medium dark skin tone	ninja	person	secret	skills	sly	soldier	stealth	war
+🥷🏿	ninja dark skin tone	assassin	dark skin tone	fight	fighter	hidden	ninja	person	secret	skills	sly	soldier	stealth	war
 🥸	disguised face	disguise	eyebrow	face	glasses	incognito	moustache	mustache	nose	person	spy	tache	tash
 🥹	face holding back tears	admiration	aww	back	cry	embarrassed	face	feelings	grateful	gratitude	holding	joy	please	proud	resist	sad	tears
 🥺	pleading face	begging	big	eyes	face	mercy	not	pleading	please	pretty	puppy	sad	why
+🥻	sari	clothing	dress
+🥼	lab coat	clothes	coat	doctor	dr	experiment	jacket	lab	scientist	white
+🥽	goggles	dive	eye	protection	scuba	swimming	welding
+🥾	hiking boot	backpacking	boot	brown	camping	hiking	outdoors	shoe
+🥿	flat shoe	ballet	comfy	flat	flats	shoe	slip on	slipper
 🦀	crab	cancer	zodiac
 🦁	lion	alpha	animal	face	leo	mane	order	rawr	roar	safari	strong	zodiac
 🦂	scorpion	scorpio	scorpius	zodiac
@@ -1786,20 +3281,74 @@ object EmojiAnnotations {
 🦨	skunk	animal	stink
 🦩	flamingo	animal	bird	flamboyant	ornithology	tropical
 🦪	oyster	diving	pearl
+🦫	beaver	animal	dam	teeth
 🦬	bison	animal	buffalo	herd	wisent
 🦭	seal	animal	lion	ocean	sea
 🦮	guide dog	accessibility	animal	blind	dog	guide
+🦯	white cane	accessibility	blind	cane	probing	white
+🦰	red hair	ginger	hair	red	redhead
+🦱	curly hair	afro	curly	hair	ringlets
+🦲	bald	chemotherapy	hair	hairless	no	shaven
+🦳	white hair	gray	hair	old	white
 🦴	bone	bones	dog	skeleton	wishbone
 🦵	leg	bent	foot	kick	knee	limb
+🦵🏻	leg light skin tone	bent	foot	kick	knee	leg	light skin tone	limb
+🦵🏼	leg medium light skin tone	bent	foot	kick	knee	leg	limb	medium light skin tone
+🦵🏽	leg medium skin tone	bent	foot	kick	knee	leg	limb	medium skin tone
+🦵🏾	leg medium dark skin tone	bent	foot	kick	knee	leg	limb	medium dark skin tone
+🦵🏿	leg dark skin tone	bent	dark skin tone	foot	kick	knee	leg	limb
 🦶	foot	ankle	feet	kick	stomp
+🦶🏻	foot light skin tone	ankle	feet	foot	kick	light skin tone	stomp
+🦶🏼	foot medium light skin tone	ankle	feet	foot	kick	medium light skin tone	stomp
+🦶🏽	foot medium skin tone	ankle	feet	foot	kick	medium skin tone	stomp
+🦶🏾	foot medium dark skin tone	ankle	feet	foot	kick	medium dark skin tone	stomp
+🦶🏿	foot dark skin tone	ankle	dark skin tone	feet	foot	kick	stomp
 🦷	tooth	dentist	pearly	teeth	white
 🦸	superhero	good	hero	superpower
 🦸‍♀️	woman superhero	good	hero	heroine	superhero	superpower	woman
 🦸‍♂️	man superhero	good	hero	man	superhero	superpower
+🦸🏻	superhero light skin tone	good	hero	light skin tone	superhero	superpower
+🦸🏻‍♀️	woman superhero light skin tone	good	hero	heroine	light skin tone	superhero	superpower	woman
+🦸🏻‍♂️	man superhero light skin tone	good	hero	light skin tone	man	superhero	superpower
+🦸🏼	superhero medium light skin tone	good	hero	medium light skin tone	superhero	superpower
+🦸🏼‍♀️	woman superhero medium light skin tone	good	hero	heroine	medium light skin tone	superhero	superpower	woman
+🦸🏼‍♂️	man superhero medium light skin tone	good	hero	man	medium light skin tone	superhero	superpower
+🦸🏽	superhero medium skin tone	good	hero	medium skin tone	superhero	superpower
+🦸🏽‍♀️	woman superhero medium skin tone	good	hero	heroine	medium skin tone	superhero	superpower	woman
+🦸🏽‍♂️	man superhero medium skin tone	good	hero	man	medium skin tone	superhero	superpower
+🦸🏾	superhero medium dark skin tone	good	hero	medium dark skin tone	superhero	superpower
+🦸🏾‍♀️	woman superhero medium dark skin tone	good	hero	heroine	medium dark skin tone	superhero	superpower	woman
+🦸🏾‍♂️	man superhero medium dark skin tone	good	hero	man	medium dark skin tone	superhero	superpower
+🦸🏿	superhero dark skin tone	dark skin tone	good	hero	superhero	superpower
+🦸🏿‍♀️	woman superhero dark skin tone	dark skin tone	good	hero	heroine	superhero	superpower	woman
+🦸🏿‍♂️	man superhero dark skin tone	dark skin tone	good	hero	man	superhero	superpower
 🦹	supervillain	bad	criminal	evil	superpower	villain
 🦹‍♀️	woman supervillain	bad	criminal	evil	superpower	supervillain	villain	woman
 🦹‍♂️	man supervillain	bad	criminal	evil	man	superpower	supervillain	villain
+🦹🏻	supervillain light skin tone	bad	criminal	evil	light skin tone	superpower	supervillain	villain
+🦹🏻‍♀️	woman supervillain light skin tone	bad	criminal	evil	light skin tone	superpower	supervillain	villain	woman
+🦹🏻‍♂️	man supervillain light skin tone	bad	criminal	evil	light skin tone	man	superpower	supervillain	villain
+        """,
+        """
+🦹🏼	supervillain medium light skin tone	bad	criminal	evil	medium light skin tone	superpower	supervillain	villain
+🦹🏼‍♀️	woman supervillain medium light skin tone	bad	criminal	evil	medium light skin tone	superpower	supervillain	villain	woman
+🦹🏼‍♂️	man supervillain medium light skin tone	bad	criminal	evil	man	medium light skin tone	superpower	supervillain	villain
+🦹🏽	supervillain medium skin tone	bad	criminal	evil	medium skin tone	superpower	supervillain	villain
+🦹🏽‍♀️	woman supervillain medium skin tone	bad	criminal	evil	medium skin tone	superpower	supervillain	villain	woman
+🦹🏽‍♂️	man supervillain medium skin tone	bad	criminal	evil	man	medium skin tone	superpower	supervillain	villain
+🦹🏾	supervillain medium dark skin tone	bad	criminal	evil	medium dark skin tone	superpower	supervillain	villain
+🦹🏾‍♀️	woman supervillain medium dark skin tone	bad	criminal	evil	medium dark skin tone	superpower	supervillain	villain	woman
+🦹🏾‍♂️	man supervillain medium dark skin tone	bad	criminal	evil	man	medium dark skin tone	superpower	supervillain	villain
+🦹🏿	supervillain dark skin tone	bad	criminal	dark skin tone	evil	superpower	supervillain	villain
+🦹🏿‍♀️	woman supervillain dark skin tone	bad	criminal	dark skin tone	evil	superpower	supervillain	villain	woman
+🦹🏿‍♂️	man supervillain dark skin tone	bad	criminal	dark skin tone	evil	man	superpower	supervillain	villain
+🦺	safety vest	emergency	safety	vest
 🦻	ear with hearing aid	accessibility	aid	ear	hard	hearing
+🦻🏻	ear with hearing aid light skin tone	accessibility	aid	ear	hard	hearing	light skin tone
+🦻🏼	ear with hearing aid medium light skin tone	accessibility	aid	ear	hard	hearing	medium light skin tone
+🦻🏽	ear with hearing aid medium skin tone	accessibility	aid	ear	hard	hearing	medium skin tone
+🦻🏾	ear with hearing aid medium dark skin tone	accessibility	aid	ear	hard	hearing	medium dark skin tone
+🦻🏿	ear with hearing aid dark skin tone	accessibility	aid	dark skin tone	ear	hard	hearing
 🦼	motorized wheelchair	accessibility	motorized	wheelchair
 🦽	manual wheelchair	accessibility	manual	wheelchair
 🦾	mechanical arm	accessibility	arm	mechanical	prosthetic
@@ -1820,17 +3369,82 @@ object EmojiAnnotations {
 🧍	person standing	person	stand	standing
 🧍‍♀️	woman standing	stand	standing	woman
 🧍‍♂️	man standing	man	stand	standing
+🧍🏻	person standing light skin tone	light skin tone	person	stand	standing
+🧍🏻‍♀️	woman standing light skin tone	light skin tone	stand	standing	woman
+🧍🏻‍♂️	man standing light skin tone	light skin tone	man	stand	standing
+🧍🏼	person standing medium light skin tone	medium light skin tone	person	stand	standing
+🧍🏼‍♀️	woman standing medium light skin tone	medium light skin tone	stand	standing	woman
+🧍🏼‍♂️	man standing medium light skin tone	man	medium light skin tone	stand	standing
+🧍🏽	person standing medium skin tone	medium skin tone	person	stand	standing
+🧍🏽‍♀️	woman standing medium skin tone	medium skin tone	stand	standing	woman
+🧍🏽‍♂️	man standing medium skin tone	man	medium skin tone	stand	standing
+🧍🏾	person standing medium dark skin tone	medium dark skin tone	person	stand	standing
+🧍🏾‍♀️	woman standing medium dark skin tone	medium dark skin tone	stand	standing	woman
+🧍🏾‍♂️	man standing medium dark skin tone	man	medium dark skin tone	stand	standing
+🧍🏿	person standing dark skin tone	dark skin tone	person	stand	standing
+🧍🏿‍♀️	woman standing dark skin tone	dark skin tone	stand	standing	woman
+🧍🏿‍♂️	man standing dark skin tone	dark skin tone	man	stand	standing
 🧎	person kneeling	kneel	kneeling	knees	person
 🧎‍♀️	woman kneeling	kneel	kneeling	knees	woman
+🧎‍♀️‍➡️	woman kneeling facing right	facing	kneel	kneeling	knees	right	woman
 🧎‍♂️	man kneeling	kneel	kneeling	knees	man
+🧎‍♂️‍➡️	man kneeling facing right	facing	kneel	kneeling	knees	man	right
+🧎‍➡️	person kneeling facing right	facing	kneel	kneeling	knees	person	right
+🧎🏻	person kneeling light skin tone	kneel	kneeling	knees	light skin tone	person
+🧎🏻‍♀️	woman kneeling light skin tone	kneel	kneeling	knees	light skin tone	woman
+🧎🏻‍♀️‍➡️	woman kneeling light skin tone facing right	facing	kneel	kneeling	knees	light skin tone	right	woman
+🧎🏻‍♂️	man kneeling light skin tone	kneel	kneeling	knees	light skin tone	man
+🧎🏻‍♂️‍➡️	man kneeling light skin tone facing right	facing	kneel	kneeling	knees	light skin tone	man	right
+🧎🏻‍➡️	person kneeling light skin tone facing right	facing	kneel	kneeling	knees	light skin tone	person	right
+🧎🏼	person kneeling medium light skin tone	kneel	kneeling	knees	medium light skin tone	person
+🧎🏼‍♀️	woman kneeling medium light skin tone	kneel	kneeling	knees	medium light skin tone	woman
+🧎🏼‍♀️‍➡️	woman kneeling medium light skin tone facing right	facing	kneel	kneeling	knees	medium light skin tone	right	woman
+🧎🏼‍♂️	man kneeling medium light skin tone	kneel	kneeling	knees	man	medium light skin tone
+🧎🏼‍♂️‍➡️	man kneeling medium light skin tone facing right	facing	kneel	kneeling	knees	man	medium light skin tone	right
+🧎🏼‍➡️	person kneeling medium light skin tone facing right	facing	kneel	kneeling	knees	medium light skin tone	person	right
+🧎🏽	person kneeling medium skin tone	kneel	kneeling	knees	medium skin tone	person
+🧎🏽‍♀️	woman kneeling medium skin tone	kneel	kneeling	knees	medium skin tone	woman
+🧎🏽‍♀️‍➡️	woman kneeling medium skin tone facing right	facing	kneel	kneeling	knees	medium skin tone	right	woman
+🧎🏽‍♂️	man kneeling medium skin tone	kneel	kneeling	knees	man	medium skin tone
+🧎🏽‍♂️‍➡️	man kneeling medium skin tone facing right	facing	kneel	kneeling	knees	man	medium skin tone	right
+🧎🏽‍➡️	person kneeling medium skin tone facing right	facing	kneel	kneeling	knees	medium skin tone	person	right
+🧎🏾	person kneeling medium dark skin tone	kneel	kneeling	knees	medium dark skin tone	person
+🧎🏾‍♀️	woman kneeling medium dark skin tone	kneel	kneeling	knees	medium dark skin tone	woman
+🧎🏾‍♀️‍➡️	woman kneeling medium dark skin tone facing right	facing	kneel	kneeling	knees	medium dark skin tone	right	woman
+🧎🏾‍♂️	man kneeling medium dark skin tone	kneel	kneeling	knees	man	medium dark skin tone
+🧎🏾‍♂️‍➡️	man kneeling medium dark skin tone facing right	facing	kneel	kneeling	knees	man	medium dark skin tone	right
+🧎🏾‍➡️	person kneeling medium dark skin tone facing right	facing	kneel	kneeling	knees	medium dark skin tone	person	right
+🧎🏿	person kneeling dark skin tone	dark skin tone	kneel	kneeling	knees	person
+🧎🏿‍♀️	woman kneeling dark skin tone	dark skin tone	kneel	kneeling	knees	woman
+🧎🏿‍♀️‍➡️	woman kneeling dark skin tone facing right	dark skin tone	facing	kneel	kneeling	knees	right	woman
+🧎🏿‍♂️	man kneeling dark skin tone	dark skin tone	kneel	kneeling	knees	man
+🧎🏿‍♂️‍➡️	man kneeling dark skin tone facing right	dark skin tone	facing	kneel	kneeling	knees	man	right
+🧎🏿‍➡️	person kneeling dark skin tone facing right	dark skin tone	facing	kneel	kneeling	knees	person	right
 🧏	deaf person	accessibility	deaf	ear	gesture	hear	person
 🧏‍♀️	deaf woman	accessibility	deaf	ear	gesture	hear	woman
 🧏‍♂️	deaf man	accessibility	deaf	ear	gesture	hear	man
+🧏🏻	deaf person light skin tone	accessibility	deaf	ear	gesture	hear	light skin tone	person
+🧏🏻‍♀️	deaf woman light skin tone	accessibility	deaf	ear	gesture	hear	light skin tone	woman
+🧏🏻‍♂️	deaf man light skin tone	accessibility	deaf	ear	gesture	hear	light skin tone	man
+🧏🏼	deaf person medium light skin tone	accessibility	deaf	ear	gesture	hear	medium light skin tone	person
+🧏🏼‍♀️	deaf woman medium light skin tone	accessibility	deaf	ear	gesture	hear	medium light skin tone	woman
+🧏🏼‍♂️	deaf man medium light skin tone	accessibility	deaf	ear	gesture	hear	man	medium light skin tone
+🧏🏽	deaf person medium skin tone	accessibility	deaf	ear	gesture	hear	medium skin tone	person
+🧏🏽‍♀️	deaf woman medium skin tone	accessibility	deaf	ear	gesture	hear	medium skin tone	woman
+🧏🏽‍♂️	deaf man medium skin tone	accessibility	deaf	ear	gesture	hear	man	medium skin tone
+🧏🏾	deaf person medium dark skin tone	accessibility	deaf	ear	gesture	hear	medium dark skin tone	person
+🧏🏾‍♀️	deaf woman medium dark skin tone	accessibility	deaf	ear	gesture	hear	medium dark skin tone	woman
+🧏🏾‍♂️	deaf man medium dark skin tone	accessibility	deaf	ear	gesture	hear	man	medium dark skin tone
+🧏🏿	deaf person dark skin tone	accessibility	dark skin tone	deaf	ear	gesture	hear	person
+🧏🏿‍♀️	deaf woman dark skin tone	accessibility	dark skin tone	deaf	ear	gesture	hear	woman
+🧏🏿‍♂️	deaf man dark skin tone	accessibility	dark skin tone	deaf	ear	gesture	hear	man
 🧐	face with monocle	classy	face	fancy	monocle	rich	stuffy	wealthy
 🧑	person	adult
 🧑‍⚕️	health worker	doctor	health	healthcare	nurse	therapist	worker
 🧑‍⚖️	judge	justice	law	scales
 🧑‍✈️	pilot	plane
+        """,
+        """
 🧑‍🌾	farmer	gardener	rancher
 🧑‍🍳	cook	chef
 🧑‍🍼	person feeding baby	baby	feed	feeding	nanny	newborn	nursing	parent
@@ -1848,23 +3462,287 @@ object EmojiAnnotations {
 🧑‍🚒	firefighter	fire	firetruck
 🧑‍🤝‍🧑	people holding hands	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	people	twins
 🧑‍🦯	person with white cane	accessibility	blind	cane	person	probing	white
+🧑‍🦯‍➡️	person with white cane facing right	accessibility	blind	cane	facing	person	probing	right	white
 🧑‍🦰	person red hair	adult	person	red hair
 🧑‍🦱	person curly hair	adult	curly hair	person
 🧑‍🦲	person bald	adult	bald	person
 🧑‍🦳	person white hair	adult	person	white hair
 🧑‍🦼	person in motorized wheelchair	accessibility	motorized	person	wheelchair
+🧑‍🦼‍➡️	person in motorized wheelchair facing right	accessibility	facing	motorized	person	right	wheelchair
 🧑‍🦽	person in manual wheelchair	accessibility	manual	person	wheelchair
+🧑‍🦽‍➡️	person in manual wheelchair facing right	accessibility	facing	manual	person	right	wheelchair
+🧑‍🧑‍🧒	family adult adult child	adult	child	family
+🧑‍🧑‍🧒‍🧒	family adult adult child child	adult	child	family
+🧑‍🧒	family adult child	adult	child	family
+🧑‍🧒‍🧒	family adult child child	adult	child	family
+🧑‍🩰	ballet dancer	ballet	dancer
 🧑🏻	person light skin tone	adult	light skin tone	person
+🧑🏻‍⚕️	health worker light skin tone	doctor	health	healthcare	light skin tone	nurse	therapist	worker
+🧑🏻‍⚖️	judge light skin tone	judge	justice	law	light skin tone	scales
+🧑🏻‍✈️	pilot light skin tone	light skin tone	pilot	plane
+🧑🏻‍❤️‍💋‍🧑🏼	kiss person person light skin tone medium light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	medium light skin tone	mwah	person	romance	together	xoxo
+🧑🏻‍❤️‍💋‍🧑🏽	kiss person person light skin tone medium skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	medium skin tone	mwah	person	romance	together	xoxo
+🧑🏻‍❤️‍💋‍🧑🏾	kiss person person light skin tone medium dark skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	medium dark skin tone	mwah	person	romance	together	xoxo
+🧑🏻‍❤️‍💋‍🧑🏿	kiss person person light skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	light skin tone	love	mwah	person	romance	together	xoxo
+🧑🏻‍❤️‍🧑🏼	couple with heart person person light skin tone medium light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	medium light skin tone	person	relationship	romance	together	you
+🧑🏻‍❤️‍🧑🏽	couple with heart person person light skin tone medium skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	medium skin tone	person	relationship	romance	together	you
+🧑🏻‍❤️‍🧑🏾	couple with heart person person light skin tone medium dark skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	medium dark skin tone	person	relationship	romance	together	you
+🧑🏻‍❤️‍🧑🏿	couple with heart person person light skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	light skin tone	love	person	relationship	romance	together	you
+🧑🏻‍🌾	farmer light skin tone	farmer	gardener	light skin tone	rancher
+🧑🏻‍🍳	cook light skin tone	chef	cook	light skin tone
+🧑🏻‍🍼	person feeding baby light skin tone	baby	feed	feeding	light skin tone	nanny	newborn	nursing	parent
+🧑🏻‍🎄	mx claus light skin tone	celebration	christmas	claus	fairy	fantasy	holiday	light skin tone	merry	mx	santa	tale	xmas
+🧑🏻‍🎓	student light skin tone	graduate	light skin tone	student
+🧑🏻‍🎤	singer light skin tone	actor	entertainer	light skin tone	rock	rockstar	singer	star
+🧑🏻‍🎨	artist light skin tone	artist	light skin tone	palette
+🧑🏻‍🏫	teacher light skin tone	instructor	lecturer	light skin tone	professor	teacher
+🧑🏻‍🏭	factory worker light skin tone	assembly	factory	industrial	light skin tone	worker
+🧑🏻‍🐰‍🧑🏼	people with bunny ears light skin tone medium light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium light skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏻‍🐰‍🧑🏽	people with bunny ears light skin tone medium skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏻‍🐰‍🧑🏾	people with bunny ears light skin tone medium dark skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium dark skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏻‍🐰‍🧑🏿	people with bunny ears light skin tone dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	light skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏻‍💻	technologist light skin tone	coder	computer	developer	inventor	light skin tone	software	technologist
+🧑🏻‍💼	office worker light skin tone	architect	business	light skin tone	manager	office	white collar	worker
+🧑🏻‍🔧	mechanic light skin tone	electrician	light skin tone	mechanic	plumber	tradesperson
+🧑🏻‍🔬	scientist light skin tone	biologist	chemist	engineer	light skin tone	mathematician	physicist	scientist
+🧑🏻‍🚀	astronaut light skin tone	astronaut	light skin tone	rocket	space
+🧑🏻‍🚒	firefighter light skin tone	fire	firefighter	firetruck	light skin tone
+🧑🏻‍🤝‍🧑🏻	people holding hands light skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	light skin tone	people	twins
+🧑🏻‍🤝‍🧑🏼	people holding hands light skin tone medium light skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	light skin tone	medium light skin tone	people	twins
+🧑🏻‍🤝‍🧑🏽	people holding hands light skin tone medium skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	light skin tone	medium skin tone	people	twins
+🧑🏻‍🤝‍🧑🏾	people holding hands light skin tone medium dark skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	light skin tone	medium dark skin tone	people	twins
+🧑🏻‍🤝‍🧑🏿	people holding hands light skin tone dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	light skin tone	people	twins
+🧑🏻‍🦯	person with white cane light skin tone	accessibility	blind	cane	light skin tone	person	probing	white
+🧑🏻‍🦯‍➡️	person with white cane light skin tone facing right	accessibility	blind	cane	facing	light skin tone	person	probing	right	white
+🧑🏻‍🦰	person light skin tone red hair	adult	light skin tone	person	red hair
+🧑🏻‍🦱	person light skin tone curly hair	adult	curly hair	light skin tone	person
+🧑🏻‍🦲	person light skin tone bald	adult	bald	light skin tone	person
+🧑🏻‍🦳	person light skin tone white hair	adult	light skin tone	person	white hair
+🧑🏻‍🦼	person in motorized wheelchair light skin tone	accessibility	light skin tone	motorized	person	wheelchair
+🧑🏻‍🦼‍➡️	person in motorized wheelchair light skin tone facing right	accessibility	facing	light skin tone	motorized	person	right	wheelchair
+🧑🏻‍🦽	person in manual wheelchair light skin tone	accessibility	light skin tone	manual	person	wheelchair
+🧑🏻‍🦽‍➡️	person in manual wheelchair light skin tone facing right	accessibility	facing	light skin tone	manual	person	right	wheelchair
+🧑🏻‍🩰	ballet dancer light skin tone	ballet	dancer	light skin tone
+🧑🏻‍🫯‍🧑🏼	people wrestling light skin tone medium light skin tone	combat	duel	grapple	light skin tone	medium light skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏻‍🫯‍🧑🏽	people wrestling light skin tone medium skin tone	combat	duel	grapple	light skin tone	medium skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏻‍🫯‍🧑🏾	people wrestling light skin tone medium dark skin tone	combat	duel	grapple	light skin tone	medium dark skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏻‍🫯‍🧑🏿	people wrestling light skin tone dark skin tone	combat	dark skin tone	duel	grapple	light skin tone	people	ring	tournament	wrestle	wrestling
 🧑🏼	person medium light skin tone	adult	medium light skin tone	person
-🧑🏽	person medium skin tone	adult	medium skin tone	person
-🧑🏾	person medium dark skin tone	adult	medium dark skin tone	person
-🧑🏿	person dark skin tone	adult	dark skin tone	person
-🧒	child	bright eyed	grandchild	kid	young	younger
-🧒🏻	child light skin tone	bright eyed	child	grandchild	kid	light skin tone	young	younger
-🧒🏼	child medium light skin tone	bright eyed	child	grandchild	kid	medium light skin tone	young	younger
-🧒🏽	child medium skin tone	bright eyed	child	grandchild	kid	medium skin tone	young	younger
+🧑🏼‍⚕️	health worker medium light skin tone	doctor	health	healthcare	medium light skin tone	nurse	therapist	worker
+🧑🏼‍⚖️	judge medium light skin tone	judge	justice	law	medium light skin tone	scales
+🧑🏼‍✈️	pilot medium light skin tone	medium light skin tone	pilot	plane
+🧑🏼‍❤️‍💋‍🧑🏻	kiss person person medium light skin tone light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	medium light skin tone	mwah	person	romance	together	xoxo
         """,
         """
+🧑🏼‍❤️‍💋‍🧑🏽	kiss person person medium light skin tone medium skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium light skin tone	medium skin tone	mwah	person	romance	together	xoxo
+🧑🏼‍❤️‍💋‍🧑🏾	kiss person person medium light skin tone medium dark skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium dark skin tone	medium light skin tone	mwah	person	romance	together	xoxo
+🧑🏼‍❤️‍💋‍🧑🏿	kiss person person medium light skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	medium light skin tone	mwah	person	romance	together	xoxo
+🧑🏼‍❤️‍🧑🏻	couple with heart person person medium light skin tone light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	medium light skin tone	person	relationship	romance	together	you
+🧑🏼‍❤️‍🧑🏽	couple with heart person person medium light skin tone medium skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium light skin tone	medium skin tone	person	relationship	romance	together	you
+🧑🏼‍❤️‍🧑🏾	couple with heart person person medium light skin tone medium dark skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium dark skin tone	medium light skin tone	person	relationship	romance	together	you
+🧑🏼‍❤️‍🧑🏿	couple with heart person person medium light skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	medium light skin tone	person	relationship	romance	together	you
+🧑🏼‍🌾	farmer medium light skin tone	farmer	gardener	medium light skin tone	rancher
+🧑🏼‍🍳	cook medium light skin tone	chef	cook	medium light skin tone
+🧑🏼‍🍼	person feeding baby medium light skin tone	baby	feed	feeding	medium light skin tone	nanny	newborn	nursing	parent
+🧑🏼‍🎄	mx claus medium light skin tone	celebration	christmas	claus	fairy	fantasy	holiday	medium light skin tone	merry	mx	santa	tale	xmas
+🧑🏼‍🎓	student medium light skin tone	graduate	medium light skin tone	student
+🧑🏼‍🎤	singer medium light skin tone	actor	entertainer	medium light skin tone	rock	rockstar	singer	star
+🧑🏼‍🎨	artist medium light skin tone	artist	medium light skin tone	palette
+🧑🏼‍🏫	teacher medium light skin tone	instructor	lecturer	medium light skin tone	professor	teacher
+🧑🏼‍🏭	factory worker medium light skin tone	assembly	factory	industrial	medium light skin tone	worker
+🧑🏼‍🐰‍🧑🏻	people with bunny ears medium light skin tone light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium light skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏼‍🐰‍🧑🏽	people with bunny ears medium light skin tone medium skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium light skin tone	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏼‍🐰‍🧑🏾	people with bunny ears medium light skin tone medium dark skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium dark skin tone	medium light skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏼‍🐰‍🧑🏿	people with bunny ears medium light skin tone dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium light skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏼‍💻	technologist medium light skin tone	coder	computer	developer	inventor	medium light skin tone	software	technologist
+🧑🏼‍💼	office worker medium light skin tone	architect	business	manager	medium light skin tone	office	white collar	worker
+🧑🏼‍🔧	mechanic medium light skin tone	electrician	mechanic	medium light skin tone	plumber	tradesperson
+🧑🏼‍🔬	scientist medium light skin tone	biologist	chemist	engineer	mathematician	medium light skin tone	physicist	scientist
+🧑🏼‍🚀	astronaut medium light skin tone	astronaut	medium light skin tone	rocket	space
+🧑🏼‍🚒	firefighter medium light skin tone	fire	firefighter	firetruck	medium light skin tone
+🧑🏼‍🤝‍🧑🏻	people holding hands medium light skin tone light skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	light skin tone	medium light skin tone	people	twins
+🧑🏼‍🤝‍🧑🏼	people holding hands medium light skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	medium light skin tone	people	twins
+🧑🏼‍🤝‍🧑🏽	people holding hands medium light skin tone medium skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	medium light skin tone	medium skin tone	people	twins
+🧑🏼‍🤝‍🧑🏾	people holding hands medium light skin tone medium dark skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	medium dark skin tone	medium light skin tone	people	twins
+🧑🏼‍🤝‍🧑🏿	people holding hands medium light skin tone dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	medium light skin tone	people	twins
+🧑🏼‍🦯	person with white cane medium light skin tone	accessibility	blind	cane	medium light skin tone	person	probing	white
+🧑🏼‍🦯‍➡️	person with white cane medium light skin tone facing right	accessibility	blind	cane	facing	medium light skin tone	person	probing	right	white
+🧑🏼‍🦰	person medium light skin tone red hair	adult	medium light skin tone	person	red hair
+🧑🏼‍🦱	person medium light skin tone curly hair	adult	curly hair	medium light skin tone	person
+🧑🏼‍🦲	person medium light skin tone bald	adult	bald	medium light skin tone	person
+🧑🏼‍🦳	person medium light skin tone white hair	adult	medium light skin tone	person	white hair
+🧑🏼‍🦼	person in motorized wheelchair medium light skin tone	accessibility	medium light skin tone	motorized	person	wheelchair
+🧑🏼‍🦼‍➡️	person in motorized wheelchair medium light skin tone facing right	accessibility	facing	medium light skin tone	motorized	person	right	wheelchair
+🧑🏼‍🦽	person in manual wheelchair medium light skin tone	accessibility	manual	medium light skin tone	person	wheelchair
+🧑🏼‍🦽‍➡️	person in manual wheelchair medium light skin tone facing right	accessibility	facing	manual	medium light skin tone	person	right	wheelchair
+🧑🏼‍🩰	ballet dancer medium light skin tone	ballet	dancer	medium light skin tone
+🧑🏼‍🫯‍🧑🏻	people wrestling medium light skin tone light skin tone	combat	duel	grapple	light skin tone	medium light skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏼‍🫯‍🧑🏽	people wrestling medium light skin tone medium skin tone	combat	duel	grapple	medium light skin tone	medium skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏼‍🫯‍🧑🏾	people wrestling medium light skin tone medium dark skin tone	combat	duel	grapple	medium dark skin tone	medium light skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏼‍🫯‍🧑🏿	people wrestling medium light skin tone dark skin tone	combat	dark skin tone	duel	grapple	medium light skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏽	person medium skin tone	adult	medium skin tone	person
+🧑🏽‍⚕️	health worker medium skin tone	doctor	health	healthcare	medium skin tone	nurse	therapist	worker
+🧑🏽‍⚖️	judge medium skin tone	judge	justice	law	medium skin tone	scales
+🧑🏽‍✈️	pilot medium skin tone	medium skin tone	pilot	plane
+🧑🏽‍❤️‍💋‍🧑🏻	kiss person person medium skin tone light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	medium skin tone	mwah	person	romance	together	xoxo
+🧑🏽‍❤️‍💋‍🧑🏼	kiss person person medium skin tone medium light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium light skin tone	medium skin tone	mwah	person	romance	together	xoxo
+🧑🏽‍❤️‍💋‍🧑🏾	kiss person person medium skin tone medium dark skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium dark skin tone	medium skin tone	mwah	person	romance	together	xoxo
+🧑🏽‍❤️‍💋‍🧑🏿	kiss person person medium skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	medium skin tone	mwah	person	romance	together	xoxo
+🧑🏽‍❤️‍🧑🏻	couple with heart person person medium skin tone light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	medium skin tone	person	relationship	romance	together	you
+🧑🏽‍❤️‍🧑🏼	couple with heart person person medium skin tone medium light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium light skin tone	medium skin tone	person	relationship	romance	together	you
+🧑🏽‍❤️‍🧑🏾	couple with heart person person medium skin tone medium dark skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium dark skin tone	medium skin tone	person	relationship	romance	together	you
+🧑🏽‍❤️‍🧑🏿	couple with heart person person medium skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	medium skin tone	person	relationship	romance	together	you
+🧑🏽‍🌾	farmer medium skin tone	farmer	gardener	medium skin tone	rancher
+🧑🏽‍🍳	cook medium skin tone	chef	cook	medium skin tone
+🧑🏽‍🍼	person feeding baby medium skin tone	baby	feed	feeding	medium skin tone	nanny	newborn	nursing	parent
+🧑🏽‍🎄	mx claus medium skin tone	celebration	christmas	claus	fairy	fantasy	holiday	medium skin tone	merry	mx	santa	tale	xmas
+🧑🏽‍🎓	student medium skin tone	graduate	medium skin tone	student
+🧑🏽‍🎤	singer medium skin tone	actor	entertainer	medium skin tone	rock	rockstar	singer	star
+        """,
+        """
+🧑🏽‍🎨	artist medium skin tone	artist	medium skin tone	palette
+🧑🏽‍🏫	teacher medium skin tone	instructor	lecturer	medium skin tone	professor	teacher
+🧑🏽‍🏭	factory worker medium skin tone	assembly	factory	industrial	medium skin tone	worker
+🧑🏽‍🐰‍🧑🏻	people with bunny ears medium skin tone light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏽‍🐰‍🧑🏼	people with bunny ears medium skin tone medium light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium light skin tone	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏽‍🐰‍🧑🏾	people with bunny ears medium skin tone medium dark skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium dark skin tone	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏽‍🐰‍🧑🏿	people with bunny ears medium skin tone dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏽‍💻	technologist medium skin tone	coder	computer	developer	inventor	medium skin tone	software	technologist
+🧑🏽‍💼	office worker medium skin tone	architect	business	manager	medium skin tone	office	white collar	worker
+🧑🏽‍🔧	mechanic medium skin tone	electrician	mechanic	medium skin tone	plumber	tradesperson
+🧑🏽‍🔬	scientist medium skin tone	biologist	chemist	engineer	mathematician	medium skin tone	physicist	scientist
+🧑🏽‍🚀	astronaut medium skin tone	astronaut	medium skin tone	rocket	space
+🧑🏽‍🚒	firefighter medium skin tone	fire	firefighter	firetruck	medium skin tone
+🧑🏽‍🤝‍🧑🏻	people holding hands medium skin tone light skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	light skin tone	medium skin tone	people	twins
+🧑🏽‍🤝‍🧑🏼	people holding hands medium skin tone medium light skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	medium light skin tone	medium skin tone	people	twins
+🧑🏽‍🤝‍🧑🏽	people holding hands medium skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	medium skin tone	people	twins
+🧑🏽‍🤝‍🧑🏾	people holding hands medium skin tone medium dark skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	medium dark skin tone	medium skin tone	people	twins
+🧑🏽‍🤝‍🧑🏿	people holding hands medium skin tone dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	medium skin tone	people	twins
+🧑🏽‍🦯	person with white cane medium skin tone	accessibility	blind	cane	medium skin tone	person	probing	white
+🧑🏽‍🦯‍➡️	person with white cane medium skin tone facing right	accessibility	blind	cane	facing	medium skin tone	person	probing	right	white
+🧑🏽‍🦰	person medium skin tone red hair	adult	medium skin tone	person	red hair
+🧑🏽‍🦱	person medium skin tone curly hair	adult	curly hair	medium skin tone	person
+🧑🏽‍🦲	person medium skin tone bald	adult	bald	medium skin tone	person
+🧑🏽‍🦳	person medium skin tone white hair	adult	medium skin tone	person	white hair
+🧑🏽‍🦼	person in motorized wheelchair medium skin tone	accessibility	medium skin tone	motorized	person	wheelchair
+🧑🏽‍🦼‍➡️	person in motorized wheelchair medium skin tone facing right	accessibility	facing	medium skin tone	motorized	person	right	wheelchair
+🧑🏽‍🦽	person in manual wheelchair medium skin tone	accessibility	manual	medium skin tone	person	wheelchair
+🧑🏽‍🦽‍➡️	person in manual wheelchair medium skin tone facing right	accessibility	facing	manual	medium skin tone	person	right	wheelchair
+🧑🏽‍🩰	ballet dancer medium skin tone	ballet	dancer	medium skin tone
+🧑🏽‍🫯‍🧑🏻	people wrestling medium skin tone light skin tone	combat	duel	grapple	light skin tone	medium skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏽‍🫯‍🧑🏼	people wrestling medium skin tone medium light skin tone	combat	duel	grapple	medium light skin tone	medium skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏽‍🫯‍🧑🏾	people wrestling medium skin tone medium dark skin tone	combat	duel	grapple	medium dark skin tone	medium skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏽‍🫯‍🧑🏿	people wrestling medium skin tone dark skin tone	combat	dark skin tone	duel	grapple	medium skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏾	person medium dark skin tone	adult	medium dark skin tone	person
+🧑🏾‍⚕️	health worker medium dark skin tone	doctor	health	healthcare	medium dark skin tone	nurse	therapist	worker
+🧑🏾‍⚖️	judge medium dark skin tone	judge	justice	law	medium dark skin tone	scales
+🧑🏾‍✈️	pilot medium dark skin tone	medium dark skin tone	pilot	plane
+🧑🏾‍❤️‍💋‍🧑🏻	kiss person person medium dark skin tone light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	light skin tone	love	medium dark skin tone	mwah	person	romance	together	xoxo
+🧑🏾‍❤️‍💋‍🧑🏼	kiss person person medium dark skin tone medium light skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium dark skin tone	medium light skin tone	mwah	person	romance	together	xoxo
+🧑🏾‍❤️‍💋‍🧑🏽	kiss person person medium dark skin tone medium skin tone	anniversary	babe	bae	couple	date	dating	heart	kiss	love	medium dark skin tone	medium skin tone	mwah	person	romance	together	xoxo
+🧑🏾‍❤️‍💋‍🧑🏿	kiss person person medium dark skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	medium dark skin tone	mwah	person	romance	together	xoxo
+🧑🏾‍❤️‍🧑🏻	couple with heart person person medium dark skin tone light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	light skin tone	love	medium dark skin tone	person	relationship	romance	together	you
+🧑🏾‍❤️‍🧑🏼	couple with heart person person medium dark skin tone medium light skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium dark skin tone	medium light skin tone	person	relationship	romance	together	you
+🧑🏾‍❤️‍🧑🏽	couple with heart person person medium dark skin tone medium skin tone	anniversary	babe	bae	couple	dating	heart	kiss	love	medium dark skin tone	medium skin tone	person	relationship	romance	together	you
+🧑🏾‍❤️‍🧑🏿	couple with heart person person medium dark skin tone dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	medium dark skin tone	person	relationship	romance	together	you
+🧑🏾‍🌾	farmer medium dark skin tone	farmer	gardener	medium dark skin tone	rancher
+🧑🏾‍🍳	cook medium dark skin tone	chef	cook	medium dark skin tone
+🧑🏾‍🍼	person feeding baby medium dark skin tone	baby	feed	feeding	medium dark skin tone	nanny	newborn	nursing	parent
+🧑🏾‍🎄	mx claus medium dark skin tone	celebration	christmas	claus	fairy	fantasy	holiday	medium dark skin tone	merry	mx	santa	tale	xmas
+🧑🏾‍🎓	student medium dark skin tone	graduate	medium dark skin tone	student
+🧑🏾‍🎤	singer medium dark skin tone	actor	entertainer	medium dark skin tone	rock	rockstar	singer	star
+🧑🏾‍🎨	artist medium dark skin tone	artist	medium dark skin tone	palette
+🧑🏾‍🏫	teacher medium dark skin tone	instructor	lecturer	medium dark skin tone	professor	teacher
+🧑🏾‍🏭	factory worker medium dark skin tone	assembly	factory	industrial	medium dark skin tone	worker
+🧑🏾‍🐰‍🧑🏻	people with bunny ears medium dark skin tone light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	light skin tone	medium dark skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏾‍🐰‍🧑🏼	people with bunny ears medium dark skin tone medium light skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium dark skin tone	medium light skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏾‍🐰‍🧑🏽	people with bunny ears medium dark skin tone medium skin tone	bestie	bff	bunny	counterpart	dancer	double	ear	identical	medium dark skin tone	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏾‍🐰‍🧑🏿	people with bunny ears medium dark skin tone dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium dark skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏾‍💻	technologist medium dark skin tone	coder	computer	developer	inventor	medium dark skin tone	software	technologist
+🧑🏾‍💼	office worker medium dark skin tone	architect	business	manager	medium dark skin tone	office	white collar	worker
+🧑🏾‍🔧	mechanic medium dark skin tone	electrician	mechanic	medium dark skin tone	plumber	tradesperson
+🧑🏾‍🔬	scientist medium dark skin tone	biologist	chemist	engineer	mathematician	medium dark skin tone	physicist	scientist
+🧑🏾‍🚀	astronaut medium dark skin tone	astronaut	medium dark skin tone	rocket	space
+🧑🏾‍🚒	firefighter medium dark skin tone	fire	firefighter	firetruck	medium dark skin tone
+🧑🏾‍🤝‍🧑🏻	people holding hands medium dark skin tone light skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	light skin tone	medium dark skin tone	people	twins
+🧑🏾‍🤝‍🧑🏼	people holding hands medium dark skin tone medium light skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	medium dark skin tone	medium light skin tone	people	twins
+        """,
+        """
+🧑🏾‍🤝‍🧑🏽	people holding hands medium dark skin tone medium skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	medium dark skin tone	medium skin tone	people	twins
+🧑🏾‍🤝‍🧑🏾	people holding hands medium dark skin tone	bae	bestie	bff	couple	dating	flirt	friends	hand	hold	medium dark skin tone	people	twins
+🧑🏾‍🤝‍🧑🏿	people holding hands medium dark skin tone dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	medium dark skin tone	people	twins
+🧑🏾‍🦯	person with white cane medium dark skin tone	accessibility	blind	cane	medium dark skin tone	person	probing	white
+🧑🏾‍🦯‍➡️	person with white cane medium dark skin tone facing right	accessibility	blind	cane	facing	medium dark skin tone	person	probing	right	white
+🧑🏾‍🦰	person medium dark skin tone red hair	adult	medium dark skin tone	person	red hair
+🧑🏾‍🦱	person medium dark skin tone curly hair	adult	curly hair	medium dark skin tone	person
+🧑🏾‍🦲	person medium dark skin tone bald	adult	bald	medium dark skin tone	person
+🧑🏾‍🦳	person medium dark skin tone white hair	adult	medium dark skin tone	person	white hair
+🧑🏾‍🦼	person in motorized wheelchair medium dark skin tone	accessibility	medium dark skin tone	motorized	person	wheelchair
+🧑🏾‍🦼‍➡️	person in motorized wheelchair medium dark skin tone facing right	accessibility	facing	medium dark skin tone	motorized	person	right	wheelchair
+🧑🏾‍🦽	person in manual wheelchair medium dark skin tone	accessibility	manual	medium dark skin tone	person	wheelchair
+🧑🏾‍🦽‍➡️	person in manual wheelchair medium dark skin tone facing right	accessibility	facing	manual	medium dark skin tone	person	right	wheelchair
+🧑🏾‍🩰	ballet dancer medium dark skin tone	ballet	dancer	medium dark skin tone
+🧑🏾‍🫯‍🧑🏻	people wrestling medium dark skin tone light skin tone	combat	duel	grapple	light skin tone	medium dark skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏾‍🫯‍🧑🏼	people wrestling medium dark skin tone medium light skin tone	combat	duel	grapple	medium dark skin tone	medium light skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏾‍🫯‍🧑🏽	people wrestling medium dark skin tone medium skin tone	combat	duel	grapple	medium dark skin tone	medium skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏾‍🫯‍🧑🏿	people wrestling medium dark skin tone dark skin tone	combat	dark skin tone	duel	grapple	medium dark skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏿	person dark skin tone	adult	dark skin tone	person
+🧑🏿‍⚕️	health worker dark skin tone	dark skin tone	doctor	health	healthcare	nurse	therapist	worker
+🧑🏿‍⚖️	judge dark skin tone	dark skin tone	judge	justice	law	scales
+🧑🏿‍✈️	pilot dark skin tone	dark skin tone	pilot	plane
+🧑🏿‍❤️‍💋‍🧑🏻	kiss person person dark skin tone light skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	light skin tone	love	mwah	person	romance	together	xoxo
+🧑🏿‍❤️‍💋‍🧑🏼	kiss person person dark skin tone medium light skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	medium light skin tone	mwah	person	romance	together	xoxo
+🧑🏿‍❤️‍💋‍🧑🏽	kiss person person dark skin tone medium skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	medium skin tone	mwah	person	romance	together	xoxo
+🧑🏿‍❤️‍💋‍🧑🏾	kiss person person dark skin tone medium dark skin tone	anniversary	babe	bae	couple	dark skin tone	date	dating	heart	kiss	love	medium dark skin tone	mwah	person	romance	together	xoxo
+🧑🏿‍❤️‍🧑🏻	couple with heart person person dark skin tone light skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	light skin tone	love	person	relationship	romance	together	you
+🧑🏿‍❤️‍🧑🏼	couple with heart person person dark skin tone medium light skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	medium light skin tone	person	relationship	romance	together	you
+🧑🏿‍❤️‍🧑🏽	couple with heart person person dark skin tone medium skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	medium skin tone	person	relationship	romance	together	you
+🧑🏿‍❤️‍🧑🏾	couple with heart person person dark skin tone medium dark skin tone	anniversary	babe	bae	couple	dark skin tone	dating	heart	kiss	love	medium dark skin tone	person	relationship	romance	together	you
+🧑🏿‍🌾	farmer dark skin tone	dark skin tone	farmer	gardener	rancher
+🧑🏿‍🍳	cook dark skin tone	chef	cook	dark skin tone
+🧑🏿‍🍼	person feeding baby dark skin tone	baby	dark skin tone	feed	feeding	nanny	newborn	nursing	parent
+🧑🏿‍🎄	mx claus dark skin tone	celebration	christmas	claus	dark skin tone	fairy	fantasy	holiday	merry	mx	santa	tale	xmas
+🧑🏿‍🎓	student dark skin tone	dark skin tone	graduate	student
+🧑🏿‍🎤	singer dark skin tone	actor	dark skin tone	entertainer	rock	rockstar	singer	star
+🧑🏿‍🎨	artist dark skin tone	artist	dark skin tone	palette
+🧑🏿‍🏫	teacher dark skin tone	dark skin tone	instructor	lecturer	professor	teacher
+🧑🏿‍🏭	factory worker dark skin tone	assembly	dark skin tone	factory	industrial	worker
+🧑🏿‍🐰‍🧑🏻	people with bunny ears dark skin tone light skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	light skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏿‍🐰‍🧑🏼	people with bunny ears dark skin tone medium light skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium light skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏿‍🐰‍🧑🏽	people with bunny ears dark skin tone medium skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏿‍🐰‍🧑🏾	people with bunny ears dark skin tone medium dark skin tone	bestie	bff	bunny	counterpart	dancer	dark skin tone	double	ear	identical	medium dark skin tone	pair	party	partying	people	soulmate	twin	twinsies
+🧑🏿‍💻	technologist dark skin tone	coder	computer	dark skin tone	developer	inventor	software	technologist
+🧑🏿‍💼	office worker dark skin tone	architect	business	dark skin tone	manager	office	white collar	worker
+🧑🏿‍🔧	mechanic dark skin tone	dark skin tone	electrician	mechanic	plumber	tradesperson
+🧑🏿‍🔬	scientist dark skin tone	biologist	chemist	dark skin tone	engineer	mathematician	physicist	scientist
+🧑🏿‍🚀	astronaut dark skin tone	astronaut	dark skin tone	rocket	space
+🧑🏿‍🚒	firefighter dark skin tone	dark skin tone	fire	firefighter	firetruck
+🧑🏿‍🤝‍🧑🏻	people holding hands dark skin tone light skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	light skin tone	people	twins
+🧑🏿‍🤝‍🧑🏼	people holding hands dark skin tone medium light skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	medium light skin tone	people	twins
+🧑🏿‍🤝‍🧑🏽	people holding hands dark skin tone medium skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	medium skin tone	people	twins
+🧑🏿‍🤝‍🧑🏾	people holding hands dark skin tone medium dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	medium dark skin tone	people	twins
+🧑🏿‍🤝‍🧑🏿	people holding hands dark skin tone	bae	bestie	bff	couple	dark skin tone	dating	flirt	friends	hand	hold	people	twins
+🧑🏿‍🦯	person with white cane dark skin tone	accessibility	blind	cane	dark skin tone	person	probing	white
+🧑🏿‍🦯‍➡️	person with white cane dark skin tone facing right	accessibility	blind	cane	dark skin tone	facing	person	probing	right	white
+🧑🏿‍🦰	person dark skin tone red hair	adult	dark skin tone	person	red hair
+🧑🏿‍🦱	person dark skin tone curly hair	adult	curly hair	dark skin tone	person
+🧑🏿‍🦲	person dark skin tone bald	adult	bald	dark skin tone	person
+🧑🏿‍🦳	person dark skin tone white hair	adult	dark skin tone	person	white hair
+🧑🏿‍🦼	person in motorized wheelchair dark skin tone	accessibility	dark skin tone	motorized	person	wheelchair
+🧑🏿‍🦼‍➡️	person in motorized wheelchair dark skin tone facing right	accessibility	dark skin tone	facing	motorized	person	right	wheelchair
+🧑🏿‍🦽	person in manual wheelchair dark skin tone	accessibility	dark skin tone	manual	person	wheelchair
+🧑🏿‍🦽‍➡️	person in manual wheelchair dark skin tone facing right	accessibility	dark skin tone	facing	manual	person	right	wheelchair
+🧑🏿‍🩰	ballet dancer dark skin tone	ballet	dancer	dark skin tone
+🧑🏿‍🫯‍🧑🏻	people wrestling dark skin tone light skin tone	combat	dark skin tone	duel	grapple	light skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏿‍🫯‍🧑🏼	people wrestling dark skin tone medium light skin tone	combat	dark skin tone	duel	grapple	medium light skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏿‍🫯‍🧑🏽	people wrestling dark skin tone medium skin tone	combat	dark skin tone	duel	grapple	medium skin tone	people	ring	tournament	wrestle	wrestling
+🧑🏿‍🫯‍🧑🏾	people wrestling dark skin tone medium dark skin tone	combat	dark skin tone	duel	grapple	medium dark skin tone	people	ring	tournament	wrestle	wrestling
+🧒	child	bright eyed	grandchild	kid	young	younger
+🧒🏻	child light skin tone	bright eyed	child	grandchild	kid	light skin tone	young	younger
+        """,
+        """
+🧒🏼	child medium light skin tone	bright eyed	child	grandchild	kid	medium light skin tone	young	younger
+🧒🏽	child medium skin tone	bright eyed	child	grandchild	kid	medium skin tone	young	younger
 🧒🏾	child medium dark skin tone	bright eyed	child	grandchild	kid	medium dark skin tone	young	younger
 🧒🏿	child dark skin tone	bright eyed	child	dark skin tone	grandchild	kid	young	younger
 🧓	older person	adult	elderly	grandparent	old	person	wise
@@ -1874,31 +3752,177 @@ object EmojiAnnotations {
 🧓🏾	older person medium dark skin tone	adult	elderly	grandparent	medium dark skin tone	old	person	wise
 🧓🏿	older person dark skin tone	adult	dark skin tone	elderly	grandparent	old	person	wise
 🧔	person beard	beard	bearded	person	whiskers
+🧔‍♀️	woman beard	beard	bearded	whiskers	woman
+🧔‍♂️	man beard	beard	bearded	man	whiskers
+🧔🏻	person light skin tone beard	beard	bearded	light skin tone	person	whiskers
+🧔🏻‍♀️	woman light skin tone beard	beard	bearded	light skin tone	whiskers	woman
+🧔🏻‍♂️	man light skin tone beard	beard	bearded	light skin tone	man	whiskers
+🧔🏼	person medium light skin tone beard	beard	bearded	medium light skin tone	person	whiskers
+🧔🏼‍♀️	woman medium light skin tone beard	beard	bearded	medium light skin tone	whiskers	woman
+🧔🏼‍♂️	man medium light skin tone beard	beard	bearded	man	medium light skin tone	whiskers
+🧔🏽	person medium skin tone beard	beard	bearded	medium skin tone	person	whiskers
+🧔🏽‍♀️	woman medium skin tone beard	beard	bearded	medium skin tone	whiskers	woman
+🧔🏽‍♂️	man medium skin tone beard	beard	bearded	man	medium skin tone	whiskers
+🧔🏾	person medium dark skin tone beard	beard	bearded	medium dark skin tone	person	whiskers
+🧔🏾‍♀️	woman medium dark skin tone beard	beard	bearded	medium dark skin tone	whiskers	woman
+🧔🏾‍♂️	man medium dark skin tone beard	beard	bearded	man	medium dark skin tone	whiskers
+🧔🏿	person dark skin tone beard	beard	bearded	dark skin tone	person	whiskers
+🧔🏿‍♀️	woman dark skin tone beard	beard	bearded	dark skin tone	whiskers	woman
+🧔🏿‍♂️	man dark skin tone beard	beard	bearded	dark skin tone	man	whiskers
 🧕	woman with headscarf	bandana	head	headscarf	hijab	kerchief	mantilla	tichel	woman
+🧕🏻	woman with headscarf light skin tone	bandana	head	headscarf	hijab	kerchief	light skin tone	mantilla	tichel	woman
+🧕🏼	woman with headscarf medium light skin tone	bandana	head	headscarf	hijab	kerchief	mantilla	medium light skin tone	tichel	woman
+🧕🏽	woman with headscarf medium skin tone	bandana	head	headscarf	hijab	kerchief	mantilla	medium skin tone	tichel	woman
+🧕🏾	woman with headscarf medium dark skin tone	bandana	head	headscarf	hijab	kerchief	mantilla	medium dark skin tone	tichel	woman
+🧕🏿	woman with headscarf dark skin tone	bandana	dark skin tone	head	headscarf	hijab	kerchief	mantilla	tichel	woman
 🧖	person in steamy room	day	luxurious	pamper	person	relax	room	sauna	spa	steam	steambath	unwind
 🧖‍♀️	woman in steamy room	day	luxurious	pamper	relax	room	sauna	spa	steam	steambath	unwind	woman
 🧖‍♂️	man in steamy room	day	luxurious	man	pamper	relax	room	sauna	spa	steam	steambath	unwind
+🧖🏻	person in steamy room light skin tone	day	light skin tone	luxurious	pamper	person	relax	room	sauna	spa	steam	steambath	unwind
+🧖🏻‍♀️	woman in steamy room light skin tone	day	light skin tone	luxurious	pamper	relax	room	sauna	spa	steam	steambath	unwind	woman
+🧖🏻‍♂️	man in steamy room light skin tone	day	light skin tone	luxurious	man	pamper	relax	room	sauna	spa	steam	steambath	unwind
+🧖🏼	person in steamy room medium light skin tone	day	luxurious	medium light skin tone	pamper	person	relax	room	sauna	spa	steam	steambath	unwind
+🧖🏼‍♀️	woman in steamy room medium light skin tone	day	luxurious	medium light skin tone	pamper	relax	room	sauna	spa	steam	steambath	unwind	woman
+🧖🏼‍♂️	man in steamy room medium light skin tone	day	luxurious	man	medium light skin tone	pamper	relax	room	sauna	spa	steam	steambath	unwind
+🧖🏽	person in steamy room medium skin tone	day	luxurious	medium skin tone	pamper	person	relax	room	sauna	spa	steam	steambath	unwind
+🧖🏽‍♀️	woman in steamy room medium skin tone	day	luxurious	medium skin tone	pamper	relax	room	sauna	spa	steam	steambath	unwind	woman
+🧖🏽‍♂️	man in steamy room medium skin tone	day	luxurious	man	medium skin tone	pamper	relax	room	sauna	spa	steam	steambath	unwind
+🧖🏾	person in steamy room medium dark skin tone	day	luxurious	medium dark skin tone	pamper	person	relax	room	sauna	spa	steam	steambath	unwind
+🧖🏾‍♀️	woman in steamy room medium dark skin tone	day	luxurious	medium dark skin tone	pamper	relax	room	sauna	spa	steam	steambath	unwind	woman
+🧖🏾‍♂️	man in steamy room medium dark skin tone	day	luxurious	man	medium dark skin tone	pamper	relax	room	sauna	spa	steam	steambath	unwind
+🧖🏿	person in steamy room dark skin tone	dark skin tone	day	luxurious	pamper	person	relax	room	sauna	spa	steam	steambath	unwind
+🧖🏿‍♀️	woman in steamy room dark skin tone	dark skin tone	day	luxurious	pamper	relax	room	sauna	spa	steam	steambath	unwind	woman
+🧖🏿‍♂️	man in steamy room dark skin tone	dark skin tone	day	luxurious	man	pamper	relax	room	sauna	spa	steam	steambath	unwind
 🧗	person climbing	climb	climber	climbing	mountain	person	rock	scale	up
 🧗‍♀️	woman climbing	climb	climber	climbing	mountain	rock	scale	up	woman
 🧗‍♂️	man climbing	climb	climber	climbing	man	mountain	rock	scale	up
+🧗🏻	person climbing light skin tone	climb	climber	climbing	light skin tone	mountain	person	rock	scale	up
+🧗🏻‍♀️	woman climbing light skin tone	climb	climber	climbing	light skin tone	mountain	rock	scale	up	woman
+🧗🏻‍♂️	man climbing light skin tone	climb	climber	climbing	light skin tone	man	mountain	rock	scale	up
+🧗🏼	person climbing medium light skin tone	climb	climber	climbing	medium light skin tone	mountain	person	rock	scale	up
+🧗🏼‍♀️	woman climbing medium light skin tone	climb	climber	climbing	medium light skin tone	mountain	rock	scale	up	woman
+🧗🏼‍♂️	man climbing medium light skin tone	climb	climber	climbing	man	medium light skin tone	mountain	rock	scale	up
+🧗🏽	person climbing medium skin tone	climb	climber	climbing	medium skin tone	mountain	person	rock	scale	up
+🧗🏽‍♀️	woman climbing medium skin tone	climb	climber	climbing	medium skin tone	mountain	rock	scale	up	woman
+🧗🏽‍♂️	man climbing medium skin tone	climb	climber	climbing	man	medium skin tone	mountain	rock	scale	up
+🧗🏾	person climbing medium dark skin tone	climb	climber	climbing	medium dark skin tone	mountain	person	rock	scale	up
+🧗🏾‍♀️	woman climbing medium dark skin tone	climb	climber	climbing	medium dark skin tone	mountain	rock	scale	up	woman
+🧗🏾‍♂️	man climbing medium dark skin tone	climb	climber	climbing	man	medium dark skin tone	mountain	rock	scale	up
+🧗🏿	person climbing dark skin tone	climb	climber	climbing	dark skin tone	mountain	person	rock	scale	up
+🧗🏿‍♀️	woman climbing dark skin tone	climb	climber	climbing	dark skin tone	mountain	rock	scale	up	woman
+🧗🏿‍♂️	man climbing dark skin tone	climb	climber	climbing	dark skin tone	man	mountain	rock	scale	up
 🧘	person in lotus position	cross	legged	legs	lotus	meditation	peace	person	position	relax	serenity	yoga	yogi	zen
 🧘‍♀️	woman in lotus position	cross	legged	legs	lotus	meditation	peace	position	relax	serenity	woman	yoga	yogi	zen
 🧘‍♂️	man in lotus position	cross	legged	legs	lotus	man	meditation	peace	position	relax	serenity	yoga	yogi	zen
+🧘🏻	person in lotus position light skin tone	cross	legged	legs	light skin tone	lotus	meditation	peace	person	position	relax	serenity	yoga	yogi	zen
+🧘🏻‍♀️	woman in lotus position light skin tone	cross	legged	legs	light skin tone	lotus	meditation	peace	position	relax	serenity	woman	yoga	yogi	zen
+🧘🏻‍♂️	man in lotus position light skin tone	cross	legged	legs	light skin tone	lotus	man	meditation	peace	position	relax	serenity	yoga	yogi	zen
+🧘🏼	person in lotus position medium light skin tone	cross	legged	legs	lotus	meditation	medium light skin tone	peace	person	position	relax	serenity	yoga	yogi	zen
+🧘🏼‍♀️	woman in lotus position medium light skin tone	cross	legged	legs	lotus	meditation	medium light skin tone	peace	position	relax	serenity	woman	yoga	yogi	zen
+🧘🏼‍♂️	man in lotus position medium light skin tone	cross	legged	legs	lotus	man	meditation	medium light skin tone	peace	position	relax	serenity	yoga	yogi	zen
+🧘🏽	person in lotus position medium skin tone	cross	legged	legs	lotus	meditation	medium skin tone	peace	person	position	relax	serenity	yoga	yogi	zen
+🧘🏽‍♀️	woman in lotus position medium skin tone	cross	legged	legs	lotus	meditation	medium skin tone	peace	position	relax	serenity	woman	yoga	yogi	zen
+🧘🏽‍♂️	man in lotus position medium skin tone	cross	legged	legs	lotus	man	meditation	medium skin tone	peace	position	relax	serenity	yoga	yogi	zen
+🧘🏾	person in lotus position medium dark skin tone	cross	legged	legs	lotus	meditation	medium dark skin tone	peace	person	position	relax	serenity	yoga	yogi	zen
+🧘🏾‍♀️	woman in lotus position medium dark skin tone	cross	legged	legs	lotus	meditation	medium dark skin tone	peace	position	relax	serenity	woman	yoga	yogi	zen
+        """,
+        """
+🧘🏾‍♂️	man in lotus position medium dark skin tone	cross	legged	legs	lotus	man	meditation	medium dark skin tone	peace	position	relax	serenity	yoga	yogi	zen
+🧘🏿	person in lotus position dark skin tone	cross	dark skin tone	legged	legs	lotus	meditation	peace	person	position	relax	serenity	yoga	yogi	zen
+🧘🏿‍♀️	woman in lotus position dark skin tone	cross	dark skin tone	legged	legs	lotus	meditation	peace	position	relax	serenity	woman	yoga	yogi	zen
+🧘🏿‍♂️	man in lotus position dark skin tone	cross	dark skin tone	legged	legs	lotus	man	meditation	peace	position	relax	serenity	yoga	yogi	zen
 🧙	mage	fantasy	magic	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard
 🧙‍♀️	woman mage	fantasy	mage	magic	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard	woman
 🧙‍♂️	man mage	fantasy	mage	magic	man	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard
+🧙🏻	mage light skin tone	fantasy	light skin tone	mage	magic	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard
+🧙🏻‍♀️	woman mage light skin tone	fantasy	light skin tone	mage	magic	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard	woman
+🧙🏻‍♂️	man mage light skin tone	fantasy	light skin tone	mage	magic	man	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard
+🧙🏼	mage medium light skin tone	fantasy	mage	magic	medium light skin tone	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard
+🧙🏼‍♀️	woman mage medium light skin tone	fantasy	mage	magic	medium light skin tone	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard	woman
+🧙🏼‍♂️	man mage medium light skin tone	fantasy	mage	magic	man	medium light skin tone	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard
+🧙🏽	mage medium skin tone	fantasy	mage	magic	medium skin tone	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard
+🧙🏽‍♀️	woman mage medium skin tone	fantasy	mage	magic	medium skin tone	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard	woman
+🧙🏽‍♂️	man mage medium skin tone	fantasy	mage	magic	man	medium skin tone	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard
+🧙🏾	mage medium dark skin tone	fantasy	mage	magic	medium dark skin tone	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard
+🧙🏾‍♀️	woman mage medium dark skin tone	fantasy	mage	magic	medium dark skin tone	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard	woman
+🧙🏾‍♂️	man mage medium dark skin tone	fantasy	mage	magic	man	medium dark skin tone	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard
+🧙🏿	mage dark skin tone	dark skin tone	fantasy	mage	magic	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard
+🧙🏿‍♀️	woman mage dark skin tone	dark skin tone	fantasy	mage	magic	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard	woman
+🧙🏿‍♂️	man mage dark skin tone	dark skin tone	fantasy	mage	magic	man	play	sorcerer	sorceress	sorcery	spell	summon	witch	wizard
 🧚	fairy	fairytale	fantasy	myth	person	pixie	tale	wings
 🧚‍♀️	woman fairy	fairy	fairytale	fantasy	myth	person	pixie	tale	titania	wings	woman
 🧚‍♂️	man fairy	fairy	fairytale	fantasy	man	myth	oberon	person	pixie	puck	tale	wings
+🧚🏻	fairy light skin tone	fairy	fairytale	fantasy	light skin tone	myth	person	pixie	tale	wings
+🧚🏻‍♀️	woman fairy light skin tone	fairy	fairytale	fantasy	light skin tone	myth	person	pixie	tale	titania	wings	woman
+🧚🏻‍♂️	man fairy light skin tone	fairy	fairytale	fantasy	light skin tone	man	myth	oberon	person	pixie	puck	tale	wings
+🧚🏼	fairy medium light skin tone	fairy	fairytale	fantasy	medium light skin tone	myth	person	pixie	tale	wings
+🧚🏼‍♀️	woman fairy medium light skin tone	fairy	fairytale	fantasy	medium light skin tone	myth	person	pixie	tale	titania	wings	woman
+🧚🏼‍♂️	man fairy medium light skin tone	fairy	fairytale	fantasy	man	medium light skin tone	myth	oberon	person	pixie	puck	tale	wings
+🧚🏽	fairy medium skin tone	fairy	fairytale	fantasy	medium skin tone	myth	person	pixie	tale	wings
+🧚🏽‍♀️	woman fairy medium skin tone	fairy	fairytale	fantasy	medium skin tone	myth	person	pixie	tale	titania	wings	woman
+🧚🏽‍♂️	man fairy medium skin tone	fairy	fairytale	fantasy	man	medium skin tone	myth	oberon	person	pixie	puck	tale	wings
+🧚🏾	fairy medium dark skin tone	fairy	fairytale	fantasy	medium dark skin tone	myth	person	pixie	tale	wings
+🧚🏾‍♀️	woman fairy medium dark skin tone	fairy	fairytale	fantasy	medium dark skin tone	myth	person	pixie	tale	titania	wings	woman
+🧚🏾‍♂️	man fairy medium dark skin tone	fairy	fairytale	fantasy	man	medium dark skin tone	myth	oberon	person	pixie	puck	tale	wings
+🧚🏿	fairy dark skin tone	dark skin tone	fairy	fairytale	fantasy	myth	person	pixie	tale	wings
+🧚🏿‍♀️	woman fairy dark skin tone	dark skin tone	fairy	fairytale	fantasy	myth	person	pixie	tale	titania	wings	woman
+🧚🏿‍♂️	man fairy dark skin tone	dark skin tone	fairy	fairytale	fantasy	man	myth	oberon	person	pixie	puck	tale	wings
 🧛	vampire	blood	dracula	fangs	halloween	scary	supernatural	teeth	undead
 🧛‍♀️	woman vampire	blood	fangs	halloween	scary	supernatural	teeth	undead	vampire	woman
 🧛‍♂️	man vampire	blood	fangs	halloween	man	scary	supernatural	teeth	undead	vampire
+🧛🏻	vampire light skin tone	blood	dracula	fangs	halloween	light skin tone	scary	supernatural	teeth	undead	vampire
+🧛🏻‍♀️	woman vampire light skin tone	blood	fangs	halloween	light skin tone	scary	supernatural	teeth	undead	vampire	woman
+🧛🏻‍♂️	man vampire light skin tone	blood	fangs	halloween	light skin tone	man	scary	supernatural	teeth	undead	vampire
+🧛🏼	vampire medium light skin tone	blood	dracula	fangs	halloween	medium light skin tone	scary	supernatural	teeth	undead	vampire
+🧛🏼‍♀️	woman vampire medium light skin tone	blood	fangs	halloween	medium light skin tone	scary	supernatural	teeth	undead	vampire	woman
+🧛🏼‍♂️	man vampire medium light skin tone	blood	fangs	halloween	man	medium light skin tone	scary	supernatural	teeth	undead	vampire
+🧛🏽	vampire medium skin tone	blood	dracula	fangs	halloween	medium skin tone	scary	supernatural	teeth	undead	vampire
+🧛🏽‍♀️	woman vampire medium skin tone	blood	fangs	halloween	medium skin tone	scary	supernatural	teeth	undead	vampire	woman
+🧛🏽‍♂️	man vampire medium skin tone	blood	fangs	halloween	man	medium skin tone	scary	supernatural	teeth	undead	vampire
+🧛🏾	vampire medium dark skin tone	blood	dracula	fangs	halloween	medium dark skin tone	scary	supernatural	teeth	undead	vampire
+🧛🏾‍♀️	woman vampire medium dark skin tone	blood	fangs	halloween	medium dark skin tone	scary	supernatural	teeth	undead	vampire	woman
+🧛🏾‍♂️	man vampire medium dark skin tone	blood	fangs	halloween	man	medium dark skin tone	scary	supernatural	teeth	undead	vampire
+🧛🏿	vampire dark skin tone	blood	dark skin tone	dracula	fangs	halloween	scary	supernatural	teeth	undead	vampire
+🧛🏿‍♀️	woman vampire dark skin tone	blood	dark skin tone	fangs	halloween	scary	supernatural	teeth	undead	vampire	woman
+🧛🏿‍♂️	man vampire dark skin tone	blood	dark skin tone	fangs	halloween	man	scary	supernatural	teeth	undead	vampire
 🧜	merperson	creature	fairytale	folklore	ocean	sea	siren	trident
 🧜‍♀️	mermaid	creature	fairytale	folklore	merwoman	ocean	sea	siren	trident
 🧜‍♂️	merman	creature	fairytale	folklore	neptune	ocean	poseidon	sea	siren	trident	triton
+🧜🏻	merperson light skin tone	creature	fairytale	folklore	light skin tone	merperson	ocean	sea	siren	trident
+🧜🏻‍♀️	mermaid light skin tone	creature	fairytale	folklore	light skin tone	mermaid	merwoman	ocean	sea	siren	trident
+🧜🏻‍♂️	merman light skin tone	creature	fairytale	folklore	light skin tone	merman	neptune	ocean	poseidon	sea	siren	trident	triton
+🧜🏼	merperson medium light skin tone	creature	fairytale	folklore	medium light skin tone	merperson	ocean	sea	siren	trident
+🧜🏼‍♀️	mermaid medium light skin tone	creature	fairytale	folklore	medium light skin tone	mermaid	merwoman	ocean	sea	siren	trident
+🧜🏼‍♂️	merman medium light skin tone	creature	fairytale	folklore	medium light skin tone	merman	neptune	ocean	poseidon	sea	siren	trident	triton
+🧜🏽	merperson medium skin tone	creature	fairytale	folklore	medium skin tone	merperson	ocean	sea	siren	trident
+🧜🏽‍♀️	mermaid medium skin tone	creature	fairytale	folklore	medium skin tone	mermaid	merwoman	ocean	sea	siren	trident
+🧜🏽‍♂️	merman medium skin tone	creature	fairytale	folklore	medium skin tone	merman	neptune	ocean	poseidon	sea	siren	trident	triton
+🧜🏾	merperson medium dark skin tone	creature	fairytale	folklore	medium dark skin tone	merperson	ocean	sea	siren	trident
+🧜🏾‍♀️	mermaid medium dark skin tone	creature	fairytale	folklore	medium dark skin tone	mermaid	merwoman	ocean	sea	siren	trident
+🧜🏾‍♂️	merman medium dark skin tone	creature	fairytale	folklore	medium dark skin tone	merman	neptune	ocean	poseidon	sea	siren	trident	triton
+🧜🏿	merperson dark skin tone	creature	dark skin tone	fairytale	folklore	merperson	ocean	sea	siren	trident
+🧜🏿‍♀️	mermaid dark skin tone	creature	dark skin tone	fairytale	folklore	mermaid	merwoman	ocean	sea	siren	trident
+🧜🏿‍♂️	merman dark skin tone	creature	dark skin tone	fairytale	folklore	merman	neptune	ocean	poseidon	sea	siren	trident	triton
 🧝	elf	elves	enchantment	fantasy	folklore	magic	magical	myth
 🧝‍♀️	woman elf	elf	elves	enchantment	fantasy	folklore	magic	magical	myth	woman
 🧝‍♂️	man elf	elf	elves	enchantment	fantasy	folklore	magic	magical	man	myth
+🧝🏻	elf light skin tone	elf	elves	enchantment	fantasy	folklore	light skin tone	magic	magical	myth
+        """,
+        """
+🧝🏻‍♀️	woman elf light skin tone	elf	elves	enchantment	fantasy	folklore	light skin tone	magic	magical	myth	woman
+🧝🏻‍♂️	man elf light skin tone	elf	elves	enchantment	fantasy	folklore	light skin tone	magic	magical	man	myth
+🧝🏼	elf medium light skin tone	elf	elves	enchantment	fantasy	folklore	magic	magical	medium light skin tone	myth
+🧝🏼‍♀️	woman elf medium light skin tone	elf	elves	enchantment	fantasy	folklore	magic	magical	medium light skin tone	myth	woman
+🧝🏼‍♂️	man elf medium light skin tone	elf	elves	enchantment	fantasy	folklore	magic	magical	man	medium light skin tone	myth
+🧝🏽	elf medium skin tone	elf	elves	enchantment	fantasy	folklore	magic	magical	medium skin tone	myth
+🧝🏽‍♀️	woman elf medium skin tone	elf	elves	enchantment	fantasy	folklore	magic	magical	medium skin tone	myth	woman
+🧝🏽‍♂️	man elf medium skin tone	elf	elves	enchantment	fantasy	folklore	magic	magical	man	medium skin tone	myth
+🧝🏾	elf medium dark skin tone	elf	elves	enchantment	fantasy	folklore	magic	magical	medium dark skin tone	myth
+🧝🏾‍♀️	woman elf medium dark skin tone	elf	elves	enchantment	fantasy	folklore	magic	magical	medium dark skin tone	myth	woman
+🧝🏾‍♂️	man elf medium dark skin tone	elf	elves	enchantment	fantasy	folklore	magic	magical	man	medium dark skin tone	myth
+🧝🏿	elf dark skin tone	dark skin tone	elf	elves	enchantment	fantasy	folklore	magic	magical	myth
+🧝🏿‍♀️	woman elf dark skin tone	dark skin tone	elf	elves	enchantment	fantasy	folklore	magic	magical	myth	woman
+🧝🏿‍♂️	man elf dark skin tone	dark skin tone	elf	elves	enchantment	fantasy	folklore	magic	magical	man	myth
 🧞	genie	djinn	fantasy	jinn	lamp	myth	rub	wishes
 🧞‍♀️	woman genie	djinn	fantasy	genie	jinn	lamp	myth	rub	wishes	woman
 🧞‍♂️	man genie	djinn	fantasy	genie	jinn	lamp	man	myth	rub	wishes
@@ -1907,6 +3931,11 @@ object EmojiAnnotations {
 🧟‍♂️	man zombie	apocalypse	dead	halloween	horror	man	scary	undead	walking	zombie
 🧠	brain	intelligent	smart
 🧡	orange heart	143	heart	orange
+🧢	billed cap	baseball	bent	billed	cap	dad	hat
+🧣	scarf	bundle	cold	neck	up
+🧤	gloves	hand
+🧥	coat	brr	bundle	cold	jacket	up
+🧦	socks	stocking
 🧧	red envelope	envelope	gift	good	hóngbāo	lai	luck	money	red	see
 🧨	firecracker	dynamite	explosive	fire	fireworks	light	pop	popping	spark
 🧩	puzzle piece	clue	interlocking	jigsaw	piece	puzzle
@@ -1919,7 +3948,10 @@ object EmojiAnnotations {
 🧰	toolbox	box	chest	mechanic	red	tool
 🧱	brick	bricks	clay	mortar	wall
 🧲	magnet	attraction	horseshoe	magnetic	negative	positive	shape	u
+🧳	luggage	bag	packing	roller	suitcase	travel
 🧴	lotion bottle	bottle	lotion	moisturizer	shampoo	sunscreen
+🧵	thread	needle	sewing	spool	string
+🧶	yarn	ball	crochet	knit
 🧷	safety pin	diaper	pin	punk	rock	safety
 🧸	teddy bear	bear	plaything	plush	stuffed	teddy	toy
 🧹	broom	cleaning	sweeping	witch
@@ -1930,9 +3962,18 @@ object EmojiAnnotations {
 🧾	receipt	accounting	bookkeeping	evidence	invoice	proof
 🧿	nazar amulet	amulet	bead	blue	charm	evil eye	nazar	talisman
 🩰	ballet shoes	ballet	dance	shoes
+🩱	one piece swimsuit	bathing	one piece	suit	swimsuit
+🩲	briefs	bathing	one piece	suit	swimsuit	underwear
+🩳	shorts	bathing	pants	suit	swimsuit	underwear
+🩴	thong sandal	beach	flip	flop	sandal	sandals	shoe	thong	thongs	zōri
+🩵	light blue heart	143	blue	cute	cyan	emotion	heart	ily	light	like	love	sky	special	teal
+🩶	grey heart	143	emotion	gray	grey	heart	ily	love	silver	slate	special
+🩷	pink heart	143	adorable	cute	emotion	heart	ily	like	love	pink	special	sweet
 🩸	drop of blood	bleed	blood	donation	drop	injury	medicine	menstruation
 🩹	adhesive bandage	adhesive	bandage
 🩺	stethoscope	doctor	heart	medicine
+🩻	x ray	bones	doctor	medical	skeleton	skull	xray
+🩼	crutch	aid	cane	disability	help	hurt	injured	mobility	stick
 🪀	yo yo	fluctuate	toy
 🪁	kite	fly	soar
 🪂	parachute	hang glide	parasail	skydive
@@ -1940,7 +3981,14 @@ object EmojiAnnotations {
 🪄	magic wand	magic	magician	wand	witch	wizard
 🪅	piñata	candy	celebrate	celebration	cinco	de	festive	mayo	party	pinada	pinata
 🪆	nesting dolls	babooshka	baboushka	babushka	doll	dolls	matryoshka	nesting	russia
+🪇	maracas	cha	dance	instrument	music	party	percussion	rattle	shake	shaker
+🪈	flute	band	fife	flautist	instrument	marching	music	orchestra	piccolo	pipe	recorder	woodwind
 🪉	harp	cupid	instrument	love	music	orchestra
+🪊	trombone	brass	instrument	jazz	music	sad	slide
+🪋	meteor	apocalypse	falling	fireball	gravity	rock	space	star
+🪌	eraser	correction	delete	drawing	erase	error	mistake	remove	rub	undo	writing
+🪍	net with handle	catch	collect	mesh	trap
+🪎	treasure chest	gem	gold	jewels	loot	money	prize	silver	valuables	wealth
 🪏	shovel	bury	dig	garden	hole	plant	scoop	snow	spade
 🪐	ringed planet	planet	ringed	saturn	saturnine
 🪑	chair	seat	sit
@@ -1948,6 +3996,7 @@ object EmojiAnnotations {
 🪓	axe	ax	chop	hatchet	split	wood
 🪔	diya lamp	diya	lamp	light	oil
 🪕	banjo	music	stringed
+🪖	military helmet	army	helmet	military	soldier	war	warrior
 🪗	accordion	box	concertina	instrument	music	squeeze	squeezebox
 🪘	long drum	beat	conga	drum	instrument	long	rhythm
 🪙	coin	dollar	euro	gold	metal	money	rich	silver	treasure
@@ -1958,14 +4007,21 @@ object EmojiAnnotations {
 🪞	mirror	makeup	reflection	reflector	speculum
 🪟	window	air	frame	fresh	opening	transparent	view
 🪠	plunger	cup	force	plumber	poop	suction	toilet
+🪡	sewing needle	embroidery	needle	sew	sewing	stitches	sutures	tailoring	thread
+🪢	knot	cord	rope	tangled	tie	twine	twist
 🪣	bucket	cask	pail	vat
 🪤	mouse trap	bait	cheese	lure	mouse	mousetrap	snare	trap
 🪥	toothbrush	bathroom	brush	clean	dental	hygiene	teeth	toiletry
 🪦	headstone	cemetery	dead	grave	graveyard	memorial	rip	tomb	tombstone
 🪧	placard	card	demonstration	notice	picket	plaque	protest	sign
 🪨	rock	boulder	heavy	solid	stone	tough
+🪩	mirror ball	ball	dance	disco	glitter	mirror	party
 🪪	identification card	card	credentials	document	id	identification	license	security
 🪫	low battery	battery	drained	electronic	energy	low	power
+🪬	hamsa	amulet	fatima	fortune	guide	hand	mary	miriam	palm	protect	protection
+🪭	folding hand fan	clack	clap	cool	cooling	dance	fan	flirt	flutter	folding	hand	hot	shy
+🪮	hair pick	afro	comb	groom	hair	pick
+🪯	khanda	deg	fateh	khalsa	religion	sikh	sikhism	tegh
 🪰	fly	animal	disease	insect	maggot	pest	rotting
 🪱	worm	animal	annelid	earthworm	parasite
 🪲	beetle	animal	bug	insect
@@ -1978,14 +4034,39 @@ object EmojiAnnotations {
 🪹	empty nest	branch	empty	home	nest	nesting
 🪺	nest with eggs	bird	branch	egg	eggs	nest	nesting
 🪻	hyacinth	bloom	bluebonnet	flower	indigo	lavender	lilac	lupine	plant	purple	shrub	snapdragon	spring	violet
+🪼	jellyfish	animal	aquarium	burn	invertebrate	jelly	life	marine	ocean	ouch	plankton	sea	sting	stinger	tentacles
+🪽	wing	angelic	ascend	aviation	bird	fly	flying	heavenly	mythology	soar
 🪾	leafless tree	bare	barren	branches	dead	drought	leafless	tree	trunk	winter	wood
+🪿	goose	animal	bird	duck	flock	fowl	gaggle	gander	geese	honk	ornithology	silly
 🫀	anatomical heart	anatomical	beat	cardiology	heart	heartbeat	organ	pulse	real	red
 🫁	lungs	breath	breathe	exhalation	inhalation	lung	organ	respiration
 🫂	people hugging	comfort	embrace	farewell	friendship	goodbye	hello	hug	hugging	love	people	thanks
 🫃	pregnant man	belly	bloated	full	man	overeat	pregnant
+🫃🏻	pregnant man light skin tone	belly	bloated	full	light skin tone	man	overeat	pregnant
+🫃🏼	pregnant man medium light skin tone	belly	bloated	full	man	medium light skin tone	overeat	pregnant
+🫃🏽	pregnant man medium skin tone	belly	bloated	full	man	medium skin tone	overeat	pregnant
+🫃🏾	pregnant man medium dark skin tone	belly	bloated	full	man	medium dark skin tone	overeat	pregnant
+🫃🏿	pregnant man dark skin tone	belly	bloated	dark skin tone	full	man	overeat	pregnant
 🫄	pregnant person	belly	bloated	full	overeat	person	pregnant	stuffed
+🫄🏻	pregnant person light skin tone	belly	bloated	full	light skin tone	overeat	person	pregnant	stuffed
+🫄🏼	pregnant person medium light skin tone	belly	bloated	full	medium light skin tone	overeat	person	pregnant	stuffed
+🫄🏽	pregnant person medium skin tone	belly	bloated	full	medium skin tone	overeat	person	pregnant	stuffed
+🫄🏾	pregnant person medium dark skin tone	belly	bloated	full	medium dark skin tone	overeat	person	pregnant	stuffed
+🫄🏿	pregnant person dark skin tone	belly	bloated	dark skin tone	full	overeat	person	pregnant	stuffed
 🫅	person with crown	crown	monarch	noble	person	regal	royal	royalty
+🫅🏻	person with crown light skin tone	crown	light skin tone	monarch	noble	person	regal	royal	royalty
+🫅🏼	person with crown medium light skin tone	crown	medium light skin tone	monarch	noble	person	regal	royal	royalty
+🫅🏽	person with crown medium skin tone	crown	medium skin tone	monarch	noble	person	regal	royal	royalty
+        """,
+        """
+🫅🏾	person with crown medium dark skin tone	crown	medium dark skin tone	monarch	noble	person	regal	royal	royalty
+🫅🏿	person with crown dark skin tone	crown	dark skin tone	monarch	noble	person	regal	royal	royalty
 🫆	fingerprint	clue	crime	detective	forensics	identity	mystery	print	safety	trace
+🫈	hairy creature	bigfoot	cryptid	forest	giant	hairy	sasquatch	woodwose	yeti
+🫌	monarch butterfly	caterpillar	change	fragile	hope	insect	metamorphosis	migration	transformation
+🫍	orca	marine	ocean	whale
+🫎	moose	alces	animal	antlers	elk	mammal
+🫏	donkey	animal	ass	burro	hinny	mammal	mule	stubborn
 🫐	blueberries	berries	berry	bilberry	blue	blueberry	food	fruit
 🫑	bell pepper	bell	capsicum	food	pepper	vegetable
 🫒	olive	food
@@ -1995,9 +4076,11 @@ object EmojiAnnotations {
 🫖	teapot	brew	drink	food	pot	tea
 🫗	pouring liquid	accident	drink	empty	glass	liquid	oops	pour	pouring	spill	water
 🫘	beans	food	kidney	legume	small
+🫙	jar	condiment	container	empty	nothing	sauce	store
 🫚	ginger root	beer	ginger	health	herb	natural	root	spice
 🫛	pea pod	beans	beanstalk	edamame	legume	pea	pod	soybean	vegetable	veggie
 🫜	root vegetable	beet	food	garden	radish	root	salad	turnip	vegetable	vegetarian
+🫝	pickle	brine	condiment	cucumber	ferment	gherkin	relish	trouble
 🫟	splatter	drip	holi	ink	liquid	mess	paint	spill	stain
 🫠	melting face	disappear	dissolve	embarrassed	face	haha	heat	hot	liquid	lol	melt	melting	sarcasm	sarcastic
 🫡	saluting face	face	good	luck	ma am	ok	respect	salute	saluting	sir	troops	yes
@@ -2006,15 +4089,100 @@ object EmojiAnnotations {
 🫤	face with diagonal mouth	confused	confusion	diagonal	disappointed	doubt	doubtful	face	frustrated	frustration	meh	mouth	skeptical	unsure	whatever	wtv
 🫥	dotted line face	depressed	disappear	dotted	face	hidden	hide	introvert	invisible	line	meh	whatever	wtv
 🫦	biting lip	anxious	bite	biting	fear	flirt	flirting	kiss	lip	lipstick	nervous	sexy	uncomfortable	worried	worry
+🫧	bubbles	bubble	burp	clean	floating	pearl	soap	underwater
 🫨	shaking face	crazy	daze	earthquake	face	omg	panic	shaking	shock	surprise	vibrate	whoa	wow
 🫩	face with bags under eyes	bags	bored	exhausted	eyes	face	fatigued	late	sleepy	tired	weary
+🫪	distorted face	anxiety	bloated	panic	shocked	surprised	vulnerable
+🫫	cracking face	breaking	crumbling	masking	resilience	reveal	tension	transformation
+🫯	fight cloud	argument	brawl	debate	disagreement	fight	ruckus	wrestle
 🫰	hand with index finger and thumb crossed	3	crossed	expensive	finger	hand	heart	index	love	money	snap	thumb
+🫰🏻	hand with index finger and thumb crossed light skin tone	3	crossed	expensive	finger	hand	heart	index	light skin tone	love	money	snap	thumb
+🫰🏼	hand with index finger and thumb crossed medium light skin tone	3	crossed	expensive	finger	hand	heart	index	love	medium light skin tone	money	snap	thumb
+🫰🏽	hand with index finger and thumb crossed medium skin tone	3	crossed	expensive	finger	hand	heart	index	love	medium skin tone	money	snap	thumb
+🫰🏾	hand with index finger and thumb crossed medium dark skin tone	3	crossed	expensive	finger	hand	heart	index	love	medium dark skin tone	money	snap	thumb
+🫰🏿	hand with index finger and thumb crossed dark skin tone	3	crossed	dark skin tone	expensive	finger	hand	heart	index	love	money	snap	thumb
 🫱	rightwards hand	hand	handshake	hold	reach	right	rightward	rightwards	shake
+🫱🏻	rightwards hand light skin tone	hand	handshake	hold	light skin tone	reach	right	rightward	rightwards	shake
+🫱🏻‍🫲🏼	handshake light skin tone medium light skin tone	agreement	deal	hand	handshake	light skin tone	medium light skin tone	meeting	shake
+🫱🏻‍🫲🏽	handshake light skin tone medium skin tone	agreement	deal	hand	handshake	light skin tone	medium skin tone	meeting	shake
+🫱🏻‍🫲🏾	handshake light skin tone medium dark skin tone	agreement	deal	hand	handshake	light skin tone	medium dark skin tone	meeting	shake
+🫱🏻‍🫲🏿	handshake light skin tone dark skin tone	agreement	dark skin tone	deal	hand	handshake	light skin tone	meeting	shake
+🫱🏼	rightwards hand medium light skin tone	hand	handshake	hold	medium light skin tone	reach	right	rightward	rightwards	shake
+🫱🏼‍🫲🏻	handshake medium light skin tone light skin tone	agreement	deal	hand	handshake	light skin tone	medium light skin tone	meeting	shake
+🫱🏼‍🫲🏽	handshake medium light skin tone medium skin tone	agreement	deal	hand	handshake	medium light skin tone	medium skin tone	meeting	shake
+🫱🏼‍🫲🏾	handshake medium light skin tone medium dark skin tone	agreement	deal	hand	handshake	medium dark skin tone	medium light skin tone	meeting	shake
+🫱🏼‍🫲🏿	handshake medium light skin tone dark skin tone	agreement	dark skin tone	deal	hand	handshake	medium light skin tone	meeting	shake
+🫱🏽	rightwards hand medium skin tone	hand	handshake	hold	medium skin tone	reach	right	rightward	rightwards	shake
+🫱🏽‍🫲🏻	handshake medium skin tone light skin tone	agreement	deal	hand	handshake	light skin tone	medium skin tone	meeting	shake
+🫱🏽‍🫲🏼	handshake medium skin tone medium light skin tone	agreement	deal	hand	handshake	medium light skin tone	medium skin tone	meeting	shake
+🫱🏽‍🫲🏾	handshake medium skin tone medium dark skin tone	agreement	deal	hand	handshake	medium dark skin tone	medium skin tone	meeting	shake
+🫱🏽‍🫲🏿	handshake medium skin tone dark skin tone	agreement	dark skin tone	deal	hand	handshake	medium skin tone	meeting	shake
+🫱🏾	rightwards hand medium dark skin tone	hand	handshake	hold	medium dark skin tone	reach	right	rightward	rightwards	shake
+🫱🏾‍🫲🏻	handshake medium dark skin tone light skin tone	agreement	deal	hand	handshake	light skin tone	medium dark skin tone	meeting	shake
+🫱🏾‍🫲🏼	handshake medium dark skin tone medium light skin tone	agreement	deal	hand	handshake	medium dark skin tone	medium light skin tone	meeting	shake
+🫱🏾‍🫲🏽	handshake medium dark skin tone medium skin tone	agreement	deal	hand	handshake	medium dark skin tone	medium skin tone	meeting	shake
+🫱🏾‍🫲🏿	handshake medium dark skin tone dark skin tone	agreement	dark skin tone	deal	hand	handshake	medium dark skin tone	meeting	shake
+🫱🏿	rightwards hand dark skin tone	dark skin tone	hand	handshake	hold	reach	right	rightward	rightwards	shake
+🫱🏿‍🫲🏻	handshake dark skin tone light skin tone	agreement	dark skin tone	deal	hand	handshake	light skin tone	meeting	shake
+🫱🏿‍🫲🏼	handshake dark skin tone medium light skin tone	agreement	dark skin tone	deal	hand	handshake	medium light skin tone	meeting	shake
+🫱🏿‍🫲🏽	handshake dark skin tone medium skin tone	agreement	dark skin tone	deal	hand	handshake	medium skin tone	meeting	shake
+🫱🏿‍🫲🏾	handshake dark skin tone medium dark skin tone	agreement	dark skin tone	deal	hand	handshake	medium dark skin tone	meeting	shake
 🫲	leftwards hand	hand	handshake	hold	left	leftward	leftwards	reach	shake
+🫲🏻	leftwards hand light skin tone	hand	handshake	hold	left	leftward	leftwards	light skin tone	reach	shake
+🫲🏼	leftwards hand medium light skin tone	hand	handshake	hold	left	leftward	leftwards	medium light skin tone	reach	shake
+🫲🏽	leftwards hand medium skin tone	hand	handshake	hold	left	leftward	leftwards	medium skin tone	reach	shake
+🫲🏾	leftwards hand medium dark skin tone	hand	handshake	hold	left	leftward	leftwards	medium dark skin tone	reach	shake
+🫲🏿	leftwards hand dark skin tone	dark skin tone	hand	handshake	hold	left	leftward	leftwards	reach	shake
 🫳	palm down hand	dismiss	down	drop	dropped	hand	palm	pick	shoo	up
+🫳🏻	palm down hand light skin tone	dismiss	down	drop	dropped	hand	light skin tone	palm	pick	shoo	up
+🫳🏼	palm down hand medium light skin tone	dismiss	down	drop	dropped	hand	medium light skin tone	palm	pick	shoo	up
+🫳🏽	palm down hand medium skin tone	dismiss	down	drop	dropped	hand	medium skin tone	palm	pick	shoo	up
+🫳🏾	palm down hand medium dark skin tone	dismiss	down	drop	dropped	hand	medium dark skin tone	palm	pick	shoo	up
+🫳🏿	palm down hand dark skin tone	dark skin tone	dismiss	down	drop	dropped	hand	palm	pick	shoo	up
 🫴	palm up hand	beckon	catch	come	hand	hold	know	lift	me	offer	palm	tell
+🫴🏻	palm up hand light skin tone	beckon	catch	come	hand	hold	know	lift	light skin tone	me	offer	palm	tell
+🫴🏼	palm up hand medium light skin tone	beckon	catch	come	hand	hold	know	lift	me	medium light skin tone	offer	palm	tell
+🫴🏽	palm up hand medium skin tone	beckon	catch	come	hand	hold	know	lift	me	medium skin tone	offer	palm	tell
+🫴🏾	palm up hand medium dark skin tone	beckon	catch	come	hand	hold	know	lift	me	medium dark skin tone	offer	palm	tell
+🫴🏿	palm up hand dark skin tone	beckon	catch	come	dark skin tone	hand	hold	know	lift	me	offer	palm	tell
 🫵	index pointing at the viewer	at	finger	hand	index	pointing	poke	viewer	you
+🫵🏻	index pointing at the viewer light skin tone	at	finger	hand	index	light skin tone	pointing	poke	viewer	you
+🫵🏼	index pointing at the viewer medium light skin tone	at	finger	hand	index	medium light skin tone	pointing	poke	viewer	you
+🫵🏽	index pointing at the viewer medium skin tone	at	finger	hand	index	medium skin tone	pointing	poke	viewer	you
+🫵🏾	index pointing at the viewer medium dark skin tone	at	finger	hand	index	medium dark skin tone	pointing	poke	viewer	you
+🫵🏿	index pointing at the viewer dark skin tone	at	dark skin tone	finger	hand	index	pointing	poke	viewer	you
 🫶	heart hands	3	hands	heart	love	you
+        """,
+        """
+🫶🏻	heart hands light skin tone	3	hands	heart	light skin tone	love	you
+🫶🏼	heart hands medium light skin tone	3	hands	heart	love	medium light skin tone	you
+🫶🏽	heart hands medium skin tone	3	hands	heart	love	medium skin tone	you
+🫶🏾	heart hands medium dark skin tone	3	hands	heart	love	medium dark skin tone	you
+🫶🏿	heart hands dark skin tone	3	dark skin tone	hands	heart	love	you
+🫷	leftwards pushing hand	block	five	halt	hand	high	hold	leftward	leftwards	pause	push	pushing	refuse	slap	stop	wait
+🫷🏻	leftwards pushing hand light skin tone	block	five	halt	hand	high	hold	leftward	leftwards	light skin tone	pause	push	pushing	refuse	slap	stop	wait
+🫷🏼	leftwards pushing hand medium light skin tone	block	five	halt	hand	high	hold	leftward	leftwards	medium light skin tone	pause	push	pushing	refuse	slap	stop	wait
+🫷🏽	leftwards pushing hand medium skin tone	block	five	halt	hand	high	hold	leftward	leftwards	medium skin tone	pause	push	pushing	refuse	slap	stop	wait
+🫷🏾	leftwards pushing hand medium dark skin tone	block	five	halt	hand	high	hold	leftward	leftwards	medium dark skin tone	pause	push	pushing	refuse	slap	stop	wait
+🫷🏿	leftwards pushing hand dark skin tone	block	dark skin tone	five	halt	hand	high	hold	leftward	leftwards	pause	push	pushing	refuse	slap	stop	wait
+🫸	rightwards pushing hand	block	five	halt	hand	high	hold	pause	push	pushing	refuse	rightward	rightwards	slap	stop	wait
+🫸🏻	rightwards pushing hand light skin tone	block	five	halt	hand	high	hold	light skin tone	pause	push	pushing	refuse	rightward	rightwards	slap	stop	wait
+🫸🏼	rightwards pushing hand medium light skin tone	block	five	halt	hand	high	hold	medium light skin tone	pause	push	pushing	refuse	rightward	rightwards	slap	stop	wait
+🫸🏽	rightwards pushing hand medium skin tone	block	five	halt	hand	high	hold	medium skin tone	pause	push	pushing	refuse	rightward	rightwards	slap	stop	wait
+🫸🏾	rightwards pushing hand medium dark skin tone	block	five	halt	hand	high	hold	medium dark skin tone	pause	push	pushing	refuse	rightward	rightwards	slap	stop	wait
+🫸🏿	rightwards pushing hand dark skin tone	block	dark skin tone	five	halt	hand	high	hold	pause	push	pushing	refuse	rightward	rightwards	slap	stop	wait
+🫹	leftwards thumb sign	grip	left	neutral	point	that	this
+🫹🏻	leftwards thumb sign light skin tone	grip	left	light skin tone	neutral	point	that	this
+🫹🏼	leftwards thumb sign medium light skin tone	grip	left	medium light skin tone	neutral	point	that	this
+🫹🏽	leftwards thumb sign medium skin tone	grip	left	medium skin tone	neutral	point	that	this
+🫹🏾	leftwards thumb sign medium dark skin tone	grip	left	medium dark skin tone	neutral	point	that	this
+🫹🏿	leftwards thumb sign dark skin tone	dark skin tone	grip	left	neutral	point	that	this
+🫺	rightwards thumb sign	grip	neutral	point	right	that	this
+🫺🏻	rightwards thumb sign light skin tone	grip	light skin tone	neutral	point	right	that	this
+🫺🏼	rightwards thumb sign medium light skin tone	grip	medium light skin tone	neutral	point	right	that	this
+🫺🏽	rightwards thumb sign medium skin tone	grip	medium skin tone	neutral	point	right	that	this
+🫺🏾	rightwards thumb sign medium dark skin tone	grip	medium dark skin tone	neutral	point	right	that	this
+🫺🏿	rightwards thumb sign dark skin tone	dark skin tone	grip	neutral	point	right	that	this
         """,
     )
     private val records by lazy {
@@ -2035,6 +4203,10 @@ object EmojiAnnotations {
         }
         for ((key, candidates) in keywordCandidates)
             if (candidates.size == 1) result.putIfAbsent(key, candidates.first())
+        result["eyes"] = "👀"
+        result["eyeballs"] = "👀"
+        result["eye"] = "👁️"
+        result["eyeball"] = "👁️"
         result
     }
 }

@@ -123,6 +123,81 @@ fun circlesToolbar(style: ToolbarStyle, mode: KbUiMode): Boolean =
     style == ToolbarStyle.CIRCLES81 ||
         (style == ToolbarStyle.AUTO && isWp8Era(mode))
 
+/** Toolbar visibility and hit geometry are computed from the same selected action list. */
+enum class ToolbarStripKind { FLAT, CIRCLES, MODERN }
+
+data class ToolbarStripLayout(val mic: Boolean, val right: List<String>, val buttonDp: Float)
+
+fun toolbarStripLayout(widthDp: Float, kind: ToolbarStripKind, mic: Boolean,
+                       emoji: Boolean, flatNeedsOverflow: Boolean): ToolbarStripLayout {
+    val width = widthDp.takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f
+    val nominal = when (kind) {
+        ToolbarStripKind.FLAT -> 32f
+        ToolbarStripKind.CIRCLES -> 36f
+        ToolbarStripKind.MODERN -> 40f
+    }
+    val items = when (kind) {
+        ToolbarStripKind.CIRCLES -> mutableListOf("TB_COPY", "TB_PASTE", "TB_EMOJI",
+            "TB_CLIPBOARD", "TB_EDIT", "TB_ELLIPSIS")
+        ToolbarStripKind.FLAT -> mutableListOf("TB_EMOJI", "TB_CLIPBOARD", "TB_EDIT")
+        ToolbarStripKind.MODERN -> mutableListOf("TB_EMOJI", "TB_CLIPBOARD",
+            "TB_EDIT", "TB_ELLIPSIS")
+    }
+    if (!emoji) items.remove("TB_EMOJI")
+    if (kind == ToolbarStripKind.FLAT && flatNeedsOverflow) items.add("TB_ELLIPSIS")
+    val reserve = minOf(72f, width * 0.40f)
+    fun count() = items.size + if (mic) 1 else 0
+    // On narrow/one-hand layouts move optional actions into the existing menu.
+    // Keep a requested emoji icon and a path to every removed action.
+    for (optional in listOf("TB_EDIT", "TB_CLIPBOARD", "TB_COPY", "TB_PASTE")) {
+        if (nominal * count() <= width - reserve) break
+        if (items.remove(optional) && "TB_ELLIPSIS" !in items) items.add("TB_ELLIPSIS")
+    }
+    val button = if (count() == 0) nominal
+        else minOf(nominal, (width - reserve).coerceAtLeast(0f) / count())
+    return ToolbarStripLayout(mic, items.toList(), button)
+}
+
+/** A layout-specific replacement for an existing ALPHA emoji slot only. */
+enum class BottomEmojiKey(val id: String, val displayName: String) {
+    EMOJI("emoji", "Emoji (default)"), LANGUAGE("language", "Language"),
+    CLIPBOARD("clipboard", "Clipboard"), COMMA("comma", "Comma"), EDIT("edit", "Edit");
+    companion object {
+        fun fromId(id: String?): BottomEmojiKey = values().firstOrNull { it.id == id } ?: EMOJI
+    }
+}
+
+/** Preserve default geometry and the dedicated function identity; never alter ENG or .com slots. */
+fun replaceBottomEmojiKey(rows: List<List<KeyDef>>, choice: BottomEmojiKey,
+                          languageLabel: String): List<List<KeyDef>> {
+    if (choice == BottomEmojiKey.EMOJI || rows.isEmpty()) return rows
+    val bottom = rows.last()
+    if (bottom.count { it.code == Layouts.EMOJI } != 1) return rows
+    val label = when (choice) {
+        BottomEmojiKey.LANGUAGE -> languageLabel
+        BottomEmojiKey.COMMA -> ","
+        else -> ""
+    }
+    return rows.dropLast(1) + listOf(bottom.map { key ->
+        if (key.code == Layouts.EMOJI)
+            KeyDef(label, Layouts.BOTTOM_EMOJI_SLOT, key.weight)
+        else key
+    })
+}
+
+/** Fit a natural child uniformly in the available host bounds. Do not size the
+ * child to the already-scaled height: its Canvas must retain all natural rows. */
+data class KeyboardPreviewFit(val scale: Float, val width: Int, val height: Int)
+fun keyboardPreviewFit(childWidth: Int, childHeight: Int, availableWidth: Int,
+                       availableHeight: Int): KeyboardPreviewFit {
+    if (childWidth <= 0 || childHeight <= 0 || availableWidth <= 0 || availableHeight <= 0)
+        return KeyboardPreviewFit(0f, 0, 0)
+    val scale = minOf(1f, availableWidth.toFloat() / childWidth, availableHeight.toFloat() / childHeight)
+    return KeyboardPreviewFit(scale,
+        kotlin.math.ceil(childWidth * scale).toInt().coerceAtMost(availableWidth),
+        kotlin.math.ceil(childHeight * scale).toInt().coerceAtMost(availableHeight))
+}
+
 /** Ellipsis menu state: tap dots toggles, tap outside collapses. */
 fun ellipsisNext(open: Boolean, tappedEllipsis: Boolean,
                  tappedOutside: Boolean): Boolean = when {
@@ -136,7 +211,8 @@ fun toolbarActionEnabled(action: String, pasteAvailable: Boolean,
                          hasSelection: Boolean,
                          passwordField: Boolean,
                          voiceEnabled: Boolean): Boolean = when (action) {
-    "TB_PASTE" -> pasteAvailable
+    "TB_PASTE" -> pasteAvailable && !passwordField
+    "TB_CLIPBOARD", "TB_GALLERY" -> !passwordField
     "TB_COPY", "TB_CUT" -> hasSelection && !passwordField
     "TB_SELECT_ALL" -> !passwordField
     "TB_VOICE" -> voiceEnabled && !passwordField
@@ -372,6 +448,7 @@ object Layouts {
     const val ABC = "ABC"
     const val NUMPAD = "NUMPAD"
     const val EMOJI = "EMOJI"
+    const val BOTTOM_EMOJI_SLOT = "BOTTOM_EMOJI_SLOT"
     const val ENG = "ENG"
     const val DOTCOM = ".com"
 
@@ -729,6 +806,20 @@ fun backspaceTarget(composing: String, textBefore: String,
     hasSelection -> BackspaceTarget.SELECTION
     else -> BackspaceTarget.SURROUNDING
 }
+
+/** A matching suffix is not necessarily the whole lexical composing word.
+ * D + committed separator deleted + composing O has editor prefix DO. End
+ * that suffix in-place so replacement and prediction see the whole prefix.
+ */
+fun composingWholeWord(composing: String, before: String): Boolean =
+    composingLive(composing, before) && currentWord(before) == composing
+
+/** When committed text already contains a word prefix, insert new letters
+ * directly rather than creating a misleading suffix-only composing region.
+ * Do not guess absolute selection offsets or delete/reinsert old text.
+ */
+fun composeFreshWordChar(composing: String, before: String): Boolean =
+    composing.isNotEmpty() || currentWord(before).isEmpty()
 
 fun currentWord(textBefore: String?): String {
     if (textBefore.isNullOrEmpty()) return ""
@@ -1600,6 +1691,10 @@ fun themesForMode(cronchMode: Boolean, modern: Boolean): List<KbTheme> {
     return if (cronchMode) all else all.filter { !it.isCronch }
 }
 
+fun cronchModeStatus(on: Boolean): String =
+    if (on) "CRONCH Mode on. CRONCH themes are available in the theme list."
+    else "CRONCH Mode off. CRONCH themes are hidden."
+
 /**
  * Theme after a CRONCH Mode change. Turning off while a CRONCH
  * theme is active falls back to the last normal theme, else
@@ -1686,6 +1781,16 @@ fun themePaletteAccent(theme: KbTheme): Int? = when (theme) {
     KbTheme.MOAI -> 0xFFA8A29A.toInt()
     KbTheme.MIDNIGHT -> 0xFF9A9AC4.toInt()
     else -> null
+}
+
+/** Original themed gradient pairs: distinct colors within each palette. */
+fun themeGradientPair(theme: KbTheme): Pair<Int, Int> = when (theme) {
+    KbTheme.STRAWBERRY -> 0xFFD98CA8.toInt() to 0xFFFFBFD5.toInt()
+    KbTheme.KITTY -> 0xFFA64D73.toInt() to 0xFFF18FB6.toInt()
+    KbTheme.RANCH -> 0xFF70A66A.toInt() to 0xFFC4DDAA.toInt()
+    KbTheme.MOAI -> 0xFF81796F.toInt() to 0xFFC7C0B6.toInt()
+    KbTheme.MIDNIGHT -> 0xFF6666AC.toInt() to 0xFFB7B8E1.toInt()
+    else -> Accents.gradientPairs[0].second
 }
 
 fun accentIsCustom(storedAccent: Int, explicitChoice: Boolean?): Boolean =
@@ -5977,6 +6082,7 @@ class ImeVisibilityGuard(
     var lastSignal: TransientSignal? = null
         private set
     private var signalAtMs = -1L
+    private var positiveScreenshotAtMs = -1L
     private var hiddenAtMs = -1L
     private var wasVisibleAtHide = false
 
@@ -5986,20 +6092,47 @@ class ImeVisibilityGuard(
         attempts = 0
         hiddenAtMs = -1L
         wasVisibleAtHide = false
+        positiveScreenshotAtMs = -1L
+        lastSignal = null
+        signalAtMs = -1L
     }
 
-    /** Input started (or restarted) for a field. */
-    fun onInputStarted() { inputActive = true }
+    /** Input started (or restarted) for a field. New editors cannot inherit
+     * a restore request originating from another field. */
+    fun onInputStarted(sameEditor: Boolean = true) {
+        inputActive = true
+        if (!sameEditor) {
+            positiveScreenshotAtMs = -1L
+            hiddenAtMs = -1L
+            wasVisibleAtHide = false
+            attempts = 0
+            lastSignal = null
+            signalAtMs = -1L
+        }
+    }
 
-    /** finishInput/unbind: app switch, field unfocus, Home. */
-    fun onInputFinished() { inputActive = false }
+    /** Any genuine finish/unbind invalidates pending restoration. */
+    fun onInputFinished() {
+        inputActive = false
+        positiveScreenshotAtMs = -1L
+        lastSignal = null
+        signalAtMs = -1L
+    }
 
-    /** Back key while shown: user meant to dismiss. Never fight it. */
-    fun onIntentionalDismiss() { intentionalDismiss = true }
+    /** Back/hide: never fight an intentional dismiss. */
+    fun onIntentionalDismiss() {
+        intentionalDismiss = true
+        positiveScreenshotAtMs = -1L
+    }
 
     fun onTransientSignal(kind: TransientSignal, nowMs: Long) {
         lastSignal = kind
         signalAtMs = nowMs
+        // Image arrival, generic window focus loss, configuration and one
+        // volume key are weak diagnostic signals, not authority to reopen.
+        if (inputActive && !intentionalDismiss &&
+            (kind == TransientSignal.SCREENSHOT_CALLBACK || kind == TransientSignal.SCREENSHOT_KEY))
+            positiveScreenshotAtMs = nowMs
     }
 
     /** Window hidden. Returns the restore decision at hide time. */
@@ -6018,48 +6151,22 @@ class ImeVisibilityGuard(
     fun decide(nowMs: Long): RestoreDecision {
         if (!wasVisibleAtHide) return RestoreDecision.NO_NOT_VISIBLE
         if (intentionalDismiss) return RestoreDecision.NO_INTENTIONAL
-        // A positively marked screenshot may come with a system
-        // finishInput cycle (Kyle's log: finishing=true -> start ->
-        // finishing=false -> hidden). Allow the decision; the
-        // service still requires a live input connection to show.
-        if (!inputActive &&
-            lastSignal != TransientSignal.SCREENSHOT_CALLBACK)
-            return RestoreDecision.NO_INPUT_INACTIVE
+        if (!inputActive) return RestoreDecision.NO_INPUT_INACTIVE
         if (attempts >= maxAttempts) return RestoreDecision.NO_ATTEMPTS_LEFT
         if (hiddenAtMs < 0L || nowMs - hiddenAtMs > restoreWindowMs)
             return RestoreDecision.NO_STALE
-        val signalFresh = signalAtMs >= 0L &&
-            signalAtMs >= hiddenAtMs - signalWindowBeforeMs &&
-            signalAtMs <= nowMs
-        // Window focus loss alone is NOT enough: tapping the system
-        // hide-keyboard chevron also drops IME focus, and restore
-        // must never fight intentional dismissal. Screenshot hides
-        // carry a stronger mark (callback/media/clip/volume/config)
-        // or come back through same-editor restart.
-        if (!signalFresh ||
-            lastSignal == TransientSignal.WINDOW_FOCUS_LOSS)
-            return RestoreDecision.NO_SIGNAL
+        val screenshotFresh = positiveScreenshotAtMs >= 0L &&
+            positiveScreenshotAtMs >= hiddenAtMs - signalWindowBeforeMs &&
+            positiveScreenshotAtMs <= nowMs
+        if (!screenshotFresh) return RestoreDecision.NO_SIGNAL
         return RestoreDecision.RESTORE
     }
 
     fun noteAttempt() { attempts++ }
 
-    /**
-     * Fallback for pre-Android-14 / no-signal hides, from Kyle's
-     * log pattern: transient finish(false) + hidden, then the same
-     * editor restarts input shortly after. Same editor + recent +
-     * was visible + not intentional = restore, no signal needed.
-     * Caller verifies same-editor; input must be active again.
-     */
-    fun decideOnRestart(nowMs: Long): RestoreDecision {
-        if (!wasVisibleAtHide) return RestoreDecision.NO_NOT_VISIBLE
-        if (intentionalDismiss) return RestoreDecision.NO_INTENTIONAL
-        if (!inputActive) return RestoreDecision.NO_INPUT_INACTIVE
-        if (attempts >= maxAttempts) return RestoreDecision.NO_ATTEMPTS_LEFT
-        if (hiddenAtMs < 0L || nowMs - hiddenAtMs > restoreWindowMs)
-            return RestoreDecision.NO_STALE
-        return RestoreDecision.RESTORE
-    }
+    /** Same-editor restart is not a screenshot signal by itself. Caller
+     * also verifies the editor identity and actual active connection. */
+    fun decideOnRestart(nowMs: Long): RestoreDecision = decide(nowMs)
 
     /** Milliseconds since hide, or -1 if not hidden. */
     fun hiddenForMs(nowMs: Long): Long =
@@ -6233,52 +6340,9 @@ fun edgeDepth01(x: Float, y: Float, w: Float, h: Float,
 // new selection from the extracted text and setSelection.
 // No DPAD events in any cursor path.
 
-/** One grapheme-ish step left from [pos]: code point plus any
- *  combining marks / variation selectors / ZWJ sequence, CRLF
- *  as one. Never lands inside a surrogate pair. */
-fun cursorStepLeft(text: String, pos: Int): Int {
-    var i = pos.coerceIn(0, text.length)
-    if (i == 0) return 0
-    if (i >= 2 && text[i - 2] == '\r' && text[i - 1] == '\n') return i - 2
-    i -= Character.charCount(Character.codePointBefore(text, i))
-    // Swallow combining marks / variation selectors / skin tones
-    // that belong to the base char we just crossed, and ZWJ joins.
-    while (i > 0) {
-        val cp = Character.codePointBefore(text, i)
-        val type = Character.getType(cp)
-        if (type == Character.NON_SPACING_MARK.toInt() ||
-            type == Character.ENCLOSING_MARK.toInt() ||
-            cp in 0xFE00..0xFE0F || cp in 0x1F3FB..0x1F3FF) {
-            i -= Character.charCount(cp)
-        } else break
-    }
-    if (i > 0 && Character.codePointBefore(text, i) == 0x200D) {
-        return cursorStepLeft(text, i - 1)
-    }
-    return i
-}
-
-/** One grapheme-ish step right from [pos]. Mirror of left. */
-fun cursorStepRight(text: String, pos: Int): Int {
-    var i = pos.coerceIn(0, text.length)
-    if (i >= text.length) return text.length
-    if (i + 1 < text.length && text[i] == '\r' && text[i + 1] == '\n')
-        return i + 2
-    i += Character.charCount(Character.codePointAt(text, i))
-    while (i < text.length) {
-        val cp = Character.codePointAt(text, i)
-        val type = Character.getType(cp)
-        if (type == Character.NON_SPACING_MARK.toInt() ||
-            type == Character.ENCLOSING_MARK.toInt() ||
-            cp in 0xFE00..0xFE0F || cp in 0x1F3FB..0x1F3FF ||
-            cp == 0x200D) {
-            i += Character.charCount(cp)
-            if (cp == 0x200D && i < text.length)
-                i += Character.charCount(Character.codePointAt(text, i))
-        } else break
-    }
-    return i
-}
+/** Unicode 16 extended grapheme-cluster steps, UTF-16 offsets. */
+fun cursorStepLeft(text: String, pos: Int): Int = UnicodeGraphemes.left(text, pos)
+fun cursorStepRight(text: String, pos: Int): Int = UnicodeGraphemes.right(text, pos)
 
 private fun lineStartOf(text: String, pos: Int): Int {
     var i = pos.coerceIn(0, text.length)
@@ -6289,14 +6353,13 @@ private fun lineStartOf(text: String, pos: Int): Int {
 private fun lineEndOf(text: String, pos: Int): Int {
     var i = pos.coerceIn(0, text.length)
     while (i < text.length && text[i] != '\n') i++
-    return if (i > 0 && i <= text.length && i > pos &&
+    return if (i > 0 && i < text.length && text[i] == '\n' &&
         text.getOrNull(i - 1) == '\r') i - 1 else i
 }
 
-/** Column in code points from line start to [pos]. */
+/** Column in complete grapheme clusters from line start to [pos]. */
 private fun columnOf(text: String, pos: Int): Int =
-    Character.codePointCount(text, lineStartOf(text, pos),
-        pos.coerceIn(0, text.length))
+    UnicodeGraphemes.countBetween(text, lineStartOf(text, pos), pos)
 
 private fun posAtColumn(text: String, lineStart: Int, col: Int): Int {
     val end = lineEndOf(text, lineStart)
@@ -6326,19 +6389,8 @@ fun cursorLineMove(text: String, pos: Int, dir: Int): Int {
     }
 }
 
-fun cursorWordLeft(text: String, pos: Int): Int {
-    var i = pos.coerceIn(0, text.length)
-    while (i > 0 && !text[i - 1].isLetterOrDigit()) i--
-    while (i > 0 && text[i - 1].isLetterOrDigit()) i--
-    return i
-}
-
-fun cursorWordRight(text: String, pos: Int): Int {
-    var i = pos.coerceIn(0, text.length)
-    while (i < text.length && !text[i].isLetterOrDigit()) i++
-    while (i < text.length && text[i].isLetterOrDigit()) i++
-    return i
-}
+fun cursorWordLeft(text: String, pos: Int): Int = UnicodeGraphemes.wordLeft(text, pos)
+fun cursorWordRight(text: String, pos: Int): Int = UnicodeGraphemes.wordRight(text, pos)
 
 /**
  * New selection for a cursor move. [dx] chars, [dy] lines
@@ -6433,3 +6485,123 @@ fun quickSymbolEligible(code: String?): Boolean =
 fun spaceMoveOffsetDp(startBottom: Int, downRawY: Float, rawY: Float, density: Float): Int =
     if (!density.isFinite() || density <= 0f || !rawY.isFinite() || !downRawY.isFinite()) Adjust.clampBottom(startBottom)
     else Adjust.clampBottom(startBottom - ((rawY-downRawY)/density).toInt())
+
+/** AUTO prefers verified offline Android speech; otherwise resolve local Whisper. */
+fun preferOnDeviceAndroidVoice(pref: VoiceEnginePref, available: Boolean): Boolean =
+    pref == VoiceEnginePref.ANDROID || (pref == VoiceEnginePref.AUTO && available)
+
+enum class GalleryReturnDecision { WAIT, DISCARD, PASTE }
+/** Only resume an explicit picker/recognizer result into its original active editor. */
+fun galleryReturnDecision(origin: String, current: String?, active: Boolean,
+                          secure: Boolean, ageMs: Long): GalleryReturnDecision = when {
+    ageMs !in 0L..30_000L -> GalleryReturnDecision.DISCARD
+    !active -> GalleryReturnDecision.WAIT
+    secure || current != origin -> GalleryReturnDecision.DISCARD
+    else -> GalleryReturnDecision.PASTE
+}
+
+
+/** Android InputType's variation bits only have meaning within their class.
+ * In particular 0x10 is a text URI but a numeric password.
+ * Values below follow android.text.InputType's public bit-field definitions.
+ */
+data class EditorFieldPolicy(val inputClass: Int, val password: Boolean,
+                             val uriOrEmail: Boolean, val suggestions: Boolean,
+                             val autocap: Boolean, val multiline: Boolean)
+fun classifyEditorInput(type: Int): EditorFieldPolicy {
+    val cls = type and 0xF
+    val variation = type and 0xFF0
+    val text = cls == 1
+    val password = (text && variation in setOf(0x80, 0x90, 0xE0)) ||
+        (cls == 2 && variation == 0x10)
+    val uri = text && variation in setOf(0x10, 0x20, 0xD0)
+    val noSuggestions = text && type and 0x80000 != 0
+    return EditorFieldPolicy(cls, password, uri,
+        text && !password && !uri && !noSuggestions,
+        text && !password && !uri, text && type and 0x20000 != 0)
+}
+
+enum class VoiceStopCause { STOP, CANCEL, LIMIT, SILENCE, READ_ERROR }
+enum class VoiceStopAction { IGNORE, DISCARD, TRANSCRIBE, ERROR }
+/** The UI thread owns capture finalization. A worker cannot finalize a newer session. */
+fun voiceStopAction(recording: Boolean, activeToken: Long, requestedToken: Long,
+                    cause: VoiceStopCause): VoiceStopAction = when {
+    !recording || activeToken != requestedToken -> VoiceStopAction.IGNORE
+    cause == VoiceStopCause.CANCEL -> VoiceStopAction.DISCARD
+    cause == VoiceStopCause.READ_ERROR -> VoiceStopAction.ERROR
+    else -> VoiceStopAction.TRANSCRIBE
+}
+
+
+/** Testable state for provider-owned inline views, never credential data.
+ * Only successful callbacks from the active batch own the strip. */
+class InlineInflationGate {
+    private var token = 0L
+    private var remaining = 0
+    private var shown = 0
+    fun begin(count: Int): Long {
+        token++; remaining = count.coerceAtLeast(0); shown = 0
+        return token
+    }
+    fun clear() { token++; remaining = 0; shown = 0 }
+    fun accept(batch: Long, success: Boolean): InlineInflationUpdate? {
+        if (batch != token || remaining <= 0) return null
+        remaining--
+        if (success) shown++
+        return InlineInflationUpdate(shown > 0, remaining == 0)
+    }
+}
+data class InlineInflationUpdate(val showing: Boolean, val finished: Boolean)
+
+fun unicodeScrollDelta(previousY: Float, currentY: Float): Float = previousY - currentY
+
+
+/** Android-recognized sensitive clip metadata suppresses all automatic use;
+ * explicit paste is still available. */
+fun autoCaptureClipAllowed(historyEnabled: Boolean, secureEditor: Boolean,
+                           sensitive: Boolean): Boolean = historyEnabled && !secureEditor && !sensitive
+
+/** Decode a bounded downsample, using ceil dimensions to conservatively
+ * respect the pixel budget even for odd dimensions. */
+fun imageSampleSize(width: Int, height: Int, maxDimension: Int,
+                    maxPixels: Long): Int? {
+    if (width <= 0 || height <= 0 || maxDimension <= 0 || maxPixels <= 0) return null
+    var sample = 1
+    while (true) {
+        val w = (width.toLong() + sample - 1) / sample
+        val h = (height.toLong() + sample - 1) / sample
+        if (maxOf(w, h) <= maxDimension && w * h <= maxPixels) return sample
+        if (sample > Int.MAX_VALUE / 2) return null
+        sample *= 2
+    }
+}
+
+
+/** Independent WP8.1 selected-text Shift behavior: title-case first,
+ * uppercase on the next Shift action. Preserve separators and apostrophes. */
+fun wordFlowSelectionCase(text: String, localeCode: String, secondTap: Boolean): String {
+    val locale = java.util.Locale(localeCode)
+    if (secondTap) return text.uppercase(locale)
+    val lower = text.lowercase(locale)
+    val out = StringBuilder(lower.length)
+    var index = 0
+    var start = true
+    while (index < lower.length) {
+        val cp = lower.codePointAt(index)
+        val size = Character.charCount(cp)
+        val unit = lower.substring(index, index + size)
+        if (Character.isLetter(cp)) {
+            out.append(if (start) unit.uppercase(locale) else unit)
+            start = false
+        } else {
+            out.append(unit)
+            val kind = Character.getType(cp)
+            if (cp != 0x27 && cp != 0x2019 &&
+                kind != Character.NON_SPACING_MARK.toInt() &&
+                kind != Character.COMBINING_SPACING_MARK.toInt() &&
+                kind != Character.ENCLOSING_MARK.toInt()) start = true
+        }
+        index += size
+    }
+    return out.toString()
+}

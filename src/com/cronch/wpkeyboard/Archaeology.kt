@@ -54,6 +54,48 @@ object Archaeology {
         return w to (offset + (width-w)/2f)
     }
 
+    /** The documented 950 size chooser narrows the key grid, not the strip.
+     * Preserve the active one-hand surface and any non-reference profile.
+     * Returns (width, x). */
+    fun stripGeometry(gridWidth: Float, gridX: Float, activeWidth: Float, activeX: Float,
+                      w10CompactReference: Boolean): Pair<Float, Float> =
+        if (w10CompactReference) activeWidth to activeX else gridWidth to gridX
+
+    /** Original two-stroke space cue, measured on the 2015 Lumia 950 URL
+     * screenshot across all three sizes: ~.39 pitch wide, ~.035 pitch per
+     * stroke, center ~.125 face height from the top. No graphic copied. */
+    data class W10SpaceMark(val width: Float, val centerY: Float,
+                            val stroke: Float, val halfSpacing: Float)
+    fun w10SpaceMark(pitch: Float, faceWidth: Float, faceHeight: Float): W10SpaceMark {
+        val p = pitch.takeIf(Float::isFinite)?.coerceAtLeast(0f) ?: 0f
+        val w = faceWidth.takeIf(Float::isFinite)?.coerceAtLeast(0f) ?: 0f
+        val h = faceHeight.takeIf(Float::isFinite)?.coerceAtLeast(0f) ?: 0f
+        val stroke = minOf(p * 0.035f, h * 0.05f)
+        return W10SpaceMark(minOf(p * 0.39f, w * 0.70f), h * 0.125f,
+            stroke, stroke)
+    }
+
+    /** Reference comparison shows the glyphs scale with the selected grid
+     * size (not the full-width strip). Only the W10 flat reference uses this. */
+    fun w10KeyScale(w10Reference: Boolean, size: Int): Float =
+        if (w10Reference) w10SizeFraction(size) else 1f
+
+    /** Constrain original glyph graphics to the key face, with a small margin. */
+    fun keyIconFit(preferred: Float, faceWidth: Float, faceHeight: Float,
+                   naturalWidth: Float, naturalHeight: Float, inset: Float): Float {
+        if (!preferred.isFinite() || preferred <= 0f || naturalWidth <= 0f || naturalHeight <= 0f)
+            return 0f
+        return minOf(preferred, (faceWidth - inset * 2) / naturalWidth,
+            (faceHeight - inset * 2) / naturalHeight).coerceAtLeast(0f)
+    }
+
+    /** Actual measured label ink bounds follow the user-selected label size first;
+     * only constrain it when it would paint outside the available face. */
+    fun w10LabelFit(textWidth: Float, textHeight: Float, faceWidth: Float,
+                    faceHeight: Float, inset: Float): Float =
+        minOf(1f, if (textWidth > 0f) (faceWidth - 2f * inset).coerceAtLeast(0f) / textWidth else 1f,
+            if (textHeight > 0f) (faceHeight - 2f * inset).coerceAtLeast(0f) / textHeight else 1f)
+
     // Original responsive typography for historical suggestion strips. Scale
     // against actual keyboard pitch, not proprietary constants or hardware DPI.
     data class ClassicStripMetrics(val textDp: Float, val minCellDp: Float, val paddingDp: Float)
@@ -74,7 +116,14 @@ object Archaeology {
 
     fun contextualEmoji(mode: KbUiMode): Boolean = shapeWriting(mode)
 
-    fun heldSymbolGlide(mode: KbUiMode): Boolean = isWp81Family(mode) || isW10Mobile(mode)
+    // Confirmed Nokia Lumia 800 (7.5) p26, Lumia 900 (7.8) p23,
+    // Lumia 520/1020 (8.0), then the 8.1 and W10M families.
+    // Single-symbol glide is not word swipe. WP7.0 remains unverified.
+    fun heldSymbolGlide(mode: KbUiMode): Boolean = mode == KbUiMode.WP75 ||
+        mode == KbUiMode.WP78 || mode == KbUiMode.WP80 || isWp81Family(mode) || isW10Mobile(mode)
+
+    fun heldLanguageSelector(mode: KbUiMode): Boolean =
+        mode == KbUiMode.WP80 || isWp81Family(mode)
 
     fun spaceMode(mode: KbUiMode, multi: Boolean, chosen: SpacebarMode): SpacebarMode =
         if (isW10Mobile(mode) && multi) SpacebarMode.LANGUAGE else chosen

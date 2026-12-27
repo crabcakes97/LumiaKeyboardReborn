@@ -15,6 +15,12 @@ import android.widget.Toast
 
 /** Bridge from the IME service to helper-activity results. */
 object HelperBridge {
+    var requestId: Long = 0L
+    fun clear() {
+        requestId = 0L
+        onVoiceText = null; onVoiceError = null
+        onImagePicked = null; onImageError = null; onMicPermission = null
+    }
     var onVoiceText: ((String) -> Unit)? = null
     var onVoiceError: ((String) -> Unit)? = null
     var onImagePicked: ((Uri) -> Unit)? = null
@@ -31,6 +37,8 @@ class HelperActivity : Activity() {
 
     companion object {
         const val EXTRA_MODE = "mode"
+        const val EXTRA_REQUEST = "helper_request"
+        const val EXTRA_LANGUAGE = "helper_language"
         const val MODE_VOICE = "voice"
         const val MODE_GALLERY = "gallery"
         const val MODE_MIC = "mic"
@@ -39,15 +47,21 @@ class HelperActivity : Activity() {
     }
 
     private var screenshotMark: Any? = null
+    private val validRequest get() = intent.getLongExtra(EXTRA_REQUEST, -1L) == HelperBridge.requestId &&
+        HelperBridge.requestId != 0L
+    private fun closeHelper() {
+        if (Build.VERSION.SDK_INT >= 21 && isTaskRoot) finishAndRemoveTask() else finish()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         screenshotMark = ScreenshotMark.register(this)
+        if (!validRequest) { closeHelper(); return }
         when (intent.getStringExtra(EXTRA_MODE)) {
             MODE_VOICE -> startVoice()
             MODE_MIC -> requestMicOnly()
             MODE_GALLERY -> startGallery()
-            else -> finish()
+            else -> closeHelper()
         }
     }
 
@@ -69,8 +83,8 @@ class HelperActivity : Activity() {
         if (android.os.Build.VERSION.SDK_INT < 23 ||
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED) {
-            HelperBridge.onMicPermission?.invoke(true)
-            finish()
+            if (validRequest) HelperBridge.onMicPermission?.invoke(true)
+            closeHelper()
             return
         }
         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC_PERMISSION)
@@ -84,17 +98,17 @@ class HelperActivity : Activity() {
             val granted = grantResults.firstOrNull() ==
                 PackageManager.PERMISSION_GRANTED
             if (intent.getStringExtra(EXTRA_MODE) == MODE_MIC) {
-                HelperBridge.onMicPermission?.invoke(granted)
+                if (validRequest) HelperBridge.onMicPermission?.invoke(granted)
                 if (!granted) toast("Microphone permission denied.")
-                finish()
+                closeHelper()
                 return
             }
             if (granted) {
                 launchRecognizer()
             } else {
-                HelperBridge.onVoiceError?.invoke("microphone permission denied")
+                if (validRequest) HelperBridge.onVoiceError?.invoke("microphone permission denied")
                 toast("microphone permission denied")
-                finish()
+                closeHelper()
             }
         }
     }
@@ -106,13 +120,15 @@ class HelperActivity : Activity() {
     private fun endOfflineVoice(text: String?, error: String?) {
         if (voiceFinished) return
         voiceFinished = true
-        if (!text.isNullOrBlank()) HelperBridge.onVoiceText?.invoke(text)
-        else if (error != null) {
-            HelperBridge.onVoiceError?.invoke(error); toast(error)
+        if (!text.isNullOrBlank()) {
+            if (validRequest) HelperBridge.onVoiceText?.invoke(text)
+        } else {
+            if (validRequest) HelperBridge.onVoiceError?.invoke(error ?: "cancelled")
+            if (error != null) toast(error)
         }
         offlineVoiceDialog?.dismiss(); offlineVoiceDialog = null
         offlineRecognizer?.destroy(); offlineRecognizer = null
-        finish()
+        closeHelper()
     }
 
     private fun launchRecognizer() {
@@ -153,6 +169,8 @@ class HelperActivity : Activity() {
             val request = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE,
+                    this@HelperActivity.intent.getStringExtra(EXTRA_LANGUAGE) ?: "en-US")
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             }
             recognizer.startListening(request)
@@ -163,6 +181,12 @@ class HelperActivity : Activity() {
 
     // ---------- gallery ----------
     private fun startGallery() {
+        if ((java.io.File(filesDir,"clip_images").listFiles()?.count { it.name.startsWith("picked-") } ?: 0) >= 12) {
+            if (validRequest) HelperBridge.onImageError?.invoke("temporary transfers full")
+            toast("Temporary photo transfers are full. Clear temporary transfers in Typing → Clipboard.")
+            closeHelper()
+            return
+        }
         val intent = if (Build.VERSION.SDK_INT >= 33) {
             Intent("android.provider.action.PICK_IMAGES").apply { type = "image/*" }
         } else {
@@ -181,9 +205,9 @@ class HelperActivity : Activity() {
                     type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE)
                 }, REQ_GALLERY)
             } catch (e2: Exception) {
-                HelperBridge.onImageError?.invoke("no photo picker on this phone")
+                if (validRequest) HelperBridge.onImageError?.invoke("no photo picker on this phone")
                 toast("no photo picker on this phone")
-                finish()
+                closeHelper()
             }
         }
     }
@@ -191,20 +215,63 @@ class HelperActivity : Activity() {
     @Deprecated("helper activity result routing")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        when (requestCode) {
-            REQ_GALLERY -> {
-                val uri = if (resultCode == RESULT_OK) data?.data else null
-                if (uri != null) {
-                    // Keep read access long enough to copy + commit.
-                    try {
-                        contentResolver.takePersistableUriPermission(
-                            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    } catch (_: Exception) { /* picker grants are temporary; copy happens now */ }
-                    HelperBridge.onImagePicked?.invoke(uri)
-                }
-            }
+        if (requestCode != REQ_GALLERY) { closeHelper(); return }
+        val uri = if (resultCode == RESULT_OK) data?.data else null
+        if (uri == null || !validRequest) {
+            if (validRequest) HelperBridge.onImageError?.invoke("picker cancelled")
+            closeHelper(); return
         }
-        finish()
+        // Copy while the temporary picker grant is still live, without taking
+        // persistent broad photo access. Only explicit picked content is read.
+        Thread {
+            val staged = stagePickedImage(uri)
+            runOnUiThread {
+                if (validRequest && staged != null && !isFinishing)
+                    HelperBridge.onImagePicked?.invoke(ClipImageProvider.uriFor(staged.name))
+                else {
+                    staged?.delete()
+                    if (validRequest) {
+                        HelperBridge.onImageError?.invoke("Photo could not be read.")
+                        toast("Photo could not be read.")
+                    }
+                }
+                closeHelper()
+            }
+        }.start()
+    }
+
+    private fun stagePickedImage(uri: Uri): java.io.File? {
+        val dir = java.io.File(filesDir, "clip_images").apply { mkdirs() }
+        // Never silently remove clipboard-history files or a transfer
+        // just to make space: Android
+        // receiver URI grants may still be in use. Refuse past the cap.
+        if ((dir.listFiles()?.count { it.name.startsWith("picked-") } ?: 0) >= 12)
+            return null
+        var file: java.io.File? = null
+        return try {
+            val mime = contentResolver.getType(uri)?.lowercase() ?: return null
+            val ext = when (mime) {
+                "image/jpeg", "image/jpg" -> "jpg"
+                "image/png" -> "png"
+                "image/webp" -> "webp"
+                "image/gif" -> "gif"
+                "image/heic" -> "heic"
+                "image/heif" -> "heif"
+                "image/avif" -> "avif"
+                "image/bmp" -> "bmp"
+                else -> return null
+            }
+            val bytes = contentResolver.openInputStream(uri)?.use {
+                readBoundedImage(it, 24 * 1024 * 1024)
+            } ?: return null
+            if (bytes.isEmpty()) return null
+            file = java.io.File(dir, "picked-" + java.util.UUID.randomUUID() + "." + ext)
+            file.writeBytes(bytes)
+            file
+        } catch (_: Exception) {
+            file?.delete()
+            null
+        }
     }
 
     private fun toast(msg: String) =

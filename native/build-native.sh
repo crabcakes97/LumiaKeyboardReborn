@@ -14,6 +14,11 @@ if [ ! -d whisper.cpp ]; then
     git clone https://github.com/ggml-org/whisper.cpp whisper.cpp
     git -C whisper.cpp checkout "$WHISPER_COMMIT"
 fi
+actual=$(git -C whisper.cpp rev-parse HEAD)
+[ "$actual" = "$WHISPER_COMMIT" ] ||
+    { echo "whisper.cpp checkout is not the pinned commit; refusing build"; exit 1; }
+[ -z "$(git -C whisper.cpp status --porcelain --untracked-files=no)" ] ||
+    { echo "whisper.cpp tracked files are modified; refusing build"; exit 1; }
 
 for ABI in arm64-v8a armeabi-v7a; do
     BUILD="build-$ABI"

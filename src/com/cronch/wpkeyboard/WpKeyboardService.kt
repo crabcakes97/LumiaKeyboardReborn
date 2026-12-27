@@ -72,11 +72,16 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private var credentialField = false
     private var inlineBar: LinearLayout? = null
     private var inlineScroll: HorizontalScrollView? = null
+    private val inlineGate = InlineInflationGate()
+    private var inlineGeneration = 0L
     private val chipExpiry = Runnable { updateClipChipUi() }
     private var learned = LearnedWords()
     private var learnedReset = LearnedResetTracker()
     private var clipHistory = ClipboardHistory()
+    @Volatile private var clipResetSeen = 0L
     private var imageHistory = ImageHistory()
+    private val imageHistoryEpoch = java.util.concurrent.atomic.AtomicLong()
+    private val imageHistoryLock = Any()
     private val thumbCache = LruCache<String, Bitmap>(12)
     private val recycledThumbIds = HashSet<String>()
     private val thumbFailures = ThumbFailureTracker()
@@ -92,6 +97,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private var lastSpaceMs = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var recording = false
+    @Volatile private var recordingToken = 0L
     @Volatile private var transcribing = false
     private var recordThread: Thread? = null
     private var audioRecord: AudioRecord? = null
@@ -130,7 +136,6 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                     TransientSignal.MEDIA_IMAGE, now)
                 Diag.log(this@WpKeyboardService,
                     "media image change (possible screenshot)")
-                if (!visibilityGuard.visible) scheduleRestoreChecks()
             }
             if (visibilityGuard.inputActive &&
                 (visibilityGuard.visible || visibilityGuard.hiddenForMs(now) in 0..8_000L)) {
@@ -141,6 +146,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private val restoreCheck = Runnable { runRestoreCheck() }
     @Volatile private var currentEditorKey: String? = null
     private var editorKeyAtHide: String? = null
+    private var editorStartedAtMs = 0L
+    private var lastSeenScreenshotMark = -1L
 
     /**
      * Facts at hide time, to distinguish screenshot/system hide vs
@@ -163,9 +170,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private fun applyScreenshotMark() {
         val at = ScreenshotMark.lastScreenshotAt(this)
         val now = System.currentTimeMillis()
-        if (at > 0L && now - at in 0..8_000L) {
-            visibilityGuard.onTransientSignal(
-                TransientSignal.SCREENSHOT_CALLBACK, at)
+        if (at > lastSeenScreenshotMark) {
+            lastSeenScreenshotMark = at
+            if (at > 0L && at >= editorStartedAtMs && now - at in 0..8_000L)
+                visibilityGuard.onTransientSignal(TransientSignal.SCREENSHOT_CALLBACK, at)
         }
     }
 
@@ -186,7 +194,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun runRestoreCheck() {
-        if (visibilityGuard.visible) return
+        if (visibilityGuard.visible || !visibilityGuard.inputActive ||
+            currentEditorKey == null || currentEditorKey != editorKeyAtHide ||
+            passwordField || credentialField) return
         applyScreenshotMark()
         val now = System.currentTimeMillis()
         val decision = visibilityGuard.decide(now)
@@ -213,6 +223,19 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
     }
 
+    /** Genuine input finish/unbind only; never use an idle timer or
+     * ordinary window-focus loss whilst an editable field remains active. */
+    private fun minimizeIfStillInactive() {
+        val epoch = screenshotEpoch.get()
+        mainHandler.postDelayed({
+            if (epoch == screenshotEpoch.get() && !visibilityGuard.inputActive &&
+                isInputViewShown) {
+                markIntentionalHide()
+                try { requestHideSelf(0) } catch (_: Exception) { }
+            }
+        }, 180L)
+    }
+
     private fun attachWindowFocusListener() {
         if (focusListenerAttached || Build.VERSION.SDK_INT < 18) return
         try {
@@ -236,6 +259,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         if (visibilityGuard.visible) startScreenshotPolling()
     }
     private val livePrefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == Prefs.CLIP_HISTORY_RESET_EPOCH)
+            mainHandler.post { refreshClipReset() }
         if (key == Prefs.LEARNED_RESET_EPOCH) {
             mainHandler.post {
                 refreshLearnedReset(Prefs.get(this))
@@ -243,8 +268,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             }
         }
         if (LayoutProfiles.scoped(key) || key in setOf(Prefs.THEME, Prefs.STYLE, Prefs.UI_MODE, Prefs.ACCENT,
-            Prefs.ACCENT_CUSTOM, Prefs.GRADIENT_ACCENT, Prefs.GRADIENT_PAIR,
+            Prefs.ACCENT_CUSTOM, Prefs.GRADIENT_ACCENT, Prefs.GRADIENT_PAIR, Prefs.GRADIENT_CUSTOM,
             Prefs.CRONCH_MODE, Prefs.ONE_HAND, Prefs.SWIPE_TYPING,
+            Prefs.TOOLBAR_EMOJI, Prefs.TOOLBAR_STYLE,
+            Prefs.LANGUAGE_ACTIVE, Prefs.LANGUAGES_ENABLED,
             Prefs.CLIP_SUGGESTIONS, Prefs.SCREENSHOT_CHIP, Prefs.CLIP_HISTORY_ON)) {
             mainHandler.removeCallbacks(livePrefsRefresh)
             mainHandler.post(livePrefsRefresh)
@@ -267,8 +294,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         Prefs.autocorrectMode(p) // one-time migration to suggest only
         activeLang = Prefs.activeLanguage(p)
         learnedReset = LearnedResetTracker(Prefs.learnedResetEpoch(p))
-        learned = LearnedWords.decode(
-            p.getString(Prefs.learnedKey(activeLang), null))
+        learned = Prefs.learnedWords(p, activeLang)
+        clipResetSeen = Prefs.clipHistoryResetEpoch(p)
         clipHistory = ClipboardHistory.decode(p.getString(Prefs.CLIP_HISTORY, null))
         imageHistory = ImageHistory.decode(p.getString(Prefs.CLIP_IMAGES, null))
         recentEmojis = p.getString(Prefs.RECENT_EMOJI, "")
@@ -403,7 +430,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun refreshLearnedReset(p: android.content.SharedPreferences): Boolean {
         if (!learnedReset.consume(Prefs.learnedResetEpoch(p))) return false
-        learned = LearnedWords.decode(p.getString(Prefs.learnedKey(activeLang), null))
+        learned = Prefs.learnedWords(p, activeLang)
         sessionContext.clear()
         lastAutoFix = null
         lastSwipeWord = null; lastSwipeAlternatives = emptyList()
@@ -420,28 +447,43 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         p.edit().putString(Prefs.learnedKey(activeLang), learned.encode()).apply()
     }
 
-    /** Switch active language: layout, dictionary, learned, voice. */
-    private fun setLanguage(lang: KbLanguage) {
+    /** Common transition for in-keyboard actions and external Settings changes.
+     * Save old-language learning under its old key, load new-language store,
+     * and never persist a selection again while observing preferences. */
+    private fun transitionLanguage(lang: KbLanguage, writePrefs: Boolean,
+                                   finishExistingComposition: Boolean) {
         if (lang == activeLang) return
+        if (finishExistingComposition && composingText.isNotEmpty())
+            currentInputConnection?.finishComposingText()
+        composingText = ""
         lastSpaceMs = 0L
         sessionContext.clear()
+        lastAutoFix = null; view?.revertWord = null
+        lastSwipeWord = null; lastSwipeAlternatives = emptyList()
+        view?.nextTapHints = emptySet()
+        voiceResultGeneration++
+        stopRecording(discard = true)
         saveLearned()
         activeLang = lang
         val p = Prefs.get(this)
-        learned = LearnedWords.decode(p.getString(Prefs.learnedKey(lang), null))
-        val enabled = Prefs.enabledLanguages(p)
-        Prefs.setLanguages(p, enabled, lang)
+        learned = Prefs.learnedWords(p, lang)
+        if (writePrefs) Prefs.setLanguages(p, Prefs.enabledLanguages(p), lang)
         loadDictionary(lang)
-        // Shift resets on language change; caps lock stays (1.1.7).
         shift.onLanguageChange(); autoShift = false
+    }
+
+    private fun setLanguage(lang: KbLanguage) {
+        if (lang == activeLang) return
+        if (lang !in Prefs.enabledLanguages(Prefs.get(this))) return
+        transitionLanguage(lang, writePrefs = true, finishExistingComposition = true)
         applyPrefs()
-        // No system toast pill: spacebar name + FRA/ESP key label
-        // already show the language, WP-clean (1.1.7).
         updateSuggestions()
     }
 
     private fun applyPrefs() {
         val p = Prefs.get(this)
+        transitionLanguage(Prefs.activeLanguage(p), writePrefs = false, finishExistingComposition = true)
+        refreshClipReset()
         view?.let { v ->
             v.theme = Prefs.theme(p)
             v.style = Prefs.style(p)
@@ -467,10 +509,13 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             v.language = activeLang
             v.uiMode = Prefs.uiMode(p)
             v.archaeologyComma = Prefs.archaeologyComma(p)
-            v.multipleLanguages = Prefs.enabledLanguages(p).size > 1
+            v.enabledLanguageChoices = Prefs.enabledLanguages(p)
+            v.multipleLanguages = v.enabledLanguageChoices.size > 1
             v.spacebarMode = if (historical) Archaeology.spaceMode(v.uiMode, v.multipleLanguages, Prefs.spacebarMode(p))
                 else Prefs.spacebarMode(p)
             v.toolbarStyle = Prefs.toolbarStyle(p)
+            v.toolbarEmojiVisible = Prefs.toolbarEmoji(p)
+            v.bottomEmojiKey = Prefs.bottomEmojiKey(p)
             v.metroAnim = Prefs.metroAnim(p)
             v.unicodeEnabled = Prefs.unicodePanel(p)
             v.translateEnabled = Prefs.liveTranslate(p)
@@ -494,22 +539,20 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         screenshotEpoch.incrementAndGet()
+        if (info == null || currentInputConnection == null) {
+            visibilityGuard.onInputFinished()
+            minimizeIfStillInactive()
+            return
+        }
         if (!restarting || !cursorDragActive) verticalDragGate.reset()
         val inputType = info?.inputType ?: InputType.TYPE_CLASS_TEXT
-        val cls = inputType and InputType.TYPE_MASK_CLASS
-        val variation = inputType and InputType.TYPE_MASK_VARIATION
-        passwordField = variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-            variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-            variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-            variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
-        val uriOrEmail = variation == InputType.TYPE_TEXT_VARIATION_URI ||
-            variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
-            variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
-        val noSuggestions = (inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0
-        fieldAllowsSuggestions = !passwordField && !uriOrEmail && !noSuggestions &&
-            cls == InputType.TYPE_CLASS_TEXT
-        fieldAllowsAutocap = !passwordField && !uriOrEmail && cls == InputType.TYPE_CLASS_TEXT
-        multiline = (inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
+        val field = classifyEditorInput(inputType)
+        val cls = field.inputClass
+        passwordField = field.password
+        val uriOrEmail = field.uriOrEmail
+        fieldAllowsSuggestions = field.suggestions
+        fieldAllowsAutocap = field.autocap
+        multiline = field.multiline
         editorMimeTypes = if (Build.VERSION.SDK_INT >= 25) info?.contentMimeTypes else null
 
         val imeOptions = info?.imeOptions ?: 0
@@ -523,9 +566,11 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             " cursorDrag=$cursorDragActive" +
             " restartsDuringDrag=$restartsDuringDrag" +
             if (uriOrEmail) " (email/url)" else "")
-        visibilityGuard.onInputStarted()
         val editorKey = (info?.packageName ?: "?") + "/" +
             (info?.fieldId ?: -1) + "/" + inputType
+        val sameVisibilityEditor = editorKey == currentEditorKey
+        if (!sameVisibilityEditor || !visibilityGuard.inputActive) editorStartedAtMs = System.currentTimeMillis()
+        visibilityGuard.onInputStarted(sameVisibilityEditor)
         contextLearningAllowed = fieldAllowsSuggestions &&
             ((info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0
         if (editorKey != currentEditorKey || !contextLearningAllowed || !restarting) sessionContext.clear()
@@ -533,8 +578,13 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val sameEditor = restarting || sameEditorAsHide ||
             editorKey == currentEditorKey
         if (!sameEditor) lastSpaceMs = 0L
-        if (editorKey != currentEditorKey || !restarting) lastKnownSelStart = info?.initialSelStart ?: -1
+        if (editorKey != currentEditorKey || !restarting) {
+            lastKnownSelStart = info?.initialSelStart ?: -1
+            lastKnownSelEnd = info?.initialSelEnd ?: -1
+            selectionCaseAnchor = null
+        }
         currentEditorKey = editorKey
+        if (pendingHelper != null && helperOrigin != editorKey) clearHelperResult()
         // Same field restart / transient hide: keep the page the
         // user picked (letters from a numeric pad included). New
         // field: numeric classes open the pad, text never
@@ -544,18 +594,18 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 (view?.page ?: pendingPage).name)
             else pageForNewInput(cls,
                 (view?.page ?: pendingPage).name))
+        if (passwordField && pendingPage in setOf(Page.CLIPBOARD, Page.VOICE, Page.TRANSLATE))
+            pendingPage = Page.ALPHA
         view?.page = pendingPage
         // System returned to the field after a transient hide but
         // did not re-show us: ask, if the guard still says restore.
-        if (restarting && !visibilityGuard.visible) {
+        if (restarting && sameEditorAsHide && !visibilityGuard.visible) {
             applyScreenshotMark()
             val nowMs = System.currentTimeMillis()
             // Log-proven HyperOS pattern: transient finish/hidden,
             // then same editor restarts. That restores even with no
             // captured signal; a different editor never does.
-            val decision = if (sameEditorAsHide)
-                visibilityGuard.decideOnRestart(nowMs)
-            else visibilityGuard.decide(nowMs)
+            val decision = visibilityGuard.decideOnRestart(nowMs)
             Diag.log(this, "restart while hidden sameEditor=" +
                 "$sameEditorAsHide decision=$decision")
             if (decision == RestoreDecision.RESTORE) {
@@ -564,7 +614,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         credentialField = passwordField
         clearInlineSuggestions()
-        activeLang = Prefs.activeLanguage(Prefs.get(this))
+        transitionLanguage(Prefs.activeLanguage(Prefs.get(this)), writePrefs = false,
+            finishExistingComposition = false)
         // Restart of the same editor (system cycle) preserves
         // shift + composing; only a fresh field resets. 1.1.7
         // reset every restart, then auto-cap re-armed ONCE
@@ -586,6 +637,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         updateClipChipUi()
         updateAutoCap()
         updateSuggestions()
+        mainHandler.postDelayed({ deliverHelperResult() }, 180L)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -608,6 +660,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             clipChip.dismiss(); view?.clipChipPreview = null
             view?.suggestions = emptyList()
             view?.emojiSuggestions = emptyList()
+            minimizeIfStillInactive()
         }
         super.onFinishInputView(finishingInput)
     }
@@ -648,18 +701,23 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     override fun onFinishInput() {
         sessionContext.clear(); contextLearningAllowed = false
+        voiceResultGeneration++
+        stopRecording(discard = true)
         Diag.log(this, "onFinishInput")
+        clearInlineSuggestions()
         visibilityGuard.onInputFinished()
         screenshotEpoch.incrementAndGet()
         cancelRestoreChecks()
         cancelScreenshotChecks()
         unregisterClipListener()
+        minimizeIfStillInactive()
         super.onFinishInput()
     }
 
     override fun onWindowShown() {
         Diag.log(this, "onWindowShown page=${view?.page}")
         visibilityGuard.onShown()
+        if (!visibilityGuard.inputActive) minimizeIfStillInactive()
         startScreenshotPolling()
         cancelRestoreChecks()
         attachWindowFocusListener()
@@ -673,22 +731,28 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         // Retry once after focus, with the same normal permission checks.
         val editor = currentEditorKey
         mainHandler.postDelayed({
-            if (visibilityGuard.visible && editor == currentEditorKey && !passwordField && view != null) {
+            if (visibilityGuard.visible && visibilityGuard.inputActive &&
+                editor == currentEditorKey && !passwordField && view != null) {
                 captureCurrentClip(showChipIfNew = true)
                 refreshClipboardUi()
                 scheduleScreenshotChecks()
+                deliverHelperResult()
             }
         }, 180L)
     }
 
     override fun onUnbindInput() {
         sessionContext.clear(); contextLearningAllowed = false
+        voiceResultGeneration++
+        stopRecording(discard = true)
         Diag.log(this, "onUnbindInput")
+        clearInlineSuggestions()
         visibilityGuard.onInputFinished()
         screenshotEpoch.incrementAndGet()
         cancelRestoreChecks()
         cancelScreenshotChecks()
         unregisterClipListener()
+        minimizeIfStillInactive()
         super.onUnbindInput()
     }
 
@@ -760,6 +824,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onDestroy() {
+        imageHistoryEpoch.incrementAndGet()
+        voiceResultGeneration++
+        stopRecording(discard = true)
         Prefs.get(this).unregisterOnSharedPreferenceChangeListener(livePrefsListener)
         mainHandler.removeCallbacks(livePrefsRefresh)
         try { tts?.shutdown() } catch (_: Exception) { }
@@ -768,6 +835,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         soundPool = null; soundsReady = false
         Diag.log(this, "IME", "service destroy pid=" +
             android.os.Process.myPid() + " page=" + view?.page)
+        clearHelperResult()
+        clearInlineSuggestions()
+        mainHandler.removeCallbacks(selectionRefresh)
         cancelRestoreChecks()
         cancelScreenshotChecks()
         unregisterClipListener()
@@ -798,7 +868,13 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private fun onSystemClipChanged() {
         // Android limits clipboard reads to the focused IME; this fires
         // while our keyboard is open. Password fields never capture.
-        if (passwordField) return
+        if (passwordField || credentialField) return
+        if (primaryClipSensitive()) {
+            clipChip.dismiss()
+            refreshClipboardUi()
+            updateClipChipUi()
+            return
+        }
         if (currentClipImageUri() != null) {
             // Screenshot copied to clipboard: restore signal + chip.
             // Chip update only; never touches the window or focus.
@@ -909,6 +985,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             screenshotCheckPending.set(true); return
         }
         val epoch = screenshotEpoch.get()
+        val historyEpoch = imageHistoryEpoch.get()
         Thread {
             try {
                 val external = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
@@ -975,7 +1052,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 }
                 if (screenshotEpoch.get() != epoch || !screenshotEnabled()) return@Thread
                 val imgUri = rowUris[candidate] ?: return@Thread
-                val storedId = storeImageCopy(imgUri, candidate.mime)
+                val storedId = storeImageCopy(imgUri, candidate.mime, historyEpoch)
                 if (storedId == null) {
                     logScreenshotStatus("candidate found but image copy failed")
                     return@Thread
@@ -987,7 +1064,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 mainHandler.post {
                     // Do not consume a screenshot while the keyboard is
                     // hidden, the editor changed, or permissions were revoked.
-                    if (screenshotEpoch.get() == epoch && visibilityGuard.inputActive &&
+                    if (screenshotEpoch.get() == epoch && imageHistoryEpoch.get() == historyEpoch &&
+                        visibilityGuard.inputActive &&
                         visibilityGuard.visible && screenshotEnabled() && view != null &&
                         view?.autofillActive != true) {
                         lastScreenshotVolume = candidate.volume
@@ -1013,6 +1091,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val now = android.os.SystemClock.uptimeMillis()
         if (status != lastScreenshotStatus || now - lastScreenshotStatusAt >= 30_000L) {
             lastScreenshotStatus = status; lastScreenshotStatusAt = now
+            Prefs.get(this).edit().putString("screenshot_detector_status", status).apply()
             Diag.log(this, "CLIPBOARD", "screenshot: $status")
         }
     }
@@ -1136,19 +1215,39 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         try { clipboard?.primaryClip } catch (_: SecurityException) { null }
         catch (_: RuntimeException) { null }
 
-    private fun currentClipText(): String? {
+    private fun clipSensitive(description: ClipDescription?): Boolean =
+        if (Build.VERSION.SDK_INT < 24) false else try {
+            description?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
+        } catch (_: Exception) { true }
+
+    private fun primaryClipSensitive(): Boolean =
+        if (Build.VERSION.SDK_INT < 24) false else try {
+            clipSensitive(clipboard?.primaryClipDescription)
+        } catch (_: Exception) { true }
+
+    private fun clipForRead(allowSensitive: Boolean): android.content.ClipData? {
+        if (!allowSensitive && primaryClipSensitive()) return null
+        val clip = safePrimaryClip() ?: return null
+        return clip.takeIf { allowSensitive || !clipSensitive(it.description) }
+    }
+
+    private fun currentClipText(allowSensitive: Boolean = false,
+                                suppliedClip: android.content.ClipData? = null): String? {
         // No coerceToText (1.1.11): it resolves URI/intent clips
         // through the content resolver on the main thread. URI
         // items take the image path; text is capped in Logic.
-        val clip = safePrimaryClip() ?: return null
+        val clip = suppliedClip ?: clipForRead(allowSensitive) ?: return null
+        if (!allowSensitive && clipSensitive(clip.description)) return null
         if (clip.itemCount == 0) return null
         val item = clip.getItemAt(0)
         return clipItemText(item.text?.toString(), item.htmlText,
             item.uri != null, item.intent != null)
     }
 
-    private fun currentClipImageUri(): Pair<Uri, String>? {
-        val clip = safePrimaryClip() ?: return null
+    private fun currentClipImageUri(allowSensitive: Boolean = false,
+                                    suppliedClip: android.content.ClipData? = null): Pair<Uri, String>? {
+        val clip = suppliedClip ?: clipForRead(allowSensitive) ?: return null
+        if (!allowSensitive && clipSensitive(clip.description)) return null
         val desc = clip.description ?: return null
         for (i in 0 until desc.mimeTypeCount) {
             val mime = desc.getMimeType(i)
@@ -1163,25 +1262,29 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private fun captureCurrentClip(showChipIfNew: Boolean = false,
                                    forceChip: Boolean = false) {
         val p = Prefs.get(this)
-        if (!Prefs.clipHistoryOn(p) || passwordField) return
-        currentClipImageUri()?.let { (uri, mime) ->
+        if (!autoCaptureClipAllowed(Prefs.clipHistoryOn(p),
+                passwordField || credentialField, primaryClipSensitive())) return
+        val clip = clipForRead(false) ?: return
+        currentClipImageUri(suppliedClip = clip)?.let { (uri, mime) ->
             if (showChipIfNew) showClipChipImage(uri, mime, freshCopy = forceChip)
+            val historyEpoch = imageHistoryEpoch.get()
             Thread {
-                val id = storeImageCopy(uri, mime) ?: return@Thread
+                val id = storeImageCopy(uri, mime, historyEpoch) ?: return@Thread
                 val entry = imageHistory.find(id) ?: return@Thread
                 val file = imageFileFor(entry)
                 if (!file.isFile || file.length() == 0L) return@Thread
                 mainHandler.post {
                     // Replace a still-live URI chip with the durable private provider copy.
                     // Do not revive a dismissed chip or overwrite a newer clipboard copy.
-                    if (!passwordField && clipChip.imageUri == uri.toString() &&
+                    if (imageHistoryEpoch.get() == historyEpoch && !passwordField &&
+                        !credentialField && clipChip.imageUri == uri.toString() &&
                         Prefs.clipHistoryOn(Prefs.get(this)))
                         showClipChipImage(ClipImageProvider.uriFor(file.name), entry.mime)
                 }
             }.start()
             return
         }
-        currentClipText()?.let { text ->
+        currentClipText(suppliedClip = clip)?.let { text ->
             val isNew = clipHistory.add(text, System.currentTimeMillis())
             if (isNew) saveClipHistory()
             // Chip on a fresh copy, or on open shortly after copying
@@ -1190,19 +1293,37 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
     }
 
-    private fun saveClipHistory() {
-        // Encode off the UI thread (1.1.10): 30 entries x 10k
-        // chars of join/escape must not ride a panel-open frame.
-        val snapshot = clipHistory.ordered()
-        Thread {
-            Prefs.get(this).edit().putString(Prefs.CLIP_HISTORY,
-                encodeClipEntries(snapshot)).apply()
-        }.start()
+    private fun refreshClipReset() {
+        val epoch = Prefs.clipHistoryResetEpoch(Prefs.get(this))
+        if (epoch == clipResetSeen) return
+        clipResetSeen = epoch
+        clipHistory.clearHistory()
+        synchronized(imageHistoryLock) {
+            imageHistoryEpoch.incrementAndGet()
+            for (id in imageHistory.clear()) deleteImageFile(id)
+            saveImageHistory()
+        }
+        saveClipHistory(immediate = true)
+        clipChip.dismiss(); updateClipChipUi()
+        refreshClipboardUi()
     }
 
-    private fun saveImageHistory() {
-        Prefs.get(this).edit().putString(Prefs.CLIP_IMAGES, imageHistory.encode()).apply()
+    private fun saveClipHistory(immediate: Boolean = false) {
+        val snapshot = clipHistory.ordered()
+        val generation = ClipHistoryWriteQueue.generation.incrementAndGet()
+        val preferences = Prefs.get(applicationContext)
+        val resetEpoch = clipResetSeen
+        val work = {
+            val encoded = encodeClipEntries(snapshot)
+            Prefs.writeClipHistoryIfCurrent(preferences, generation, resetEpoch, encoded)
+        }
+        // Explicit privacy changes are applied immediately; queued old
+        // encodings can never overwrite the newer generation.
+        if (immediate) work() else ClipHistoryWriteQueue.executor.execute { work() }
     }
+
+    private fun saveImageHistory(): Boolean =
+        Prefs.writeClipImagesIfCurrent(Prefs.get(this), clipResetSeen, imageHistory.encode())
 
     private fun clipImageDir(): File = File(filesDir, "clip_images").apply { mkdirs() }
 
@@ -1218,9 +1339,35 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
      * Downscales big stills to max 1280px, caps stored size, dedupes by
      * content hash, caps history at 12. Returns entry id or null.
      */
-    @Synchronized
-    private fun storeImageCopy(uri: Uri, mimeHint: String?): String? {
+    private fun imageBounds(bytes: ByteArray): Pair<Int, Int>? = try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) null
+        else bounds.outWidth to bounds.outHeight
+    } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
+
+    private fun boundedBitmap(bytes: ByteArray, maxDimension: Int): Bitmap? {
         return try {
+        val bounds = imageBounds(bytes) ?: return null
+        val sample = imageSampleSize(bounds.first, bounds.second, maxDimension, 4_194_304L)
+            ?: return null
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return null
+        if (bitmap.width.toLong() * bitmap.height > 4_194_304L) {
+            bitmap.recycle()
+            null
+        } else bitmap
+        } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
+    }
+
+    @Synchronized
+    private fun storeImageCopy(uri: Uri, mimeHint: String?, historyEpoch: Long): String? {
+        var temp: File? = null
+        return try {
+            if (imageHistoryEpoch.get() != historyEpoch ||
+                Prefs.clipHistoryResetEpoch(Prefs.get(this)) != clipResetSeen ||
+                !Prefs.clipHistoryOn(Prefs.get(this))) return null
             val mime = (mimeHint ?: contentResolver.getType(uri) ?: "image/jpeg").lowercase()
             if (!mime.startsWith("image/")) return null
             val limit = (if (Edition.MODERN) 24 else 12) * 1024 * 1024
@@ -1228,46 +1375,74 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 ?: return null
             val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
                 .joinToString("") { "%02x".format(it) }.take(24)
-            val existing = imageHistory.find(hash)
-            if (existing != null && imageFileFor(existing).isFile && imageFileFor(existing).length() > 0L) {
-                imageHistory.add(existing.copy(ts = System.currentTimeMillis()))
-                saveImageHistory()
-                view?.post { refreshClipboardUi() }
-                return hash
+            synchronized(imageHistoryLock) {
+                if (imageHistoryEpoch.get() != historyEpoch ||
+                    Prefs.clipHistoryResetEpoch(Prefs.get(this)) != clipResetSeen) return null
+                val existing = imageHistory.find(hash)
+                if (existing != null && imageFileFor(existing).isFile && imageFileFor(existing).length() > 0L) {
+                    imageHistory.add(existing.copy(ts = System.currentTimeMillis()))
+                    if (!saveImageHistory()) {
+                        imageHistory.delete(hash); deleteImageFile(hash)
+                        return null
+                    }
+                    view?.post { refreshClipboardUi() }
+                    return hash
+                }
+                if (existing != null) imageHistory.delete(hash)
             }
-            if (existing != null) imageHistory.delete(hash)
             val storedMime = storedClipImageMime(mime, bytes.size)
             val ext = extForMime(storedMime)
             val file = File(clipImageDir(), "$hash.$ext")
-            val keepOriginal = mime == "image/gif" || (storedMime == mime && bytes.size <= 2 * 1024 * 1024)
+            val staged = File(clipImageDir(), ".capture-" + java.util.UUID.randomUUID())
+            temp = staged
+            val bounds = imageBounds(bytes) ?: return null
+            val safeOriginal = maxOf(bounds.first,bounds.second) <= 4096 &&
+                bounds.first.toLong() * bounds.second <= 4_194_304L
+            if (mime == "image/gif" && !safeOriginal) return null
+            val keepOriginal = safeOriginal && (mime == "image/gif" ||
+                (storedMime == mime && bytes.size <= 2 * 1024 * 1024))
             if (keepOriginal) {
-                file.writeBytes(bytes)
+                staged.writeBytes(bytes)
             } else {
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    ?: return null
                 val maxDim = 1280
+                val bmp = boundedBitmap(bytes, maxDim) ?: return null
                 val scale = minOf(1f, maxDim.toFloat() / maxOf(bmp.width, bmp.height))
                 val out = if (scale < 1f) Bitmap.createScaledBitmap(
-                    bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true)
+                    bmp, (bmp.width * scale).toInt().coerceAtLeast(1),
+                    (bmp.height * scale).toInt().coerceAtLeast(1), true)
                 else bmp
-                val ok = FileOutputStream(file).use { fos ->
+                val ok = FileOutputStream(staged).use { fos ->
                     out.compress(
                         if (ext == "png") Bitmap.CompressFormat.PNG
                         else Bitmap.CompressFormat.JPEG, 88, fos)
                 }
-                if (!ok) { file.delete(); return null }
+                if (out !== bmp) out.recycle()
+                bmp.recycle()
+                if (!ok) return null
             }
-            if (file.length() == 0L) { file.delete(); return null }
-            thumbFailures.clear(hash)
-            val evicted = imageHistory.add(ClipImageEntry(
-                hash, storedMime, System.currentTimeMillis(), file.length()))
-            for (id in evicted) deleteImageFile(id)
-            saveImageHistory()
+            if (staged.length() == 0L) return null
+            synchronized(imageHistoryLock) {
+                if (imageHistoryEpoch.get() != historyEpoch ||
+                Prefs.clipHistoryResetEpoch(Prefs.get(this)) != clipResetSeen ||
+                !Prefs.clipHistoryOn(Prefs.get(this))) return null
+                if (!staged.renameTo(file)) return null
+                temp = null
+                thumbFailures.clear(hash)
+                val evicted = imageHistory.add(ClipImageEntry(
+                    hash, storedMime, System.currentTimeMillis(), file.length()))
+                for (id in evicted) deleteImageFile(id)
+                if (!saveImageHistory()) {
+                    imageHistory.delete(hash); deleteImageFile(hash)
+                    return null
+                }
+            }
             view?.post { refreshClipboardUi() }
             hash
         } catch (_: Exception) {
             null
-        }
+        } catch (_: OutOfMemoryError) {
+            null
+        } finally { temp?.delete() }
     }
 
     private fun imageFileFor(entry: ClipImageEntry): File =
@@ -1350,20 +1525,22 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val v = view ?: return
         val p = Prefs.get(this)
         v.clipHistoryEnabled = Prefs.clipHistoryOn(p)
-        val curText = if (passwordField) null else currentClipText()
+        val curText = if (passwordField || credentialField) null else currentClipText()
         v.currentClip = curText
-        v.clipboardEntries = if (Prefs.clipHistoryOn(p)) clipHistory.ordered()
-            else emptyList()
+        v.clipboardEntries = if (!passwordField && !credentialField && Prefs.clipHistoryOn(p))
+            clipHistory.ordered() else emptyList()
         // Cache only here: first frame never waits on decode.
-        v.clipImages = if (Edition.MODERN && Prefs.clipHistoryOn(p)) {
+        v.clipImages = if (!passwordField && !credentialField && Edition.MODERN && Prefs.clipHistoryOn(p)) {
             imageHistory.ordered().map { entry ->
                 ClipImageItem(entry.id, cachedThumb(entry.id),
                     "image · tap to paste")
             }
         } else emptyList()
-        warmThumbnails()
-        v.pasteAvailable = curText != null || currentClipImageUri() != null ||
-            clipHistory.size > 0
+        if (!passwordField && !credentialField) warmThumbnails()
+        val sensitiveAvailable = !passwordField && !credentialField && primaryClipSensitive() &&
+            (try { clipboard?.hasPrimaryClip() == true } catch (_: Exception) { false })
+        v.pasteAvailable = !passwordField && !credentialField &&
+            (curText != null || currentClipImageUri() != null || sensitiveAvailable || clipHistory.size > 0)
     }
 
     /**
@@ -1373,34 +1550,39 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
      * that is what the editor takes, else copy URI + plain
      * toast. Never silent. Contents never logged.
      */
-    private fun pasteImage(uri: Uri, mime: String) {
-        if (passwordField) {
+    private fun pasteImage(uri: Uri, mime: String, sensitive: Boolean = false) {
+        if (passwordField || credentialField) {
             toast("Photos cannot paste into password fields.")
             return
         }
         if (Edition.LEGACY || Build.VERSION.SDK_INT < 25) {
-            copyImageUriFallback(uri, mime); return
+            copyImageUriFallback(uri, mime, sensitive); return
         }
         when (imagePasteDecision(editorMimeTypes, mime)) {
             ImagePasteDecision.COMMIT ->
-                commitImage(uri, mime)
+                commitImage(uri, mime, sensitive)
             ImagePasteDecision.CONVERT_JPEG -> {
                 toast("Converting photo…")
+                val targetEditor = currentEditorKey
+                val targetEpoch = screenshotEpoch.get()
                 Thread {
                     val converted = convertToJpegCopy(uri)
                     view?.post {
+                        if (targetEditor != currentEditorKey || targetEpoch != screenshotEpoch.get() ||
+                            !visibilityGuard.inputActive || !visibilityGuard.visible ||
+                            passwordField || credentialField) return@post
                         if (converted != null)
-                            commitImage(converted, "image/jpeg")
-                        else copyImageUriFallback(uri, mime)
+                            commitImage(converted, "image/jpeg", sensitive)
+                        else copyImageUriFallback(uri, mime, sensitive)
                     }
                 }.start()
             }
             ImagePasteDecision.COPY_FALLBACK ->
-                copyImageUriFallback(uri, mime)
+                copyImageUriFallback(uri, mime, sensitive)
         }
     }
 
-    private fun commitImage(uri: Uri, mime: String) {
+    private fun commitImage(uri: Uri, mime: String, sensitive: Boolean = false) {
         val ic = currentInputConnection ?: return
         val ok = try {
             val info = InputContentInfo(uri, ClipDescription("image", arrayOf(mime)), null)
@@ -1408,11 +1590,17 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         } catch (_: Exception) { false }
         Diag.log(this, "CLIPBOARD", "photo paste mime=" + mime +
             " result=" + if (ok) "committed" else "rejected")
-        if (!ok) copyImageUriFallback(uri, mime)
+        if (!ok) copyImageUriFallback(uri, mime, sensitive)
         else view?.page = Page.ALPHA
     }
 
-    private fun copyImageUriFallback(uri: Uri, mime: String) {
+    private fun copyImageUriFallback(uri: Uri, mime: String, sensitive: Boolean = false) {
+        if (sensitive) {
+            // Original sensitive clipboard stays intact. Never republish it
+            // as an ordinary clip which would enter automatic history.
+            toast("This app could not receive the sensitive photo.")
+            return
+        }
         val copied = try {
             val cb = clipboard ?: return toast("Clipboard is unavailable.")
             cb.setPrimaryClip(android.content.ClipData.newUri(contentResolver, "image", uri))
@@ -1424,26 +1612,40 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     /** HEIC/HEIF/WebP/PNG to app-private JPEG (max 2048px). */
-    private fun convertToJpegCopy(uri: Uri): Uri? = try {
-        val bmp = contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it)
+    private fun convertToJpegCopy(uri: Uri): Uri? {
+        return try {
+        val bytes = contentResolver.openInputStream(uri)?.use {
+            readBoundedImage(it, 24 * 1024 * 1024)
         }
+        val bmp = bytes?.let { boundedBitmap(it, 2048) }
         if (bmp == null) null else {
             val maxDim = 2048
             val scale = minOf(1f, maxDim.toFloat() /
                 maxOf(bmp.width, bmp.height))
             val out = if (scale < 1f) Bitmap.createScaledBitmap(
-                bmp, (bmp.width * scale).toInt(),
-                (bmp.height * scale).toInt(), true) else bmp
+                bmp, (bmp.width * scale).toInt().coerceAtLeast(1),
+                (bmp.height * scale).toInt().coerceAtLeast(1), true) else bmp
+            val transferDir = clipImageDir()
+            val staged = transferDir.listFiles()?.filter { it.name.startsWith("converted-") }
+                .orEmpty()
+            if (staged.size >= 24) {
+                mainHandler.post { toast("Temporary photo conversions are full. Clear temporary transfers in Typing → Clipboard.") }
+                if (out !== bmp) out.recycle()
+                bmp.recycle()
+                return null
+            }
             val name = "converted-" +
                 System.currentTimeMillis() + ".jpg"
             val file = File(clipImageDir(), name)
-            FileOutputStream(file).use {
+            val success = FileOutputStream(file).use {
                 out.compress(Bitmap.CompressFormat.JPEG, 90, it)
             }
-            ClipImageProvider.uriFor(name)
+            if (out !== bmp) out.recycle()
+            bmp.recycle()
+            if (success) ClipImageProvider.uriFor(name) else { file.delete(); null }
         }
-    } catch (_: Exception) { null }
+        } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
+    }
 
     private fun pasteStoredImage(id: String) {
         val entry = imageHistory.find(id)
@@ -1529,12 +1731,13 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     /** Word being typed: composing tracker first, else editor. */
-    private fun typedWord(): String =
-        if (composingText.isNotEmpty()) composingText
-        else currentWord(textBefore())
+    private fun typedWord(before: String = textBefore(160)): String =
+        if (composingWholeWord(composingText, before)) composingText
+        else currentWord(before)
 
     /** Finish composing into committed text (no-op if none). */
     private fun finishComposing(reason: String) {
+        guardStaleComposing(reason)
         if (composingText.isEmpty()) return
         val w = composingText; composingText = ""
         currentInputConnection?.commitText(w, 1)
@@ -1551,8 +1754,13 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
      */
     private fun guardStaleComposing(reason: String) {
         if (composingText.isEmpty()) return
-        if (composingLive(composingText,
-                textBefore(composingText.length))) return
+        if (passwordField || credentialField) {
+            composingText = ""
+            currentInputConnection?.finishComposingText()
+            return
+        }
+        if (composingWholeWord(composingText,
+                textBefore(maxOf(160, composingText.length + 1)))) return
         val len = composingText.length; composingText = ""
         currentInputConnection?.finishComposingText()
         Diag.log(this, "COMPOSE",
@@ -1567,11 +1775,26 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
      * no-suggestion fields commit directly, no composing.
      */
     private fun typeChar(out: String) {
-        guardStaleComposing("type")
         val ic = currentInputConnection ?: return
+        if (passwordField || credentialField) {
+            guardStaleComposing("secure type")
+            ic.commitText(out, 1)
+            return
+        }
+        guardStaleComposing("type")
         val wordChar = out.length == 1 &&
             (out[0].isLetter() || out[0] == '\'')
-        if (wordChar && fieldAllowsSuggestions && !passwordField) {
+        if (wordChar && fieldAllowsSuggestions && !passwordField && !credentialField) {
+            // Joining an existing committed prefix (e.g. D, Space, Back,
+            // O) must not underline only the O and predict "ong". Keep the
+            // committed prefix untouched, append at the actual cursor, and
+            // let typedWord()/replacement read the complete lexical prefix.
+            if (!composeFreshWordChar(composingText,
+                    if (composingText.isEmpty()) textBefore(160) else "")) {
+                ic.commitText(out, 1)
+                Diag.log(this, "COMPOSE", "committed word continuation")
+                return
+            }
             composingText += out
             if (!ic.setComposingText(composingText, 1)) {
                 // Editor rejects composing: visible commit fallback.
@@ -1628,7 +1851,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             return
         }
         val before = textBefore(160)
-        val word = typedWord()
+        val word = typedWord(before)
         val historical = Archaeology.active(Prefs.uiMode(p), Prefs.style(p))
         val contextEnabled = Archaeology.contextualPrediction(v.uiMode, Prefs.style(p))
         val canLearnContext = contextEnabled && contextLearningAllowed && Prefs.learn(p)
@@ -1795,6 +2018,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun onSuggestionInner(word: String) {
+        if (passwordField || credentialField) return
         feedback(word)
         if (!word.startsWith("+")) speakReadback(word)
         if (word.startsWith("+") && word.length > 1) {
@@ -1802,6 +2026,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             return
         }
         val ic = currentInputConnection ?: return
+        guardStaleComposing("choose suggestion")
         // Swipe alternative: replace the whole glide word.
         val swipeWord = lastSwipeWord
         val swipeTrail = if (swipeWord != null &&
@@ -1827,7 +2052,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             composingText = ""
             ic.commitText("$word ", 1)
         } else {
-            val cur = currentWord(textBefore())
+            val cur = currentWord(textBefore(160))
             if (cur.isNotEmpty()) ic.deleteSurroundingText(cur.length, 0)
             ic.commitText("$word ", 1)
         }
@@ -1862,8 +2087,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onEmojiSuggestion(emoji: String) {
+        if (passwordField || credentialField) return
         feedback(emoji)
         val ic = currentInputConnection ?: return
+        guardStaleComposing("choose emoji suggestion")
         val phrase = emojiMatch?.takeIf { it.emoji == emoji && it.replaceText.any(Char::isWhitespace) }?.replaceText
         if (phrase != null) {
             finishComposing("emoji phrase")
@@ -1874,7 +2101,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         } else if (composingText.isNotEmpty()) {
             composingText = ""; ic.commitText("$emoji ", 1)
         } else {
-            val cur = currentWord(textBefore())
+            val cur = currentWord(textBefore(160))
             if (cur.isNotEmpty()) ic.deleteSurroundingText(cur.length, 0)
             ic.commitText("$emoji ", 1)
         }
@@ -1897,7 +2124,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
      */
     override fun onSwipe(points: List<SwipePoint>,
                          centers: Map<Char, SwipePoint>, unitPx: Float) {
-        if (!fieldAllowsSuggestions) return
+        if (!fieldAllowsSuggestions || passwordField || credentialField) return
+        guardStaleComposing("swipe")
         val list = activeWordList() ?: return
         val ic = currentInputConnection ?: return
         val p = Prefs.get(this)
@@ -1952,7 +2180,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         if (composingText.isNotEmpty()) {
             composingText = ""; ic.commitText(best + trail, 1)
         } else {
-            val cur = currentWord(textBefore())
+            val cur = currentWord(textBefore(160))
             if (cur.isNotEmpty()) ic.deleteSurroundingText(cur.length, 0)
             ic.commitText(best + trail, 1)
         }
@@ -2000,6 +2228,50 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
     }
 
+    /** One editor-owned native action only; never send additional fallback
+     * actions after an uncertain editor mutation. */
+    private fun nativeEditingKey(ic: InputConnection, code: Int, meta: Int = 0) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val flags = KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE
+        try {
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0,
+                meta, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags))
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0,
+                meta, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags))
+        } catch (_: Exception) { }
+    }
+
+    private fun secureBackspace(ic: InputConnection) {
+        // No selected text, prefix or extracted text queries in secure fields.
+        guardStaleComposing("secure backspace")
+        if (lastKnownSelStart >= 0 && lastKnownSelEnd >= 0 &&
+            lastKnownSelStart != lastKnownSelEnd) {
+            try { ic.commitText("", 1) } catch (_: Exception) { }
+        } else if (lastKnownSelStart >= 0 && lastKnownSelStart == lastKnownSelEnd &&
+            Build.VERSION.SDK_INT >= 24) {
+            val accepted = try { ic.deleteSurroundingTextInCodePoints(1, 0) }
+                catch (_: Exception) { return }
+            if (!accepted) nativeEditingKey(ic, KeyEvent.KEYCODE_DEL)
+        } else nativeEditingKey(ic, KeyEvent.KEYCODE_DEL)
+    }
+
+    private fun deleteGrapheme(ic: InputConnection) {
+        val n = UnicodeGraphemes.WINDOW_UNITS
+        val before = try { ic.getTextBeforeCursor(n, 0)?.toString() } catch (_: Exception) { null }
+        val after = try { ic.getTextAfterCursor(n, 0)?.toString() } catch (_: Exception) { null }
+        val plan = if (before != null && after != null)
+            UnicodeGraphemes.deletion(before, after, before.length >= n, after.length >= n)
+            else null
+        when {
+            plan == null -> nativeEditingKey(ic, KeyEvent.KEYCODE_DEL)
+            plan.before == 0 && plan.after == 0 -> Unit
+            else -> {
+                try { ic.deleteSurroundingText(plan.before, plan.after) }
+                catch (_: Exception) { /* no second mutation after uncertain deletion */ }
+            }
+        }
+    }
+
     /**
      * Horizontal cursor movement uses selection math. A focused
      * multiline editor owns soft-wrapped visual positions, so
@@ -2012,6 +2284,21 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                              extend: Boolean = false) {
         val ic = currentInputConnection ?: return
         lastSpaceMs = 0L
+        if (passwordField || credentialField) {
+            guardStaleComposing("secure cursor")
+            if (visibilityGuard.visible && visibilityGuard.inputActive) {
+                if (dx < 0 && lastKnownSelStart == 0 && view?.hasSelection != true) return
+                val key = when {
+                    dx < 0 -> KeyEvent.KEYCODE_DPAD_LEFT
+                    dx > 0 -> KeyEvent.KEYCODE_DPAD_RIGHT
+                    dy < 0 -> KeyEvent.KEYCODE_DPAD_UP
+                    dy > 0 -> KeyEvent.KEYCODE_DPAD_DOWN
+                    else -> return
+                }
+                nativeEditingKey(ic, key, if (extend) KeyEvent.META_SHIFT_ON else 0)
+            }
+            return
+        }
         finishComposing("cursor")
         // ExtractedText supplies character offsets but not the editor's
         // rendered line boundaries (font, wrapping width, spans, bidi).
@@ -2046,25 +2333,37 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val et = try {
             ic.getExtractedText(
                 android.view.inputmethod.ExtractedTextRequest()
-                    .apply { hintMaxChars = 100_000 }, 0)
+                    .apply { hintMaxChars = 1024 }, 0)
         } catch (_: Exception) { null }
-        if (et?.text != null && et.selectionStart >= 0) {
-            val text = et.text.toString()
+        if (et?.text != null && et.selectionStart >= 0 && et.selectionEnd >= 0) {
+            val sourceText = et.text
+            val ss = minOf(et.selectionStart, et.selectionEnd).coerceIn(0, sourceText.length)
+            val se = maxOf(et.selectionStart, et.selectionEnd).coerceIn(ss, sourceText.length)
+            if (se - ss > 512) {
+                // Preserve collapse semantics without copying a huge selection.
+                if (!extend && dx != 0 && dy == 0) {
+                    val target = if (dx < 0) ss else se
+                    ic.setSelection(et.startOffset + target, et.startOffset + target)
+                }
+                return
+            }
+            val ws = (ss - 256).coerceAtLeast(0)
+            val we = (se + 256).coerceAtMost(sourceText.length)
+            val text = sourceText.subSequence(ws, we).toString()
             val anchor = if (selectionAnchor >= 0)
-                selectionAnchor - et.startOffset else et.selectionStart
-            val (ns, ne) = moveCursorSelection(text,
-                et.selectionStart, et.selectionEnd, dx, dy,
-                extend, anchor)
-            ic.setSelection(et.startOffset + ns, et.startOffset + ne)
+                selectionAnchor - et.startOffset - ws else ss - ws
+            val (ns, ne) = moveCursorSelection(text, ss-ws, se-ws, dx, dy, extend, anchor)
+            if (((ws > 0 || et.startOffset > 0) && ns <= 0) ||
+                ((we < sourceText.length || sourceText.length >= 1024) && ne >= text.length)) return
+            ic.setSelection(et.startOffset + ws + ns, et.startOffset + ws + ne)
             if (!extend) selectionAnchor = -1
             Diag.log(this, "CURSOR",
-                "move method=extracted source=$source dx=$dx dy=$dy " +
-                "sel=${et.selectionStart}..${et.selectionEnd}->$ns..$ne " +
-                "restartsDuringDrag=$restartsDuringDrag")
+                "move method=bounded-extracted source=$source dx=$dx dy=$dy")
             return
         }
-        val before = ic.getTextBeforeCursor(10_000, 0)?.toString()
-        val after = ic.getTextAfterCursor(10_000, 0)?.toString()
+        val n = UnicodeGraphemes.WINDOW_UNITS
+        val before = try { ic.getTextBeforeCursor(n, 0)?.toString() } catch (_: Exception) { null }
+        val after = try { ic.getTextAfterCursor(n, 0)?.toString() } catch (_: Exception) { null }
         if (before != null && after != null &&
             (before.isNotEmpty() || after.isNotEmpty())) {
             val text = before + after
@@ -2076,7 +2375,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             // extracted-less editors: use selection offsets from
             // onUpdateSelection tracking if present.
             val base = lastKnownSelStart
-            if (base >= 0) {
+            if (base >= 0 && !(ns <= 0 && before.length >= n) &&
+                !(ne >= text.length && after.length >= n)) {
                 val delta = ns - before.length
                 ic.setSelection(base + delta, base + delta + (ne - ns))
                 Diag.log(this, "CURSOR",
@@ -2091,31 +2391,54 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private var lastKnownSelStart = -1
+    private var lastKnownSelEnd = -1
+    private data class SelectionCaseAnchor(val start: Int, val end: Int, val hash: Int)
+    private var selectionCaseAnchor: SelectionCaseAnchor? = null
     @Volatile private var lastScreenshotChipId = -1L
     @Volatile private var lastScreenshotVolume: String? = null
 
     /** Word/home/end jumps, same selection-math path. */
     private fun jumpCursor(kind: String) {
         val ic = currentInputConnection ?: return
+        if (passwordField || credentialField) {
+            guardStaleComposing("secure cursor jump")
+            if (visibilityGuard.visible && visibilityGuard.inputActive) {
+                val key = when (kind) {
+                    "WORD_LEFT" -> KeyEvent.KEYCODE_DPAD_LEFT
+                    "WORD_RIGHT" -> KeyEvent.KEYCODE_DPAD_RIGHT
+                    "HOME" -> KeyEvent.KEYCODE_MOVE_HOME
+                    else -> KeyEvent.KEYCODE_MOVE_END
+                }
+                nativeEditingKey(ic, key, if (kind.startsWith("WORD")) KeyEvent.META_CTRL_ON else 0)
+            }
+            return
+        }
         finishComposing("cursor")
         val et = try {
             ic.getExtractedText(
                 android.view.inputmethod.ExtractedTextRequest()
-                    .apply { hintMaxChars = 100_000 }, 0)
+                    .apply { hintMaxChars = 1024 }, 0)
         } catch (_: Exception) { null }
         if (et?.text == null || et.selectionStart < 0) {
             Diag.log(this, "CURSOR",
                 "jump method=none-fallback kind=$kind no DPAD sent")
             return
         }
-        val text = et.text.toString(); val pos = et.selectionStart
+        val sourceText = et.text
+        val fullPos = et.selectionStart.coerceIn(0, sourceText.length)
+        val ws = (fullPos - 512).coerceAtLeast(0)
+        val we = (fullPos + 512).coerceAtMost(sourceText.length)
+        val text = sourceText.subSequence(ws,we).toString()
+        val pos = fullPos - ws
         val target = when (kind) {
             "WORD_LEFT" -> cursorWordLeft(text, pos)
             "WORD_RIGHT" -> cursorWordRight(text, pos)
             "HOME" -> cursorHomeEnd(text, pos, home = true)
             else -> cursorHomeEnd(text, pos, home = false)
         }
-        ic.setSelection(et.startOffset + target, et.startOffset + target)
+        if (((ws > 0 || et.startOffset > 0) && target == 0) ||
+            ((we < sourceText.length || sourceText.length >= 1024) && target == text.length)) return
+        ic.setSelection(et.startOffset + ws + target, et.startOffset + ws + target)
         selectionAnchor = -1
         Diag.log(this, "CURSOR",
             "jump method=extracted kind=$kind $pos->$target")
@@ -2131,6 +2454,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun onToolbarInner(action: String) {
+        if ((passwordField || credentialField) && action in setOf(
+                KeyboardView.TB_CLIPBOARD, KeyboardView.TB_GALLERY, KeyboardView.TB_COPY,
+                KeyboardView.TB_CUT, KeyboardView.TB_VOICE)) return
         feedback(action)
         when (action) {
             KeyboardView.TB_CLIPBOARD -> {
@@ -2203,16 +2529,21 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun pasteCurrent() {
+        if (passwordField || credentialField) return
         finishComposing("insert")
-        val img = currentClipImageUri()
+        val current = clipForRead(true)
+        val sensitive = clipSensitive(current?.description)
+        val img = current?.let { currentClipImageUri(true, it) }
         if (img != null) {
-            pasteImage(img.first, img.second)
+            pasteImage(img.first, img.second, sensitive)
             return
         }
-        val text = currentClipText()
+        val text = current?.let { currentClipText(true, it) }
         if (text != null) {
             commit(text)
             afterEdit()
+        } else if (sensitive) {
+            toast("This sensitive clipboard item cannot be pasted here.")
         } else {
             val first = clipHistory.ordered().firstOrNull()
             if (first != null) { commit(first.text); afterEdit() }
@@ -2223,6 +2554,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     // ---------- voice: Whisper on-device (Modern), Android fallback ----------
 
     private var voicePreparing = false
+    private var voiceResultGeneration = 0L
     private var pcCtrl = false
     private var pcAlt = false
     private var tts: TextToSpeech? = null
@@ -2231,26 +2563,65 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private val soundIds = HashMap<SoundPack, Int>()
     @Volatile private var soundsReady = false
 
+    private var selectionRefreshEpoch = -1L
+    private val selectionRefresh = Runnable {
+        if (selectionRefreshEpoch != screenshotEpoch.get() ||
+            !visibilityGuard.inputActive || view == null) return@Runnable
+        if (passwordField || credentialField) {
+            lastSwipeWord = null; lastSwipeAlternatives = emptyList()
+            lastAutoFix = null; view?.revertWord = null
+            return@Runnable
+        }
+        val selected = view?.hasSelection == true
+        selectionCaseAnchor?.let {
+            if (minOf(lastKnownSelStart,lastKnownSelEnd) != it.start ||
+                maxOf(lastKnownSelStart,lastKnownSelEnd) != it.end) selectionCaseAnchor = null
+        }
+        val swipe = lastSwipeWord
+        if (swipe != null && (selected ||
+            !(textBefore(swipe.length + 1).endsWith("$swipe ") ||
+                (textBefore(swipe.length).endsWith(swipe) && textAfter(1).startsWith(" "))))) {
+            lastSwipeWord = null; lastSwipeAlternatives = emptyList()
+        }
+        val fix = lastAutoFix
+        if (fix != null && (selected || !textBefore(fix.second.length + 1).endsWith(fix.second + " "))) {
+            lastAutoFix = null; view?.revertWord = null
+        }
+        if (selected) {
+            view?.suggestions = emptyList()
+            view?.emojiSuggestions = emptyList()
+        } else {
+            updateAutoCap()
+            updateSuggestions()
+        }
+    }
+
     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int,
                                    newSelStart: Int, newSelEnd: Int,
                                    candidatesStart: Int,
                                    candidatesEnd: Int) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart,
             newSelEnd, candidatesStart, candidatesEnd)
-        view?.hasSelection = newSelEnd > newSelStart
+        view?.hasSelection = newSelStart >= 0 && newSelEnd >= 0 && newSelEnd != newSelStart
         lastKnownSelStart = newSelStart
+        lastKnownSelEnd = newSelEnd
         if (newSelEnd > newSelStart && selectionAnchor < 0)
             selectionAnchor = newSelStart
         // Tap into an earlier word: editor selection leaves the
         // composing region. Finish the old word in place and
         // refresh suggestions for the tapped word.
-        if (composingText.isNotEmpty() && selectionOutsideComposing(
-                newSelStart, newSelEnd, candidatesStart, candidatesEnd)) {
+        val leftComposing = composingText.isNotEmpty() && selectionOutsideComposing(
+                newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        if (leftComposing) {
             val len = composingText.length; composingText = ""
             currentInputConnection?.finishComposingText()
             Diag.log(this, "COMPOSE",
                 "selection left composing len=$len sel=$newSelStart")
-            mainHandler.post { updateAutoCap(); updateSuggestions() }
+        }
+        if (leftComposing || oldSelStart != newSelStart || oldSelEnd != newSelEnd) {
+            selectionRefreshEpoch = screenshotEpoch.get()
+            mainHandler.removeCallbacks(selectionRefresh)
+            mainHandler.postDelayed(selectionRefresh, 24L)
         }
     }
 
@@ -2331,9 +2702,18 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun startVoice() {
-        if (passwordField) { toast("Voice is off in password fields."); return }
+        if (passwordField || credentialField) { toast("Voice is off in password fields."); return }
+        voiceResultGeneration++
         if (Edition.LEGACY) { startAndroidVoice(); return }
         val p = Prefs.get(this)
+        val pref = Prefs.voiceEngine(p)
+        val androidOffline = Build.VERSION.SDK_INT >= 31 && try {
+            android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+        } catch (_: Exception) { false }
+        if (preferOnDeviceAndroidVoice(pref, androidOffline)) {
+            Diag.log(this, "voice selected local Android ($pref)")
+            startAndroidVoice(); return
+        }
         val model = Prefs.voiceModel(p)
         val state = resolveVoiceModel(
             nativeAvailable = WhisperNative.available,
@@ -2346,7 +2726,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 VoiceModelsStore.presentFile(this, model) != null)
         Diag.log(this, "voice resolve ${model.id} $state" +
             (WhisperNative.loadError?.let { " native: $it" } ?: ""))
-        if (!voiceUseWhisper(Prefs.voiceEngine(p), state)) {
+        if (!voiceUseWhisper(pref, state)) {
             startAndroidVoice(); return
         }
         view?.page = Page.VOICE
@@ -2388,16 +2768,13 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun startAndroidVoice() {
-        HelperBridge.onVoiceText = { text -> insertDictation(text) }
-        HelperBridge.onVoiceError = { /* helper already toasted */ }
-        try {
-            markIntentionalHide(); startActivity(Intent(this, HelperActivity::class.java).apply {
-                putExtra(HelperActivity.EXTRA_MODE, HelperActivity.MODE_VOICE)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-        } catch (_: Exception) {
-            toast("Voice is not available.")
+        val origin = beginHelperRequest() ?: return
+        HelperBridge.onVoiceText = { text ->
+            queueHelperResult(origin) { insertDictation(text) }
         }
+        HelperBridge.onVoiceError = { clearHelperResult() }
+        if (!launchHelper(HelperActivity.MODE_VOICE))
+            toast("Voice is not available.")
     }
 
     override fun onVoicePanel(action: String) {
@@ -2414,11 +2791,15 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             }
             "STOP" -> stopRecording(discard = false)
             "CANCEL" -> {
+                voiceResultGeneration++
+                clearHelperResult()
                 stopRecording(discard = true)
                 view?.voiceState = VoicePanelState.IDLE
                 view?.clearVoiceLevels()
             }
             "CLOSE" -> {
+                voiceResultGeneration++
+                clearHelperResult()
                 stopRecording(discard = true)
                 view?.page = Page.ALPHA
             }
@@ -2435,25 +2816,24 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun startRecording() {
-        if (recording || transcribing) return
+        if (recording || transcribing || passwordField || credentialField) return
         if (Build.VERSION.SDK_INT >= 23 &&
             checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED) {
+            val origin = beginHelperRequest() ?: return
             HelperBridge.onMicPermission = { granted ->
-                if (granted) mainHandler.post { startRecording() }
-                else mainHandler.post {
-                    view?.voiceState = VoicePanelState.ERROR
-                    view?.voiceMessage = "Microphone permission denied."
+                queueHelperResult(origin) {
+                    view?.page = Page.VOICE
+                    if (granted) startRecording()
+                    else {
+                        view?.voiceState = VoicePanelState.ERROR
+                        view?.voiceMessage = "Microphone permission denied."
+                    }
                 }
             }
-            try {
-                markIntentionalHide(); startActivity(Intent(this, HelperActivity::class.java).apply {
-                    putExtra(HelperActivity.EXTRA_MODE, HelperActivity.MODE_MIC)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
-            } catch (_: Exception) {
+            if (!launchHelper(HelperActivity.MODE_MIC)) {
                 view?.voiceState = VoicePanelState.ERROR
-                view?.voiceMessage = "Microphone permission denied."
+                view?.voiceMessage = "Microphone permission request unavailable."
             }
             return
         }
@@ -2477,52 +2857,72 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             view?.voiceMessage = "Microphone is not available."
             return
         }
+        try {
+            recorder.startRecording()
+            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING)
+                throw IllegalStateException("microphone did not start")
+        } catch (_: Exception) {
+            try { recorder.release() } catch (_: Exception) { }
+            view?.voiceState = VoicePanelState.ERROR
+            view?.voiceMessage = "Microphone could not start."
+            return
+        }
         audioRecord = recorder
         synchronized(pcmSamples) { pcmSamples.clear() }
+        val token = ++recordingToken
         recording = true
         recordStartMs = System.currentTimeMillis()
         view?.voiceState = VoicePanelState.RECORDING
         view?.voiceElapsedSec = 0
         view?.voicePartial = ""
         view?.clearVoiceLevels()
-        recorder.startRecording()
-        startLivePartials()
+        startLivePartials(token)
         recordThread = Thread {
-            val buf = ShortArray(800) // 50 ms at 16 kHz, snappy meter
-            var peak = 0f
+            val buf = ShortArray(800)
             var lastLoudMs = System.currentTimeMillis()
             var heardSpeech = false
             val silenceStop = Prefs.silenceAutoStop(Prefs.get(this))
-            while (recording) {
-                val n = try { recorder.read(buf, 0, buf.size) }
-                    catch (_: Exception) { -1 }
-                if (n <= 0) break
-                synchronized(pcmSamples) {
-                    for (i in 0 until n) pcmSamples.add(buf[i])
-                    // Cap at 60 seconds.
-                    if (pcmSamples.size >= sampleRate * 60) recording = false
+            var cause = VoiceStopCause.READ_ERROR
+            try {
+                while (recording && recordingToken == token) {
+                    val n = try { recorder.read(buf, 0, buf.size) }
+                        catch (_: Exception) { -1 }
+                    if (n <= 0) break
+                    val capped = synchronized(pcmSamples) {
+                        if (!recording || recordingToken != token) false
+                        else {
+                            val remaining = (sampleRate * 60 - pcmSamples.size).coerceAtLeast(0)
+                            for (i in 0 until minOf(n, remaining)) pcmSamples.add(buf[i])
+                            pcmSamples.size >= sampleRate * 60
+                        }
+                    }
+                    if (!recording || recordingToken != token) break
+                    if (capped) { cause = VoiceStopCause.LIMIT; break }
+                    val level = pcmLevel(buf, n)
+                    if (level > 0.08f) {
+                        lastLoudMs = System.currentTimeMillis()
+                        heardSpeech = true
+                    } else if (silenceStop && heardSpeech &&
+                        System.currentTimeMillis() - lastLoudMs > 2500) {
+                        cause = VoiceStopCause.SILENCE
+                        break
+                    }
+                    val elapsed = ((System.currentTimeMillis() - recordStartMs) / 1000).toInt()
+                    mainHandler.post {
+                        if (recording && recordingToken == token) {
+                            view?.pushVoiceLevel(level)
+                            view?.voiceElapsedSec = elapsed
+                        }
+                    }
                 }
-                val level = pcmLevel(buf, n)
-                if (level > peak) peak = level
-                if (level > 0.08f) {
-                    lastLoudMs = System.currentTimeMillis()
-                    heardSpeech = true
-                } else if (silenceStop && heardSpeech &&
-                    System.currentTimeMillis() - lastLoudMs > 2500) {
-                    // Silence auto-stop (opt-in): finalize like Stop.
-                    mainHandler.post { stopRecording(discard = false) }
-                    break
-                }
-                val elapsed = ((System.currentTimeMillis() - recordStartMs)
-                    / 1000).toInt()
-                mainHandler.post {
-                    view?.pushVoiceLevel(level)
-                    view?.voiceElapsedSec = elapsed
-                }
+            } finally {
+                // Worker exclusively owns release; main only calls stop to
+                // unblock read. The UI stop token prevents double finalization.
+                try { recorder.stop() } catch (_: Exception) { }
+                try { recorder.release() } catch (_: Exception) { }
+                val ended = cause
+                mainHandler.post { finishCapture(token, ended) }
             }
-            try { recorder.stop() } catch (_: Exception) { }
-            recorder.release()
-            if (audioRecord === recorder) audioRecord = null
         }.apply { start() }
     }
 
@@ -2532,7 +2932,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
      * the voice panel. Final pass on Stop uses the picked model
      * (small by default). Audio stays in memory only.
      */
-    private fun startLivePartials() {
+    private fun startLivePartials(token: Long) {
         val p = Prefs.get(this)
         if (Edition.LEGACY || !Prefs.liveTranscription(p) ||
             !WhisperNative.available) return
@@ -2540,9 +2940,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             var decodedAt = 0
             var lastDecodeMs = 0L
             var tinyFile: java.io.File? = null
-            while (recording) {
+            while (recording && recordingToken == token) {
                 try { Thread.sleep(350) } catch (_: Exception) { break }
-                if (!recording) break
+                if (!recording || recordingToken != token) break
                 val size = synchronized(pcmSamples) { pcmSamples.size }
                 val now = System.currentTimeMillis()
                 if (!livePartialDue(size, decodedAt, now - lastDecodeMs))
@@ -2564,8 +2964,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                         else "", activeLang.code)
                 } catch (_: Throwable) { null }
                 val partial = cleanTranscript(raw, false)
-                if (partial.isNotEmpty() && recording) {
-                    mainHandler.post { view?.voicePartial = partial }
+                if (partial.isNotEmpty() && recording && recordingToken == token) {
+                    mainHandler.post {
+                        if (recording && recordingToken == token) view?.voicePartial = partial
+                    }
                 }
             }
         }.apply { isDaemon = true; start() }
@@ -2573,26 +2975,42 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     /** Stop recording. Discard = cancel; otherwise transcribe. */
     private fun stopRecording(discard: Boolean) {
-        if (!recording) return
+        finishCapture(recordingToken, if (discard) VoiceStopCause.CANCEL else VoiceStopCause.STOP)
+    }
+
+    /** Exactly one main-thread finalizer, whether Stop, limit, silence,
+     * read error or cancellation. Worker callbacks cannot affect a new token. */
+    private fun finishCapture(token: Long, cause: VoiceStopCause) {
+        val action = voiceStopAction(recording, recordingToken, token, cause)
+        if (action == VoiceStopAction.IGNORE) return
         recording = false
+        recordingToken++
         view?.voicePartial = ""
-        val thread = recordThread
+        val recorder = audioRecord
+        audioRecord = null
         recordThread = null
-        if (discard) {
-            synchronized(pcmSamples) { pcmSamples.clear() }
+        try { recorder?.stop() } catch (_: Exception) { }
+        val samples = synchronized(pcmSamples) {
+            val captured = if (action == VoiceStopAction.TRANSCRIBE)
+                FloatArray(pcmSamples.size) { pcmSamples[it] / 32768f }
+            else floatArrayOf()
+            pcmSamples.clear()
+            captured
+        }
+        if (action != VoiceStopAction.TRANSCRIBE) {
+            view?.voiceState = if (action == VoiceStopAction.ERROR)
+                VoicePanelState.ERROR else VoicePanelState.IDLE
+            if (action == VoiceStopAction.ERROR)
+                view?.voiceMessage = "Microphone stopped unexpectedly. Retry."
             return
         }
         view?.voiceState = VoicePanelState.TRANSCRIBING
         transcribing = true
+        val targetEditor = currentEditorKey
+        val targetEpoch = screenshotEpoch.get()
+        val targetVoiceGeneration = voiceResultGeneration
+        val targetLang = activeLang
         Thread {
-            thread?.join(2000)
-            val samples: FloatArray
-            synchronized(pcmSamples) {
-                samples = FloatArray(pcmSamples.size) {
-                    pcmSamples[it] / 32768f
-                }
-                pcmSamples.clear()
-            }
             // Audio lives in memory only, cleared above and here.
             var modelError: String? = null
             val result: String? = when {
@@ -2611,10 +3029,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                             .ensureErrorMessage(ensured.error); null
                     } else try {
                         WhisperNative.transcribe(file.absolutePath, samples,
-                            if (activeLang == KbLanguage.EN)
+                            if (targetLang == KbLanguage.EN)
                                 whisperPrompt()
                             else "",
-                            activeLang.code)
+                            targetLang.code)
                     } catch (e: Throwable) {
                         Diag.log(this, "voice transcribe failed " +
                             e.javaClass.simpleName)
@@ -2624,6 +3042,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             }
             mainHandler.post {
                 transcribing = false
+                if (targetEditor != currentEditorKey || targetEpoch != screenshotEpoch.get() ||
+                    targetVoiceGeneration != voiceResultGeneration ||
+                    !visibilityGuard.visible || !visibilityGuard.inputActive ||
+                    view?.page != Page.VOICE || passwordField || credentialField) return@post
                 val text = cleanTranscript(result,
                     fieldAllowsAutocap && Prefs.autocap(Prefs.get(this)) &&
                         shouldAutoCap(textBefore()))
@@ -2687,43 +3109,126 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     ): Boolean {
         if (Edition.LEGACY || Build.VERSION.SDK_INT < 30) return false
         val bar = inlineBar ?: return false
-        val showing = InlineAutofill.render(this, response, bar) {
-            clearInlineSuggestions()
-        }
-        inlineScroll?.visibility = if (showing) View.VISIBLE else View.GONE
-        view?.autofillActive = showing
-        if (showing) updateClipChipUi() // autofill wins the strip
-        return showing
+        clearInlineSuggestions()
+        val editor = currentEditorKey ?: return false
+        val epoch = screenshotEpoch.get()
+        val generation = inlineGeneration
+        val batch = inlineGate.begin(response.inlineSuggestions.size)
+        fun current() = generation == inlineGeneration && epoch == screenshotEpoch.get() &&
+            currentEditorKey == editor && inlineBar === bar && visibilityGuard.inputActive
+        return InlineAutofill.render(this, response, bar,
+            accept = { success -> if (current()) inlineGate.accept(batch, success) else null },
+            valid = { current() },
+            onVisibility = { showing ->
+                if (current()) {
+                    inlineScroll?.visibility = if (showing) View.VISIBLE else View.GONE
+                    view?.autofillActive = showing
+                    updateClipChipUi()
+                }
+            })
     }
     // INLINE-END
 
     private fun clearInlineSuggestions() {
+        inlineGeneration++
+        inlineGate.clear()
         inlineBar?.removeAllViews()
         inlineScroll?.visibility = View.GONE
         view?.autofillActive = false
+    }
+
+    private data class HelperReturn(val origin: String, val at: Long,
+                                    val onDiscard: (() -> Unit)?,
+                                    val perform: () -> Unit)
+    private var helperOrigin: String? = null
+    private var pendingHelper: HelperReturn? = null
+
+    private fun clearHelperResult(discardPending: Boolean = true) {
+        if (discardPending) pendingHelper?.onDiscard?.invoke()
+        pendingHelper = null
+        helperOrigin = null
+        HelperBridge.clear()
+    }
+
+    private fun beginHelperRequest(): String? {
+        if (passwordField || credentialField || currentInputConnection == null) return null
+        val origin = currentEditorKey ?: return null
+        clearHelperResult()
+        helperOrigin = origin
+        HelperBridge.requestId = System.nanoTime()
+        return origin
+    }
+
+    private fun launchHelper(mode: String): Boolean {
+        return try {
+            markIntentionalHide()
+            startActivity(Intent(this, HelperActivity::class.java).apply {
+                putExtra(HelperActivity.EXTRA_MODE, mode)
+                putExtra(HelperActivity.EXTRA_REQUEST, HelperBridge.requestId)
+                putExtra(HelperActivity.EXTRA_LANGUAGE, activeLang.code)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+            })
+            true
+        } catch (_: Exception) {
+            clearHelperResult()
+            false
+        }
+    }
+
+    private fun queueHelperResult(origin: String, onDiscard: (() -> Unit)? = null,
+                                  perform: () -> Unit) {
+        if (helperOrigin != origin) { onDiscard?.invoke(); return }
+        // The helper has not finished yet. Wait until the original keyboard
+        // is visible and its editor connection is active again.
+        pendingHelper = HelperReturn(origin, android.os.SystemClock.elapsedRealtime(), onDiscard, perform)
+        HelperBridge.clear()
+        mainHandler.postDelayed({ deliverHelperResult() }, 500L)
+        val request = pendingHelper
+        mainHandler.postDelayed({
+            if (pendingHelper === request) clearHelperResult()
+        }, 30_500L)
+    }
+
+    private fun deliverHelperResult() {
+        val result = pendingHelper ?: return
+        when (galleryReturnDecision(result.origin, currentEditorKey,
+            visibilityGuard.visible && visibilityGuard.inputActive && currentInputConnection != null,
+            passwordField || credentialField,
+            android.os.SystemClock.elapsedRealtime() - result.at)) {
+            GalleryReturnDecision.WAIT -> return
+            GalleryReturnDecision.DISCARD -> clearHelperResult()
+            GalleryReturnDecision.PASTE -> {
+                clearHelperResult(discardPending = false)
+                result.perform()
+            }
+        }
     }
 
     override fun onGallery() {
         if (Edition.LEGACY) {
             toast("Image paste is in Modern Edition."); return
         }
+        val origin = beginHelperRequest() ?: return
         HelperBridge.onImagePicked = { uri ->
-            val mime = contentResolver.getType(uri) ?: "image/jpeg"
-            // Paste first from the picker URI, then keep a history copy.
-            pasteImage(uri, mime)
-            if (Prefs.clipHistoryOn(Prefs.get(this)) && !passwordField) {
-                Thread { storeImageCopy(uri, mime) }.start()
-            }
+            val mime = try { contentResolver.getType(uri) } catch (_: Exception) { null }
+            if (mime?.startsWith("image/") == true) {
+                queueHelperResult(origin, onDiscard = {
+                    val name = uri.lastPathSegment
+                    if (uri.authority == ClipImageProvider.AUTHORITY && name != null &&
+                        name.startsWith("picked-") && !name.contains('/') && !name.contains(".."))
+                        File(clipImageDir(), name).delete()
+                }) {
+                    pasteImage(uri, mime)
+                    if (Prefs.clipHistoryOn(Prefs.get(this))) {
+                        val epoch = imageHistoryEpoch.get()
+                        Thread { storeImageCopy(uri, mime, epoch) }.start()
+                    }
+                }
+            } else clearHelperResult()
         }
-        HelperBridge.onImageError = { }
-        try {
-            markIntentionalHide(); startActivity(Intent(this, HelperActivity::class.java).apply {
-                putExtra(HelperActivity.EXTRA_MODE, HelperActivity.MODE_GALLERY)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-        } catch (_: Exception) {
+        HelperBridge.onImageError = { clearHelperResult() }
+        if (!launchHelper(HelperActivity.MODE_GALLERY))
             toast("No photo picker on this phone.")
-        }
     }
 
     override fun onClipPaste(text: String) = timedAction("onClipPaste") {
@@ -2731,6 +3236,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun onClipPasteInner(text: String) {
+        if (passwordField || credentialField) return
         finishComposing("clip-paste")
         commit(text)
         view?.page = Page.ALPHA
@@ -2739,31 +3245,31 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     override fun onClipPin(text: String) {
         clipHistory.togglePin(text)
-        saveClipHistory()
+        saveClipHistory(immediate = true)
         refreshClipboardUi()
     }
 
     override fun onClipDelete(text: String) {
         clipHistory.delete(text)
-        saveClipHistory()
+        saveClipHistory(immediate = true)
         refreshClipboardUi()
     }
 
     override fun onClipClear() {
-        clipHistory.clearHistory()
-        saveClipHistory()
-        for (id in imageHistory.clear()) deleteImageFile(id)
-        saveImageHistory()
-        refreshClipboardUi()
+        Prefs.resetClipHistory(Prefs.get(this))
+        refreshClipReset()
         toast("Clipboard history cleared.")
     }
 
     override fun onClipImagePaste(id: String) = pasteStoredImage(id)
 
     override fun onClipImageDelete(id: String) {
-        imageHistory.delete(id)
-        deleteImageFile(id)
-        saveImageHistory()
+        synchronized(imageHistoryLock) {
+            imageHistoryEpoch.incrementAndGet()
+            imageHistory.delete(id)
+            deleteImageFile(id)
+            saveImageHistory()
+        }
         refreshClipboardUi()
     }
 
@@ -2792,14 +3298,14 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun copyOrCut(ic: InputConnection, cut: Boolean) {
-        if (passwordField) { toast("Copy is off in password fields."); return }
+        if (passwordField || credentialField) { toast("Copy is off in password fields."); return }
         val selected = ic.getSelectedText(0)?.toString()
         val ok = ic.performContextMenuAction(
             if (cut) android.R.id.cut else android.R.id.copy)
-        if (!selected.isNullOrBlank() && Prefs.clipHistoryOn(Prefs.get(this))) {
-            if (clipHistory.add(selected, System.currentTimeMillis())) saveClipHistory()
-            refreshClipboardUi()
-        }
+        // Auto-capture only the actual system clip through the normal
+        // listener, which honors its producer's sensitive metadata. Do not
+        // independently add selected text before that metadata exists.
+        if (ok) refreshClipboardUi()
         if (!ok && selected.isNullOrEmpty()) toast("Select text first.")
         if (cut) afterEdit()
     }
@@ -2835,9 +3341,67 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         onKeyInner(code)
     }
 
+    /** Documented WP8.1/U2 shift-on-selected-text, independent of normal shift.
+     * Require a current non-secure collapsed composition and selected range.
+     * The actual active InputConnection performs replacement + reselection. */
+    private fun caseSelectedText(ic: InputConnection): Boolean {
+        if (passwordField || credentialField || view?.hasSelection != true) return false
+        val p = Prefs.get(this)
+        if (!Archaeology.active(Prefs.uiMode(p), Prefs.style(p)) ||
+            !Archaeology.isWp81Family(Prefs.uiMode(p))) return false
+        val start = minOf(lastKnownSelStart, lastKnownSelEnd)
+        val end = maxOf(lastKnownSelStart, lastKnownSelEnd)
+        if (start < 0 || end <= start) return false
+        val before = ic.getSelectedText(0)?.toString()?.takeIf { it.isNotEmpty() } ?: return false
+        if (before.length != end - start) return false
+        val previous = selectionCaseAnchor
+        val secondTap = previous?.start == start && previous.end == end && previous.hash == before.hashCode()
+        val replacement = wordFlowSelectionCase(before, activeLang.code, secondTap)
+        ic.beginBatchEdit()
+        try {
+            if (composingText.isNotEmpty()) {
+                ic.finishComposingText()
+                composingText = ""
+            }
+            if (currentInputConnection !== ic || ic.getSelectedText(0)?.toString() != before)
+                return false
+            if (!ic.commitText(replacement, 1)) return false
+            val wantedEnd = start + replacement.length
+            if (ic.setSelection(start, wantedEnd)) {
+                lastKnownSelStart = start; lastKnownSelEnd = wantedEnd
+                selectionCaseAnchor = SelectionCaseAnchor(start, wantedEnd, replacement.hashCode())
+            } else selectionCaseAnchor = null
+            lastSwipeWord = null; lastSwipeAlternatives = emptyList()
+            lastAutoFix = null; view?.revertWord = null
+            return true
+        } finally { ic.endBatchEdit() }
+    }
+
     private fun onKeyInner(code: String) {
         val ic = currentInputConnection ?: return
+        if (code == Layouts.BOTTOM_EMOJI_SLOT) {
+            selectionCaseAnchor = null
+            when (Prefs.bottomEmojiKey(Prefs.get(this))) {
+                BottomEmojiKey.EMOJI -> onToolbarInner(KeyboardView.TB_EMOJI)
+                BottomEmojiKey.CLIPBOARD -> onToolbarInner(KeyboardView.TB_CLIPBOARD)
+                BottomEmojiKey.EDIT -> onToolbarInner(KeyboardView.TB_EDIT)
+                BottomEmojiKey.COMMA -> onKeyInner(",")
+                BottomEmojiKey.LANGUAGE -> {
+                    feedback(code)
+                    val enabled = Prefs.enabledLanguages(Prefs.get(this))
+                    if (enabled.size > 1) setLanguage(KbLanguage.cycle(enabled, activeLang))
+                    else toast("Add another language in Typing settings. Hold for Emoji.")
+                }
+            }
+            return
+        }
         feedback(code)
+        if (code != Layouts.SHIFT) selectionCaseAnchor = null
+        if (code.startsWith("LANG_PICK:")) {
+            val lang = KbLanguage.values().firstOrNull { it.code == code.removePrefix("LANG_PICK:") }
+            if (lang != null) setLanguage(lang)
+            return
+        }
         if (code.startsWith("PC_")) { onPcKey(code); return }
         if ((pcCtrl || pcAlt) && code.length == 1) {
             // Sticky Ctrl/Alt + key as a real key event.
@@ -2872,6 +3436,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 view?.oneHand = position
             }
             Layouts.SHIFT -> {
+                if (caseSelectedText(ic)) return
                 val wasAuto = autoShift; autoShift = false
                 shift.tap(System.currentTimeMillis(), wasAuto)
                 view?.shiftMode = shift.mode
@@ -2893,6 +3458,12 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 afterEdit()
             }
             Layouts.BACK -> {
+                lastSpaceMs = 0L
+                if (passwordField || credentialField) {
+                    secureBackspace(ic)
+                    afterEdit()
+                    return
+                }
                 // Backspace right after a swipe deletes the whole
                 // glide word + its space (WP shape writing).
                 val swipeWord = lastSwipeWord
@@ -2916,7 +3487,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 lastAutoFix = null; view?.revertWord = null
                 guardStaleComposing("backspace")
                 if (composingText.isNotEmpty()) {
-                    composingText = composingText.dropLast(1)
+                    composingText = composingText.substring(0,
+                        UnicodeGraphemes.left(composingText, composingText.length))
                     if (composingText.isEmpty())
                         ic.commitText("", 1)
                     else ic.setComposingText(composingText, 1)
@@ -2926,7 +3498,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 }
                 val selected = ic.getSelectedText(0)
                 if (!selected.isNullOrEmpty()) ic.commitText("", 1)
-                else ic.deleteSurroundingText(1, 0)
+                else deleteGrapheme(ic)
                 afterEdit()
             }
             Layouts.SYM, Layouts.SYM2, Layouts.ABC, Layouts.NUMPAD -> {
@@ -2937,19 +3509,13 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             Layouts.EMOJI -> view?.page =
                 if (view?.page == Page.EMOJI) Page.ALPHA else Page.EMOJI
             Layouts.ENG -> {
-                // Tap cycles enabled languages. One language only:
-                // switch keyboard like WP. Long-press opens picker.
+                // A tap only cycles languages inside Reborn, never switches IME.
+                // Long press still opens the language settings. The explicit
+                // system picker remains available from the normal system UI.
                 val enabled = Prefs.enabledLanguages(Prefs.get(this))
-                if (enabled.size > 1) {
+                if (enabled.size > 1)
                     setLanguage(KbLanguage.cycle(enabled, activeLang))
-                } else if (Build.VERSION.SDK_INT >= 28) {
-                    if (!switchToNextInputMethod(false))
-                        toast("No other keyboard is turned on.")
-                } else {
-                    val imm = getSystemService(INPUT_METHOD_SERVICE)
-                        as android.view.inputmethod.InputMethodManager
-                    imm.showInputMethodPicker()
-                }
+                else toast("Hold to manage keyboard languages.")
             }
             Layouts.SPACE -> onSpace()
             Layouts.ENTER -> {
@@ -3016,11 +3582,19 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun onSpace() {
         val ic = currentInputConnection ?: return
+        if (passwordField || credentialField) {
+            guardStaleComposing("secure space")
+            lastSpaceMs = 0L
+            ic.commitText(" ", 1)
+            afterEdit()
+            return
+        }
+        guardStaleComposing("space")
         val now = android.os.SystemClock.uptimeMillis()
-        val before = textBefore()
+        val before = textBefore(160)
         val p = Prefs.get(this)
         refreshLearnedReset(p)
-        val word = typedWord()
+        val word = typedWord(before)
         val periodWanted = doubleSpacePeriodWanted(Prefs.doubleSpace(p), before,
             lastSpaceMs, now, fieldAllowsSuggestions && !passwordField)
 

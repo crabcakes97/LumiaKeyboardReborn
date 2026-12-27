@@ -71,34 +71,45 @@ object InlineAutofill {
             .build()
     }
 
-    /**
-     * Render provider suggestions into [bar]. Pinned first
-     * suggestion goes first. Returns true if anything is showing.
-     */
+    /** Render opaque provider-owned views. The caller alone decides if this
+     * editor/bar/batch remains current. Return true if inflation was requested,
+     * not evidence that a view has actually inflated. */
     fun render(
         ctx: Context, response: InlineSuggestionsResponse,
-        bar: LinearLayout, onEmpty: () -> Unit
+        bar: LinearLayout, accept: (Boolean) -> InlineInflationUpdate?,
+        valid: () -> Boolean, onVisibility: (Boolean) -> Unit
     ): Boolean {
         if (Build.VERSION.SDK_INT < 30) return false
-        bar.removeAllViews()
         val suggestions = response.inlineSuggestions
-        if (suggestions.isEmpty()) { onEmpty(); return false }
+        if (suggestions.isEmpty()) { onVisibility(false); return false }
         val ordered = suggestions.sortedByDescending { it.info.isPinned }
-        var shown = 0
+        // Placeholders preserve pinned-first order despite async completions.
+        // They remain zero-size/hidden until a provider view has succeeded.
         for (suggestion in ordered) {
-            val size = Size(0, 0)
-            suggestion.inflate(ctx, size, ctx.mainExecutor) { view: View? ->
-                if (view != null) {
-                    val lp = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT)
+            val slot = android.widget.FrameLayout(ctx).apply { visibility = View.GONE }
+            bar.addView(slot, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            var completed = false
+            fun finish(view: View?) {
+                if (completed) return
+                completed = true
+                if (!valid()) return
+                val success = view != null && view.parent == null
+                val state = accept(success) ?: return
+                if (success) {
+                    val lp = android.widget.FrameLayout.LayoutParams(
+                        android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                        android.widget.FrameLayout.LayoutParams.WRAP_CONTENT)
                     val density = ctx.resources.displayMetrics.density
-                    lp.setMargins((4 * density).toInt(), 0,
-                        (4 * density).toInt(), 0)
-                    bar.addView(view, lp)
-                    shown++
-                }
+                    lp.setMargins((4 * density).toInt(), 0, (4 * density).toInt(), 0)
+                    slot.addView(view, lp)
+                    slot.visibility = View.VISIBLE
+                } else bar.removeView(slot)
+                onVisibility(state.showing)
             }
+            try {
+                suggestion.inflate(ctx, Size(0, 0), ctx.mainExecutor) { view: View? -> finish(view) }
+            } catch (_: Exception) { finish(null) }
         }
         return true
     }

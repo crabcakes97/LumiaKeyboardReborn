@@ -280,9 +280,10 @@ private fun roundTwoRegression() {
         Archaeology.w10SizeFraction(1) in .90f.. .92f && Archaeology.w10SizeFraction(2)==1f)
     val (w,x)=Archaeology.w10GridGeometry(677f,0f,0)
     check("W10 small grid is centered", kotlin.math.abs(w-560f)<1f && kotlin.math.abs(x-58.5f)<1f)
-    check("symbol glide gated to WP8.1 and W10, not pre-shape modes",
-        Archaeology.heldSymbolGlide(KbUiMode.WP81) && Archaeology.heldSymbolGlide(KbUiMode.WP81U2) &&
-        Archaeology.heldSymbolGlide(KbUiMode.LUMIA) && !Archaeology.heldSymbolGlide(KbUiMode.WP78))
+    check("single-symbol glide verified Nokia 7.5/7.8/8.0 and later; WP7.0 unverified",
+        listOf(KbUiMode.WP75, KbUiMode.WP78, KbUiMode.WP80, KbUiMode.WP81,
+            KbUiMode.WP81U2, KbUiMode.W10M1511, KbUiMode.LUMIA).all(Archaeology::heldSymbolGlide) &&
+        !Archaeology.heldSymbolGlide(KbUiMode.WP70))
     check("one-shot symbol glide refuses controls, letters, spaces and null",
         listOf(null,"SHIFT","ABC","a"," ").none(::quickSymbolEligible) &&
         listOf("3","!","£").all(::quickSymbolEligible))
@@ -300,10 +301,95 @@ private fun roundTwoRegression() {
     check("corpus malformed index rejected",runCatching{CorpusContextModel.fromBuffer(java.nio.ByteBuffer.wrap("broken".toByteArray()))}.isFailure)
 }
 
+private fun polish23Regression() {
+    check("auto prefers available offline Android", preferOnDeviceAndroidVoice(VoiceEnginePref.AUTO, true))
+    check("auto retains Whisper resolution without offline Android", !preferOnDeviceAndroidVoice(VoiceEnginePref.AUTO, false))
+    check("explicit Whisper never changes engine", !preferOnDeviceAndroidVoice(VoiceEnginePref.WHISPER, true))
+    check("explicit Android reports unavailable rather than choosing cloud", preferOnDeviceAndroidVoice(VoiceEnginePref.ANDROID, false))
+    check("gallery waits for return", galleryReturnDecision("A", "A", false, false, 10) == GalleryReturnDecision.WAIT)
+    check("gallery resumes originating editor", galleryReturnDecision("A", "A", true, false, 10) == GalleryReturnDecision.PASTE)
+    check("gallery discards different editor", galleryReturnDecision("A", "B", true, false, 10) == GalleryReturnDecision.DISCARD)
+    check("gallery discards secure editor", galleryReturnDecision("A", "A", true, true, 10) == GalleryReturnDecision.DISCARD)
+    check("gallery expires safely", galleryReturnDecision("A", "A", false, false, 31_000) == GalleryReturnDecision.DISCARD)
+    check("CRONCH displayed state describes on and off", cronchModeStatus(true).contains(" on.") &&
+        cronchModeStatus(false).contains(" off."))
+    check("number pad space label excludes glyph", !spaceMarkVisible("space", false, true))
+    check("Strawberry theme gradient has pink endpoints", themeGradientPair(KbTheme.STRAWBERRY) ==
+        (0xFFD98CA8.toInt() to 0xFFFFBFD5.toInt()))
+    check("new word composes at boundary", composeFreshWordChar("", "I "))
+    check("committed prefix continuation inserts directly", !composeFreshWordChar("", "I D"))
+    check("suffix-only composition is not a full word", !composingWholeWord("O", "I DO"))
+    check("live whole composition remains eligible", composingWholeWord("word", "My word"))
+    check("user example rejoined full prefix includes apostrophe", currentWord("She is going to don't") == "don't")
+    check("cursor inserted mid committed word remains direct", !composeFreshWordChar("", "earlier wor"))
+    check("separator allows next composition", composeFreshWordChar("", "don't "))
+}
+
+private fun audit23Regression() {
+    val url = classifyEditorInput(0x11)
+    check("URI is not numeric password", url.uriOrEmail && !url.password && !url.suggestions)
+    val pin = classifyEditorInput(0x12)
+    check("numeric PIN is protected not URI", pin.password && !pin.uriOrEmail && !pin.suggestions)
+    check("text password variants protected",
+        listOf(0x81,0x91,0xE1).all { classifyEditorInput(it).password })
+    check("text email and web email no suggestion not password",
+        listOf(0x21,0xD1).all { classifyEditorInput(it).uriOrEmail && !classifyEditorInput(it).password })
+    check("ordinary text suggestion and autocap", classifyEditorInput(1).suggestions && classifyEditorInput(1).autocap)
+    check("no-suggestions flag honored", !classifyEditorInput(0x80001).suggestions)
+    check("multiline text flag scoped", classifyEditorInput(0x20001).multiline && !classifyEditorInput(0x20002).multiline)
+    check("recording cap and silence transcribe", listOf(VoiceStopCause.LIMIT, VoiceStopCause.SILENCE,
+        VoiceStopCause.STOP).all { voiceStopAction(true,1,1,it) == VoiceStopAction.TRANSCRIBE })
+    check("recording errors and cancel finalize distinctly",
+        voiceStopAction(true,1,1,VoiceStopCause.READ_ERROR) == VoiceStopAction.ERROR &&
+        voiceStopAction(true,1,1,VoiceStopCause.CANCEL) == VoiceStopAction.DISCARD)
+    check("late worker stop ignored after cancel/new capture",
+        voiceStopAction(false,2,1,VoiceStopCause.LIMIT) == VoiceStopAction.IGNORE &&
+        voiceStopAction(true,3,1,VoiceStopCause.READ_ERROR) == VoiceStopAction.IGNORE)
+    val inline = InlineInflationGate()
+    val allNull = inline.begin(2)
+    check("inline strip remains hidden all-null", inline.accept(allNull,false) == InlineInflationUpdate(false,false) &&
+        inline.accept(allNull,false) == InlineInflationUpdate(false,true))
+    val old = inline.begin(1)
+    inline.clear()
+    val current = inline.begin(2)
+    check("inline late prior provider response ignored", inline.accept(old,true)==null)
+    check("inline success owns strip only after inflation",
+        inline.accept(current,true)==InlineInflationUpdate(true,false) &&
+        inline.accept(current,false)==InlineInflationUpdate(true,true))
+    inline.clear()
+    check("inline clear invalidates late callbacks", inline.accept(current,true)==null)
+    val restore = ImeVisibilityGuard().apply { onInputStarted(); onShown() }
+    restore.onTransientSignal(TransientSignal.SCREENSHOT_CALLBACK,1000L)
+    check("positive screenshot restores active same editor", restore.onHidden(1100L)==RestoreDecision.RESTORE)
+    restore.onInputStarted(sameEditor=false)
+    check("new editor cannot inherit old restore", restore.decide(1200L)==RestoreDecision.NO_NOT_VISIBLE)
+    val volumeOnly = ImeVisibilityGuard().apply { onInputStarted(); onShown() }
+    volumeOnly.onTransientSignal(TransientSignal.VOLUME_KEY,1000L)
+    check("volume change alone not screenshot authority", volumeOnly.onHidden(1100L)==RestoreDecision.NO_SIGNAL)
+    check("Unicode panel upward movement scrolls 40dp", unicodeScrollDelta(120f,80f)==40f)
+    check("Unicode reverse movement scrolls back", unicodeScrollDelta(80f,120f)==-40f)
+    check("sensitive automatic text/image capture disabled",
+        !autoCaptureClipAllowed(true,false,true) && !autoCaptureClipAllowed(true,true,false) &&
+        !autoCaptureClipAllowed(false,false,false) && autoCaptureClipAllowed(true,false,false))
+    check("image decode bounds honor power of two sample", imageSampleSize(4096,4096,2048,4_194_304L)==2)
+    check("image huge dimensions conservatively sampled", imageSampleSize(100000,100000,2048,4_194_304L)==64)
+    check("invalid image bounds rejected", imageSampleSize(-1,400,2048,4_194_304L)==null)
+    check("WP8.1 selected text first title case",
+        wordFlowSelectionCase("hELLO, wORLD!", "en", false) == "Hello, World!")
+    check("WP8.1 selected text second uppercase",
+        wordFlowSelectionCase("Hello, World!", "en", true) == "HELLO, WORLD!")
+    check("WP8.1 selection case Turkish and contractions",
+        wordFlowSelectionCase("istanbul don’t", "tr", false) == "İstanbul Don’t")
+    check("verified held language selector WP8.0/8.1 families only", listOf(KbUiMode.WP80,KbUiMode.WP81,KbUiMode.WP81U2)
+        .all(Archaeology::heldLanguageSelector) && !Archaeology.heldLanguageSelector(KbUiMode.WP78))
+}
+
 fun main(args: Array<String>) {
     screenshotGradientRegression()
     customLayoutRegression()
     roundTwoRegression()
+    polish23Regression()
+    audit23Regression()
     // Shift state machine
     val s = ShiftState()
     check("shift starts off", s.mode == ShiftMode.OFF)
@@ -1981,7 +2067,7 @@ fun main(args: Array<String>) {
     // Screenshot pattern: volume key, then system hides IME,
     // input still active -> restore.
     val shot = shownGuard()
-    shot.onTransientSignal(TransientSignal.VOLUME_KEY, 10_000)
+    shot.onTransientSignal(TransientSignal.SCREENSHOT_KEY, 10_000)
     check("screenshot hide restores",
         shot.onHidden(10_300) == RestoreDecision.RESTORE &&
         shot.decide(11_000) == RestoreDecision.RESTORE)
@@ -1990,16 +2076,19 @@ fun main(args: Array<String>) {
     check("hide before signal waits",
         late.onHidden(20_000) == RestoreDecision.NO_SIGNAL)
     late.onTransientSignal(TransientSignal.MEDIA_IMAGE, 20_900)
-    check("late screenshot signal restores",
-        late.decide(21_200) == RestoreDecision.RESTORE)
+    check("late arbitrary media signal cannot restore",
+        late.decide(21_200) == RestoreDecision.NO_SIGNAL)
+    late.onTransientSignal(TransientSignal.SCREENSHOT_CALLBACK,21_300)
+    check("late positive screenshot callback may restore active editor",
+        late.decide(21_400) == RestoreDecision.RESTORE)
     // Clipboard screenshot image: chip path, same restore, and the
     // chip state itself never decides a hide.
     val clipShot = shownGuard()
     val shotChip = ClipChipState()
     shotChip.onCopyImage("content://x/1", "image/png", 30_000)
     clipShot.onTransientSignal(TransientSignal.CLIP_IMAGE, 30_000)
-    check("clipboard screenshot restores, chip visible no-hide",
-        clipShot.onHidden(30_200) == RestoreDecision.RESTORE &&
+    check("clipboard image alone cannot restore, existing chip retained",
+        clipShot.onHidden(30_200) == RestoreDecision.NO_SIGNAL &&
         shotChip.visible(30_200, true, true, false))
     // Back key = intentional dismiss, never restored even with signal.
     val back = shownGuard()
@@ -2032,7 +2121,7 @@ fun main(args: Array<String>) {
         staleHide.decide(90_200 + 8_001) == RestoreDecision.NO_STALE)
     // Attempts capped at 2, reset on shown.
     val capped = shownGuard()
-    capped.onTransientSignal(TransientSignal.VOLUME_KEY, 100_000)
+    capped.onTransientSignal(TransientSignal.SCREENSHOT_KEY, 100_000)
     capped.onHidden(100_200)
     capped.noteAttempt()
     check("second attempt allowed",
@@ -2052,8 +2141,8 @@ fun main(args: Array<String>) {
     // Config-change signal (rotation/screenshot density change).
     val cfg = shownGuard()
     cfg.onTransientSignal(TransientSignal.CONFIG_CHANGE, 120_000)
-    check("config change hide restores",
-        cfg.onHidden(120_400) == RestoreDecision.RESTORE)
+    check("config change alone does not restore",
+        cfg.onHidden(120_400) == RestoreDecision.NO_SIGNAL)
     // Panel preservation across transient hide.
     check("emoji panel preserved", preservedPanelName("EMOJI") == "EMOJI")
     check("clipboard panel preserved",
@@ -2072,8 +2161,8 @@ fun main(args: Array<String>) {
     val marked = shownGuard()
     marked.onTransientSignal(TransientSignal.SCREENSHOT_CALLBACK, 130_000)
     marked.onInputFinished() // system finish cycle
-    check("screenshot-marked hide restores despite finish cycle",
-        marked.onHidden(130_300) == RestoreDecision.RESTORE)
+    check("genuine finish invalidates even screenshot-marked restoration",
+        marked.onHidden(130_300) == RestoreDecision.NO_INPUT_INACTIVE)
     val markedBack = shownGuard()
     markedBack.onTransientSignal(TransientSignal.SCREENSHOT_CALLBACK, 140_000)
     markedBack.onIntentionalDismiss()
@@ -2082,8 +2171,8 @@ fun main(args: Array<String>) {
     val restartSame = shownGuard()
     restartSame.onHidden(150_000) // finish(false)+hidden, no signal
     restartSame.onInputStarted()   // same editor restarts (caller-verified)
-    check("same-editor restart restores without signal",
-        restartSame.decideOnRestart(152_000) == RestoreDecision.RESTORE)
+    check("same-editor restart without positive screenshot does not restore",
+        restartSame.decideOnRestart(152_000) == RestoreDecision.NO_SIGNAL)
     val restartBack = shownGuard()
     restartBack.onIntentionalDismiss()
     restartBack.onHidden(160_000)
@@ -2117,8 +2206,8 @@ fun main(args: Array<String>) {
         TransientSignal.WINDOW_FOCUS_LOSS, 200_000)
     shotAfterFocus.onHidden(200_200)
     shotAfterFocus.onTransientSignal(TransientSignal.MEDIA_IMAGE, 200_800)
-    check("screenshot media mark after focus loss restores",
-        shotAfterFocus.decide(201_000) == RestoreDecision.RESTORE)
+    check("unrelated media after focus loss does not restore",
+        shotAfterFocus.decide(201_000) == RestoreDecision.NO_SIGNAL)
 
     // Edge auto-repeat (1.1.6 cursor-close root cause: finger
     // exits top y=-255..-321, system hides IME). Keyboard
@@ -2166,8 +2255,8 @@ fun main(args: Array<String>) {
     val exitTop = shownGuard()
     exitTop.onTransientSignal(TransientSignal.NUB_EXIT, 210_542)
     check("nub exit-top hide restores",
-        exitTop.onHidden(210_702) == RestoreDecision.RESTORE &&
-        exitTop.decide(211_400) == RestoreDecision.RESTORE)
+        exitTop.onHidden(210_702) == RestoreDecision.NO_SIGNAL &&
+        exitTop.decide(211_400) == RestoreDecision.NO_SIGNAL)
     // But back/chevron after exit still intentional-blocked.
     val exitBack = shownGuard()
     exitBack.onTransientSignal(TransientSignal.NUB_EXIT, 220_000)
@@ -2832,7 +2921,7 @@ fun main(args: Array<String>) {
     val guard1 = ImeVisibilityGuard()
     guard1.onShown(); guard1.onInputStarted()
     guard1.onTransientSignal(TransientSignal.CURSOR_DRAG, 1000)
-    check("cursor drag hide restores", guard1.onHidden(1100) == RestoreDecision.RESTORE)
+    check("cursor drag alone does not force keyboard visible", guard1.onHidden(1100) == RestoreDecision.NO_SIGNAL)
     val guard2 = ImeVisibilityGuard()
     guard2.onShown(); guard2.onInputStarted(); guard2.onIntentionalDismiss()
     guard2.onTransientSignal(TransientSignal.CURSOR_DRAG, 1000)

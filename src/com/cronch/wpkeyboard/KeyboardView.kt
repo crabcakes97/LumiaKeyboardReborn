@@ -149,12 +149,17 @@ class KeyboardView(ctx: Context) : View(ctx) {
         }
     var archaeologyComma: Boolean = false
         set(v) { field = v; requestLayout(); invalidate() }
+    var enabledLanguageChoices: List<KbLanguage> = listOf(KbLanguage.EN)
     var multipleLanguages: Boolean = false
         set(v) { field = v; requestLayout(); invalidate() }
     var nextTapHints: Set<Char> = emptySet()
     private val archaeologyActive get() = Archaeology.active(uiMode, style)
     private val effectiveNumberRow get() = numberRowEnabled && !archaeologyActive
     var spacebarMode: SpacebarMode = SpacebarMode.CURSOR
+    var toolbarEmojiVisible: Boolean = true
+        set(v) { if (field != v) { pressedToolbar = null; toolbarMenuOpen = false; field = v; invalidate() } }
+    var bottomEmojiKey: BottomEmojiKey = BottomEmojiKey.EMOJI
+        set(v) { if (field != v) { cancelLayoutGesture(); field = v; requestLayout(); invalidate() } }
     var toolbarStyle: ToolbarStyle = ToolbarStyle.AUTO
         set(v) { field = v; toolbarMenuOpen = false; invalidate() }
     var metroAnim: Boolean = true
@@ -183,6 +188,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var unicodeCat: Int = 0
     private var unicodeScroll: Float = 0f
     private var unicodeDownY: Float = 0f
+    private var unicodeLastY: Float = 0f
     private var unicodeMoved: Boolean = false
     val circlesMode: Boolean
         get() = circlesToolbar(toolbarStyle, uiMode)
@@ -309,7 +315,11 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var stripDownEntry: String? = null
     /** Emoji slot(s) at the strip end, e.g. crunch -> chicken. */
     var emojiSuggestions: List<String> = emptyList()
-        set(v) { field = v; invalidate() }
+        set(v) {
+            field = v.filter(::supportsEmoji)
+            stripWidthsKey = emptyList()
+            invalidate()
+        }
     var revertWord: String? = null
         set(v) { field = v; invalidate() }
     var clipboardEntries: List<ClipEntry> = emptyList()
@@ -329,7 +339,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var clipLastDrawLogMs = 0L
     var recentEmojis: List<String> = emptyList()
         set(v) {
-            field = v; emojiCache.clear(); emojiSectionsCache = null
+            if (field == v) return
+            field = v
+            // Only Favorites changed. Keep the large per-font RGI filters.
+            emojiCache.remove(0); emojiSectionsCache = null; emojiModelCache = null
             invalidate()
         }
 
@@ -381,11 +394,6 @@ class KeyboardView(ctx: Context) : View(ctx) {
     var rowHeightPcts: Map<String, Int> = emptyMap()
         set(v) { field = v; requestLayout(); invalidate() }
     /** Adjust preview: tap a key to select it instead of typing. */
-    /** Settings preview: scale uniformly to fit container + height cap. */
-    var autoScaleToContainer: Boolean = false
-        set(v) { field = v; requestLayout(); invalidate() }
-    var previewMaxHeightDp: Int = 320
-    private var previewScaleFactor: Float = 1f
     var editorMode: Boolean = false
         set(v) { field = v; invalidate() }
     var selectedKeyCode: String? = null
@@ -522,6 +530,9 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var keyRects: List<KeyRect> = emptyList()
     private var contentX = 0f
     private var contentW = 0f
+    // Candidate / toolbar surface is distinct from compact W10M key grid.
+    private var stripX = 0f
+    private var stripW = 0f
     private var stripHeight = 0f
     private var nubCx = 0f
     private var nubCy = 0f
@@ -543,6 +554,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var longPressFired = false
     private var alternates: List<String> = emptyList()
     private var alternateSel = 0
+    private var languageMenuOptions: List<KbLanguage> = emptyList()
     private var altPopupLeft = 0f
     private var altSegW = 1f
 
@@ -676,7 +688,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         handler.removeCallbacks(longPressRunnable)
         handler.removeCallbacks(stripLongRunnable)
         pressed = null; pressedToolbar = null; pressedPanelBtn = null
-        alternates = emptyList(); stripDownEntry = null; stripLongAction = null
+        alternates = emptyList(); languageMenuOptions = emptyList(); stripDownEntry = null; stripLongAction = null
         resetSwipe()
         spaceCandidate = false; spaceMoveActive = false; spaceHeld = false
         stopEdgeRepeat("layout-change")
@@ -738,6 +750,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var panelDownSection = -1
     private var panelDownIndex = -1
     private var emojiSectionsCache: List<Pair<String, List<String>>>? = null
+    private var emojiModelCache: EmojiScrollModel? = null
     private var stripVelocity = 0f
     private var stripLastMoveX = 0f
     private var stripLastMoveMs = 0L
@@ -870,6 +883,18 @@ class KeyboardView(ctx: Context) : View(ctx) {
         textAlign = Paint.Align.CENTER
         typeface = lightTypeface
     }
+    // A single dedicated Android system-font paint is shared by glyph
+    // probing and drawing. The main textPaint changes with styles/headers.
+    private val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.DEFAULT
+        textAlign = Paint.Align.CENTER
+    }
+    private val supportedEmojiCache = HashMap<String, Boolean>()
+    private fun supportsEmoji(glyph: String): Boolean = supportedEmojiCache.getOrPut(glyph) {
+        EmojiData.canShow(glyph, Build.VERSION.SDK_INT) {
+            Build.VERSION.SDK_INT >= 23 && emojiPaint.hasGlyph(it)
+        }
+    }
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     private val isPanel get() = page == Page.EMOJI || page == Page.CLIPBOARD || page == Page.EDIT || page == Page.VOICE || page == Page.UNICODE || page == Page.TRANSLATE
@@ -878,13 +903,15 @@ class KeyboardView(ctx: Context) : View(ctx) {
         if (uiMode == KbUiMode.PC) return Layouts.pcRows(language)
         if (archaeologyActive) {
             val base = Archaeology.alpha(language, uiMode, multipleLanguages, emailField, archaeologyComma)
-            return if (language == KbLanguage.EN) customLetters?.apply(base) ?: base else base
+            val custom = if (language == KbLanguage.EN) customLetters?.apply(base) ?: base else base
+            return replaceBottomEmojiKey(custom, bottomEmojiKey, language.keyLabel)
         }
         // WP7 era: emoticon key on bottom row (non-flat layout),
         // no ENG slot, no mic. Other modes keep WP flat replica.
         val flat = isWpReplica() && !isWp7Era(uiMode)
         val nativeBase = Layouts.alphaFor(language, flat, emailField)
-        val base = if (language == KbLanguage.EN) customLetters?.apply(nativeBase) ?: nativeBase else nativeBase
+        val custom = if (language == KbLanguage.EN) customLetters?.apply(nativeBase) ?: nativeBase else nativeBase
+        val base = replaceBottomEmojiKey(custom, bottomEmojiKey, language.keyLabel)
         return if (effectiveNumberRow)
             listOf(Layouts.numberRowFor(language)) + base else base
     }
@@ -965,33 +992,9 @@ class KeyboardView(ctx: Context) : View(ctx) {
         } else rows.indices.sumOf { rowHeight(it).toDouble() }.toFloat()
         val naturalH = stripHeight + keysH + dp(6f) +
             dp(adjBottomDp.toFloat())
-        if (autoScaleToContainer && w > 0) {
-            // Fit container width (400dp design) + height cap,
-            // aspect preserved. Transform scales keys/labels/nub
-            // together; Android inverse-maps touches, so Keys
-            // editor tap-to-select stays exact under the scale.
-            previewScaleFactor = previewScale(w.toFloat(), naturalH,
-                dp(400f), dp(previewMaxHeightDp.toFloat()))
-            setMeasuredDimension(w, (naturalH * previewScaleFactor).toInt())
-        } else {
-            previewScaleFactor = 1f
-            setMeasuredDimension(w, naturalH.toInt())
-        }
-        applyPreviewTransform()
-    }
-
-    private fun applyPreviewTransform() {
-        if (!autoScaleToContainer) {
-            scaleX = 1f; scaleY = 1f; translationX = 0f; return
-        }
-        pivotX = 0f; pivotY = 0f
-        scaleX = previewScaleFactor; scaleY = previewScaleFactor
-        translationX = (width - width * previewScaleFactor) / 2f
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        applyPreviewTransform()
+        // Keep natural local coordinates for both drawing and touch routing.
+        // Settings wraps this view in a uniformly scaled KeyboardPreviewHost.
+        setMeasuredDimension(w, kotlin.math.ceil(naturalH).toInt())
     }
 
     private var layoutCacheKey: String = ""
@@ -1004,7 +1007,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
             "$archaeologyActive|$archaeologyComma|$multipleLanguages|" +
             "$adjHeightPct|$adjGapDp|$adjGapExact|$w10ReferenceSize|$adjBottomDp|$adjStripDp|${landscapeProfile()}|" +
             "$adjSpaceWide|$nubSide|$stripHeight|" +
-            "${keyOverrides.hashCode()}|${rowHeightPcts.hashCode()}|${customLetters?.encoded}"
+            "${keyOverrides.hashCode()}|${rowHeightPcts.hashCode()}|${customLetters?.encoded}|$bottomEmojiKey"
         if (sig == layoutCacheKey && keyRects.isNotEmpty()) return
         layoutCacheKey = sig
         val (cw0, ox0) = oneHandGeometry(width.toFloat(), oneHand)
@@ -1014,6 +1017,9 @@ class KeyboardView(ctx: Context) : View(ctx) {
         val (gridW,gridX) = if (w10ReferenceActive)
             Archaeology.w10GridGeometry(cw0, ox0, w10ReferenceSize) else cw0 to ox0
         contentW = gridW - margin * 2; contentX = gridX + margin
+        val strip = Archaeology.stripGeometry(contentW, contentX, cw0, ox0,
+            w10ReferenceActive && w10ReferenceSize < 2)
+        stripW = strip.first; stripX = strip.second
         val rects = ArrayList<KeyRect>()
         if (isPanel) {
             val rowH = dp(baseRowDp()) * 0.92f
@@ -1126,7 +1132,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     }
 
     private fun isFunc(code: String) = code in setOf(Layouts.SHIFT, Layouts.BACK,
-        Layouts.SYM, Layouts.SYM2, Layouts.ABC, Layouts.EMOJI, Layouts.ENTER,
+        Layouts.SYM, Layouts.SYM2, Layouts.ABC, Layouts.EMOJI, Layouts.BOTTOM_EMOJI_SLOT, Layouts.ENTER,
         Layouts.ENG) || code.startsWith("PC_")
 
     private fun displayLabel(def: KeyDef): String = when (def.code) {
@@ -1180,8 +1186,15 @@ class KeyboardView(ctx: Context) : View(ctx) {
         } else drawKeys(canvas, pal)
         drawSwipeTrail(canvas)
         if (toolbarMenuOpen) drawToolbarMenu(canvas, pal)
-        if (nubShown && (page == Page.ALPHA || page == Page.SYM || page == Page.SYM2))
+        if (nubShown && (page == Page.ALPHA || page == Page.SYM || page == Page.SYM2)) {
+            // Contemporary W10M observation describes dimmed keys and compact arrows.
+            if (nubDragging && isW10Mobile(uiMode)) {
+                paint.color = Color.BLACK; paint.alpha = 52
+                canvas.drawRect(contentX, stripHeight, contentX + contentW, height.toFloat(), paint)
+                paint.alpha = 255
+            }
             drawNub(canvas)
+        }
         drawPopups(canvas, pal)
         if (oneHand != 0) drawOneHandSide(canvas, pal)
     }
@@ -1194,10 +1207,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var toolbarCache: List<Pair<String, RectF>> = emptyList()
     private var toolbarCacheKey: String = ""
     private fun toolbarButtons(): List<Pair<String, RectF>> {
-        // Cached (1.1.11): RectF/list allocation ran every draw
-        // and touch. Geometry inputs key the cache.
-        val key = "$contentX|$contentW|$stripHeight|$adjShowToolbar|" +
-            "$circlesMode|$uiMode|$style|$density"
+        val key = "$stripX|$stripW|$stripHeight|$adjShowToolbar|" +
+            "$circlesMode|$uiMode|$style|$density|$toolbarEmojiVisible"
         if (key == toolbarCacheKey) return toolbarCache
         val buttons = computeToolbarButtons()
         toolbarCache = buttons; toolbarCacheKey = key
@@ -1205,91 +1216,40 @@ class KeyboardView(ctx: Context) : View(ctx) {
     }
 
     private fun computeToolbarButtons(): List<Pair<String, RectF>> {
-        if (!adjShowToolbar) return emptyList()
-        if (circlesMode) {
-            // 8.1 app-bar circles: mic left (era permitting),
-            // copy/paste/emoji/clipboard/edit + ... at right.
-            val bw = dp(36f)
-            val right = listOf(TB_COPY, TB_PASTE, TB_EMOJI,
-                TB_CLIPBOARD, TB_EDIT, TB_ELLIPSIS)
-            val startX = contentX + contentW - bw * right.size
-            val mic = if (micInStrip(uiMode))
-                listOf(TB_VOICE to RectF(contentX, 0f,
-                    contentX + bw, stripHeight)) else emptyList()
-            return mic + right.mapIndexed { i, a ->
-                a to RectF(startX + i * bw, 0f,
-                    startX + (i + 1) * bw, stripHeight)
-            }
+        if (!adjShowToolbar || stripW <= 0f) return emptyList()
+        val kind = when {
+            circlesMode -> ToolbarStripKind.CIRCLES
+            isWpReplica() -> ToolbarStripKind.FLAT
+            else -> ToolbarStripKind.MODERN
         }
-        return if (isWpReplica()) {
-            // WP-clean strip: small thin line icons tucked at the
-            // right edge. No boxes, no chips. Paste lives in the
-            // clipboard and edit panels.
-            // Mic at the left like the stock pics; emoji, clipboard,
-            // and edit tucked at the right edge.
-            val bw = dp(32f)
-            val right = listOf(TB_EMOJI, TB_CLIPBOARD, TB_EDIT)
-            val startX = contentX + contentW - bw * right.size
-            (if (micInStrip(uiMode))
-                listOf(TB_VOICE to RectF(contentX, 0f,
-                    contentX + bw, stripHeight)) else emptyList()) +
-                right.mapIndexed { i, a ->
-                    a to RectF(startX + i * bw, 0f,
-                        startX + (i + 1) * bw, stripHeight)
-                }
-        } else {
-            // Modern pill toolbar: mic in accent circle left,
-            // suggestions center, emoji/clipboard/edit/ellipsis
-            // right at even 40dp targets. Paste/copy/cut live
-            // in the ellipsis menu.
-            val bw = dp(40f)
-            val layout = modernToolbarLayout(
-                (contentW / density).toInt())
-            val rightAll = listOf(TB_EMOJI, TB_CLIPBOARD,
-                TB_EDIT, TB_ELLIPSIS)
-            val right = when (layout.rightIcons) {
-                4 -> rightAll
-                3 -> listOf(TB_EMOJI, TB_CLIPBOARD, TB_ELLIPSIS)
-                else -> listOf(TB_EMOJI, TB_ELLIPSIS)
-            }
-            val startX = contentX + contentW - bw * right.size
-            (if (micInStrip(uiMode))
-                listOf(TB_VOICE to RectF(contentX, 0f,
-                    contentX + bw, stripHeight)) else emptyList()) +
-                right.mapIndexed { i, a ->
-                    a to RectF(startX + i * bw, 0f,
-                        startX + (i + 1) * bw, stripHeight)
-                }
+        // Flat previously had no overflow. When hiding Emoji, preserve explicit
+        // access from the menu even in a field without an ALPHA Emoji slot.
+        val layout = toolbarStripLayout(stripW / density, kind, micInStrip(uiMode),
+            toolbarEmojiVisible, flatNeedsOverflow = !toolbarEmojiVisible)
+        val bw = dp(layout.buttonDp)
+        val startX = stripX + stripW - bw * layout.right.size
+        val mic = if (layout.mic) listOf(TB_VOICE to RectF(stripX, 0f,
+            stripX + bw, stripHeight)) else emptyList()
+        return mic + layout.right.mapIndexed { i, action ->
+            action to RectF(startX + i * bw, 0f, startX + (i + 1) * bw, stripHeight)
         }
     }
 
     private fun suggestionArea(): RectF {
-        if (!adjShowToolbar)
-            return RectF(contentX + dp(2f), 0f, contentX + contentW, stripHeight)
-        if (circlesMode) {
-            val left = if (micInStrip(uiMode)) dp(38f) else dp(2f)
-            return RectF(contentX + left, 0f,
-                contentX + contentW - dp(36f) * 6 - dp(2f), stripHeight)
-        }
-        return if (isWpReplica())
-            RectF(contentX + if (micInStrip(uiMode)) dp(34f) else dp(2f),
-                0f, contentX + contentW - dp(32f) * 3 - dp(2f),
-                stripHeight)
-        else {
-            val layout = modernToolbarLayout(
-                (contentW / density).toInt())
-            RectF(contentX + if (micInStrip(uiMode)) dp(42f)
-                    else dp(2f), 0f,
-                contentX + contentW - dp(40f) * layout.rightIcons -
-                    dp(2f), stripHeight)
-        }
+        val buttons = toolbarButtons()
+        val left = buttons.firstOrNull { it.first == TB_VOICE }?.second?.right ?: stripX
+        val right = buttons.firstOrNull { it.first != TB_VOICE }?.second?.left
+            ?: (stripX + stripW)
+        val margin = minOf(dp(2f), ((right - left) / 2f).coerceAtLeast(0f))
+        val end = if (buttons.isEmpty()) right else right - margin
+        return RectF(left + margin, 0f, maxOf(left + margin, end), stripHeight)
     }
 
     // Firmware asset bucket names establish that the original used display-specific
     // resources. This is our own responsive approximation, not those resources.
     private fun classicStripMetrics(): Archaeology.ClassicStripMetrics? =
         if (archaeologyActive && Archaeology.firmwareReference(uiMode) != null)
-            Archaeology.classicStripMetrics(uiMode, contentW / density) else null
+            Archaeology.classicStripMetrics(uiMode, stripW / density) else null
 
     /** Keep matching emoji near the front of the visible strip. */
     private fun stripEntries(): List<String> {
@@ -1312,9 +1272,12 @@ class KeyboardView(ctx: Context) : View(ctx) {
             return stripWidthsCache
         textPaint.textSize = dp(metrics?.textDp ?: 16f)
         textPaint.typeface = Typeface.SANS_SERIF
+        emojiPaint.textSize = dp(((metrics?.textDp ?: 16f) / 16f) * 20f)
         val widths = entries.mapIndexed { index, word ->
             val minCell = dp(metrics?.minCellDp ?: 58f)
-            val natural = max(minCell, textPaint.measureText(word) + dp(metrics?.paddingDp ?: 30f))
+            val measured = if (word in emojiSuggestions && word !in suggestions)
+                emojiPaint.measureText(word) else textPaint.measureText(word)
+            val natural = max(minCell, measured + dp(metrics?.paddingDp ?: 30f))
             if (index == 0 && entries.getOrNull(1)?.let { it in emojiSuggestions } == true)
                 natural.coerceAtMost(max(minCell, areaWidth - minCell)) else natural
         }
@@ -1340,11 +1303,11 @@ class KeyboardView(ctx: Context) : View(ctx) {
 
     private fun drawStrip(canvas: Canvas, pal: Palette) {
         paint.color = pal.strip
-        canvas.drawRect(contentX, 0f, contentX + contentW, stripHeight, paint)
+        canvas.drawRect(stripX, 0f, stripX + stripW, stripHeight, paint)
         if (style != KbStyle.WP && !circlesMode) {
             // Floating pill container matching the Modern card.
-            val pill = RectF(contentX + dp(6f), dp(4f),
-                contentX + contentW - dp(6f), stripHeight - dp(4f))
+            val pill = RectF(stripX + dp(6f), dp(4f),
+                stripX + stripW - dp(6f), stripHeight - dp(4f))
             paint.color = pal.func
             drawRoundRectCompat(canvas, pill, pill.height() / 2,
                 pill.height() / 2, paint)
@@ -1355,8 +1318,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 pill.height() / 2, strokePaint)
         } else {
             paint.color = pal.divider
-            canvas.drawRect(contentX, stripHeight - dp(1f),
-                contentX + contentW, stripHeight, paint)
+            canvas.drawRect(stripX, stripHeight - dp(1f),
+                stripX + stripW, stripHeight, paint)
         }
         for ((action, rect) in toolbarButtons()) {
             if (pressedToolbar == action && !isWpReplica()) {
@@ -1377,22 +1340,24 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 else -> pal.text
             }
             val cx = rect.centerX(); val cy = rect.centerY()
-            val ir = if (circlesMode) dp(8f)
-                else if (isWpReplica()) dp(8.5f) else dp(11f)
+            val half = minOf(rect.width(), rect.height()) / 2f
+            val ir = minOf(if (circlesMode) dp(8f)
+                else if (isWpReplica()) dp(8.5f) else dp(11f), half * 0.68f)
+            val micRadius = minOf(dp(15f), half * 0.88f)
             if (style != KbStyle.WP && !circlesMode &&
                 action == TB_VOICE) {
                 // Mic in accent circle, gradient when enabled.
                 if (gradientAccent) {
                     val grad = android.graphics.LinearGradient(
-                        cx - dp(15f), cy, cx + dp(15f), cy,
+                        cx - micRadius, cy, cx + micRadius, cy,
                         gradientPair.first, gradientPair.second,
                         android.graphics.Shader.TileMode.CLAMP)
                     paint.shader = grad
-                    canvas.drawCircle(cx, cy, dp(15f), paint)
+                    canvas.drawCircle(cx, cy, micRadius, paint)
                     paint.shader = null
                 } else {
                     paint.color = effectiveAccent()
-                    canvas.drawCircle(cx, cy, dp(15f), paint)
+                    canvas.drawCircle(cx, cy, micRadius, paint)
                 }
             }
             if (circlesMode) {
@@ -1402,7 +1367,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     effectiveAccent() else color
                 strokePaint.strokeWidth = dp(1.4f)
                 strokePaint.style = Paint.Style.STROKE
-                canvas.drawCircle(cx, cy, dp(13.5f), strokePaint)
+                canvas.drawCircle(cx, cy, minOf(dp(13.5f), half * 0.88f), strokePaint)
             }
             drawToolbarIcon(canvas, action, cx, cy, ir, color)
         }
@@ -1498,7 +1463,16 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         ex + w - dp(4f), stripHeight - dp(2f), paint)
                     paint.shader = null
                 }
-                canvas.drawText(ellipsize(word, w - dp(10f)), ex + w / 2, cy, textPaint)
+                if (isEmoji) {
+                    emojiPaint.textSize = dp(((metrics?.textDp ?: 16f) / 16f) * 20f)
+                    emojiPaint.color = textPaint.color
+                    val maxGlyphWidth = (w - dp(10f)).coerceAtLeast(1f)
+                    val measured = emojiPaint.measureText(word)
+                    if (measured > maxGlyphWidth)
+                        emojiPaint.textSize *= maxGlyphWidth / measured
+                    val emojiCy = stripHeight / 2 - (emojiPaint.descent() + emojiPaint.ascent()) / 2
+                    canvas.drawText(word, ex + w / 2, emojiCy, emojiPaint)
+                } else canvas.drawText(ellipsize(word, w - dp(10f)), ex + w / 2, cy, textPaint)
                 if (i > 0 && !isWpReplica()) {
                     paint.color = pal.divider
                     canvas.drawRect(ex, dp(9f), ex + dp(1f),
@@ -1645,9 +1619,13 @@ class KeyboardView(ctx: Context) : View(ctx) {
             (if (translateEnabled) listOf(TB_TRANSLATE to "Translate")
              else emptyList())
 
-    private fun toolbarMenuRect(): RectF = RectF(contentX,
-        stripHeight, contentX + contentW,
-        stripHeight + dp(if (toolbarMenuItems.size > 10) 162f else 108f))
+    private fun toolbarMenuRect(): RectF {
+        val naturalBottom = stripHeight + dp(if (toolbarMenuItems.size > 10) 162f else 108f)
+        val bottom = if (w10ReferenceActive)
+            minOf(naturalBottom, (height - dp(adjBottomDp.toFloat())).coerceAtLeast(stripHeight))
+            else naturalBottom
+        return RectF(stripX, stripHeight, stripX + stripW, bottom)
+    }
 
     private fun toolbarMenuCell(i: Int): RectF {
         val r = toolbarMenuRect()
@@ -1670,14 +1648,19 @@ class KeyboardView(ctx: Context) : View(ctx) {
             val enabled = toolbarActionEnabled(action, pasteAvailable,
                 hasSelection, passwordField, voiceEnabled)
             val color = if (enabled) pal.text else pal.sub
-            val cx = cell.centerX(); val cy = cell.top + dp(24f)
+            val cx = cell.centerX()
+            val cy = cell.top + if (w10ReferenceActive) minOf(dp(24f), cell.height() * 0.43f) else dp(24f)
+            val radius = if (w10ReferenceActive) minOf(dp(15f), cell.height() * 0.28f, cell.width() * 0.40f) else dp(15f)
             strokePaint.color = color; strokePaint.strokeWidth = dp(1.4f)
             strokePaint.style = Paint.Style.STROKE
-            canvas.drawCircle(cx, cy, dp(15f), strokePaint)
-            drawToolbarIcon(canvas, action, cx, cy, dp(8.5f), color)
-            textPaint.color = color; textPaint.textSize = dp(11f)
+            canvas.drawCircle(cx, cy, radius, strokePaint)
+            drawToolbarIcon(canvas, action, cx, cy, minOf(dp(8.5f), radius * 0.60f), color)
+            textPaint.color = color
+            textPaint.textSize = if (w10ReferenceActive) minOf(dp(11f), cell.height() * 0.23f) else dp(11f)
             textPaint.typeface = Typeface.SANS_SERIF
-            canvas.drawText(label, cx, cell.bottom - dp(7f), textPaint)
+            val shownLabel = if (w10ReferenceActive) ellipsize(label, cell.width() - dp(3f)) else label
+            canvas.drawText(shownLabel, cx, cell.bottom - if (w10ReferenceActive)
+                minOf(dp(7f), cell.height() * 0.13f) else dp(7f), textPaint)
         }
         textPaint.typeface = lightTypeface
     }
@@ -1799,11 +1782,31 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 (spaceCursorMode && def.code == Layouts.SPACE)) Color.WHITE
                 else if (shiftOnce) effectiveAccent() else pal.text
             when (def.code) {
-                Layouts.SHIFT -> drawShiftIcon(canvas, kr.rect, fg)
-                Layouts.BACK -> drawBackspaceIcon(canvas, kr.rect, fg)
-                Layouts.EMOJI -> drawSmileyIcon(canvas, kr.rect.centerX(),
-                    kr.rect.centerY(), dp(12f), fg)
-                Layouts.ENTER -> drawEnterIcon(canvas, kr.rect, fg)
+                Layouts.SHIFT -> drawFittedW10Icon(canvas, kr.rect, 20f, 28f) { drawShiftIcon(canvas, kr.rect, fg) }
+                Layouts.BACK -> drawFittedW10Icon(canvas, kr.rect, 32f, 24f) { drawBackspaceIcon(canvas, kr.rect, fg) }
+                Layouts.EMOJI -> drawFittedW10Icon(canvas, kr.rect, 28f, 28f, scaleWithSize = false) { drawSmileyIcon(canvas, kr.rect.centerX(),
+                    kr.rect.centerY(), dp(12f), fg) }
+                Layouts.ENTER -> drawFittedW10Icon(canvas, kr.rect, 31f, 33f) { drawEnterIcon(canvas, kr.rect, fg) }
+                Layouts.BOTTOM_EMOJI_SLOT -> {
+                    val r = minOf(dp(12f) * adjLabelPct / 100f *
+                        (keyOverrides[def.code]?.labelPct ?: 100) / 100f,
+                        minOf(kr.rect.width(), kr.rect.height()) * 0.36f)
+                    val cx = kr.rect.centerX(); val cy = kr.rect.centerY()
+                    when (bottomEmojiKey) {
+                        BottomEmojiKey.CLIPBOARD -> drawToolbarIcon(canvas, TB_CLIPBOARD, cx, cy, r, fg)
+                        BottomEmojiKey.EDIT -> drawToolbarIcon(canvas, TB_EDIT, cx, cy, r, fg)
+                        BottomEmojiKey.EMOJI -> drawSmileyIcon(canvas, cx, cy, r, fg)
+                        else -> {
+                            textPaint.color = fg
+                            textPaint.textSize = minOf(dp(Adjust.scaledLabelDp(
+                                if (bottomEmojiKey == BottomEmojiKey.LANGUAGE) 13f else 20f, adjLabelPct))
+                                * (keyOverrides[def.code]?.labelPct ?: 100) / 100f,
+                                kr.rect.height() * 0.65f)
+                            val label = ellipsize(def.label, kr.rect.width() - dp(4f))
+                            canvas.drawText(label, cx, cy - (textPaint.descent() + textPaint.ascent()) / 2, textPaint)
+                        }
+                    }
+                }
                 else -> {
                     textPaint.color = fg
                     textPaint.textSize = dp(Adjust.scaledLabelDp(when {
@@ -1815,6 +1818,16 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         else -> 19f
                     }, adjLabelPct)) *
                         (keyOverrides[def.code]?.labelPct ?: 100) / 100f
+                    if (w10ReferenceActive) {
+                        textPaint.textSize *= Archaeology.w10KeyScale(true, w10ReferenceSize)
+                        val labelWidth = textPaint.measureText(displayLabel(def))
+                        val textH = textPaint.descent() - textPaint.ascent()
+                        // Label slider and per-key override still apply. In a very
+                        // narrow/one-hand face fit safely instead of painting outside it.
+                        val fit = Archaeology.w10LabelFit(labelWidth, textH,
+                            kr.rect.width(), kr.rect.height(), dp(1f))
+                        textPaint.textSize *= fit
+                    }
                     val cy = kr.rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
                     // Language name ellipsizes to the key (one-hand
                     // narrow spacebar) instead of overflowing.
@@ -1825,20 +1838,48 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     // Small = mark only when no language name is
                     // drawn (1.1.7: they collided at center).
                     if (def.code == Layouts.SPACE &&
-                        spaceMarkVisible(spaceLangLabel, spaceCursorMode,
+                        spaceMarkVisible(label, spaceCursorMode,
                             isWpReplica() && (!archaeologyActive || isW10Mobile(uiMode)))) {
-                        // Small = mark at spacebar center, like the pics.
                         paint.color = pal.sub
-                        canvas.drawRect(kr.rect.centerX() - dp(6f),
-                            kr.rect.centerY() - dp(3f), kr.rect.centerX() + dp(6f),
-                            kr.rect.centerY() - dp(1.5f), paint)
-                        canvas.drawRect(kr.rect.centerX() - dp(6f),
-                            kr.rect.centerY() + dp(1.5f), kr.rect.centerX() + dp(6f),
-                            kr.rect.centerY() + dp(3f), paint)
+                        if (w10ReferenceActive) {
+                            // In the 2015 Edge captures the tiny two-stroke
+                            // cue is near the TOP of the otherwise blank face.
+                            val mark = Archaeology.w10SpaceMark(contentW / GRID_UNITS,
+                                kr.rect.width(), kr.rect.height())
+                            val cx = kr.rect.centerX(); val cyMark = kr.rect.top + mark.centerY
+                            for (direction in listOf(-1f, 1f)) {
+                                val yy = cyMark + direction * mark.halfSpacing
+                                canvas.drawRect(cx - mark.width / 2, yy - mark.stroke / 2,
+                                    cx + mark.width / 2, yy + mark.stroke / 2, paint)
+                            }
+                        } else {
+                            canvas.drawRect(kr.rect.centerX() - dp(6f),
+                                kr.rect.centerY() - dp(3f), kr.rect.centerX() + dp(6f),
+                                kr.rect.centerY() - dp(1.5f), paint)
+                            canvas.drawRect(kr.rect.centerX() - dp(6f),
+                                kr.rect.centerY() + dp(1.5f), kr.rect.centerX() + dp(6f),
+                                kr.rect.centerY() + dp(3f), paint)
+                        }
                     }
                 }
             }
         }
+    }
+
+    /** Preserve original vector paths; scale only W10 reference-size icons around
+     * the face center. A narrow custom key never overflows neighboring faces. */
+    private inline fun drawFittedW10Icon(canvas: Canvas, rect: RectF,
+                                         widthDp: Float, heightDp: Float, scaleWithSize: Boolean = true,
+                                         draw: () -> Unit) {
+        if (!w10ReferenceActive) { draw(); return }
+        // Keep the Emoji icon's normal size unless the face itself requires fitting.
+        val scale = Archaeology.keyIconFit(Archaeology.w10KeyScale(scaleWithSize, w10ReferenceSize),
+            rect.width(), rect.height(), dp(widthDp), dp(heightDp), dp(1f))
+        if (scale <= 0f) return
+        canvas.save()
+        canvas.scale(scale, scale, rect.centerX(), rect.centerY())
+        draw()
+        canvas.restore()
     }
 
     private fun drawStyledRect(canvas: Canvas, rect: RectF) {
@@ -1912,7 +1953,22 @@ class KeyboardView(ctx: Context) : View(ctx) {
                       dir: EdgeDir) {
                 val hot = nubArrowDir == dir
                 paint.color = if (hot) palette().text else effectiveAccent()
-                val aa = if (hot) a * 1.5f else a
+                val aa = if (hot && !historicalNub) a * 1.5f else a
+                if (historicalNub) {
+                    // Independent line arrow rendering, not firmware glyph extraction.
+                    strokePaint.color = if (hot) palette().text else effectiveAccent()
+                    strokePaint.alpha = 255
+                    strokePaint.strokeWidth = maxOf(dp(1f), aa * 0.20f)
+                    strokePaint.style = Paint.Style.STROKE
+                    val tipX = cx + dx * aa; val tipY = cy + dy * aa
+                    canvas.drawLine(cx - dx * aa, cy - dy * aa, tipX, tipY, strokePaint)
+                    canvas.drawPath(Path().apply {
+                        moveTo(cx - dy * aa * 0.62f, cy + dx * aa * 0.62f)
+                        lineTo(tipX, tipY)
+                        lineTo(cx + dy * aa * 0.62f, cy - dx * aa * 0.62f)
+                    }, strokePaint)
+                    return
+                }
                 val path = Path().apply {
                     moveTo(cx + dx * aa, cy + dy * aa)
                     lineTo(cx - dy * aa * 0.7f - dx * aa * 0.4f,
@@ -1941,8 +1997,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
 
     private fun drawOneHandSide(canvas: Canvas, pal: Palette) {
         val side = if (oneHand == 1)
-            RectF(contentX + contentW, stripHeight, width.toFloat(), height.toFloat())
-        else RectF(0f, stripHeight, contentX, height.toFloat())
+            RectF(stripX + stripW, stripHeight, width.toFloat(), height.toFloat())
+        else RectF(0f, stripHeight, stripX, height.toFloat())
         paint.color = pal.strip
         canvas.drawRect(side, paint)
         val cx = side.centerX(); val cy = side.centerY()
@@ -1972,7 +2028,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
             canvas.drawText(displayLabel(p.def), left + pw / 2, cy, textPaint)
         }
         if (alternates.isNotEmpty() && p != null) {
-            val segW = dp(44f); val pw = segW * alternates.size; val ph = dp(54f)
+            val segW = if (languageMenuOptions.isNotEmpty())
+                min(dp(44f), (contentW - dp(4f)).coerceAtLeast(1f) / alternates.size)
+                else dp(44f)
+            val pw = segW * alternates.size; val ph = dp(54f)
             var left = p.rect.centerX() - pw / 2
             left = min(max(left, contentX + dp(2f)),
                 max(contentX + dp(2f), contentX + contentW - pw - dp(2f)))
@@ -1981,7 +2040,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
             paint.color = if (isWpReplica() || theme == KbTheme.LIGHT)
                 0xFFF2F2F2.toInt() else pal.key
             canvas.drawRect(left, top, left + pw, top + ph, paint)
-            textPaint.textSize = dp(22f)
+            textPaint.textSize = if (languageMenuOptions.isNotEmpty())
+                min(dp(13f), segW * 0.35f) else dp(22f)
             alternates.forEachIndexed { i, alt ->
                 if (i == alternateSel) {
                     paint.color = effectiveAccent()
@@ -2009,8 +2069,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         val raw = if (cat == 0) recentEmojis else EmojiData.categories[cat - 1].emojis
         // ASCII emoticons are plain text; glyph filter would drop them.
         val filtered = if (cat > 0 && EmojiData.isAsciiCategory(cat - 1)) raw
-            else if (Build.VERSION.SDK_INT >= 23) raw.filter { textPaint.hasGlyph(it) }
-            else raw // no hasGlyph before Android 6; font decides
+            else raw.filter(::supportsEmoji)
         emojiCache[cat] = filtered
         return filtered
     }
@@ -2029,13 +2088,17 @@ class KeyboardView(ctx: Context) : View(ctx) {
         if (section == emojiSections().lastIndex) 4 else 8
 
     private fun emojiScrollModel(): EmojiScrollModel {
+        emojiModelCache?.let { return it }
         val sections = emojiSections()
         return EmojiScrollModel(
             sections.mapIndexed { i, (_, items) ->
                 EmojiSectionSpec(items.size, emojiCols(i))
             },
-            headerH = dp(28f), cellH = dp(54f))
+            headerH = dp(28f), cellH = dp(54f)).also { emojiModelCache = it }
     }
+
+    private fun emojiCellsWidth(grid: RectF) =
+        EmojiGridGeometry.cellAreaWidth(grid.width(), dp(16f))
 
     private fun emojiBottomRowH() = dp(baseRowDp()) * 0.92f
     private fun emojiTabsRect(): RectF =
@@ -2108,7 +2171,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
             // In-flow header (sticky copy drawn after).
             drawEmojiHeader(canvas, pal, label, secTop, grid)
             val cols = emojiCols(sec)
-            val cellW = grid.width() / cols
+            val cellW = emojiCellsWidth(grid) / cols
             val cellH = model.cellH
             val ascii = sec == sections.lastIndex
             if (items.isEmpty()) {
@@ -2144,18 +2207,21 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         canvas.drawRect(grid.left + col * cellW + dp(2f), cyTop + dp(2f),
                             grid.left + (col + 1) * cellW - dp(2f), cyTop + cellH - dp(2f), paint)
                     }
-                    textPaint.color = pal.text
-                    textPaint.textSize = if (ascii) dp(16f) else dp(25f)
-                    if (ascii) {
+                    emojiPaint.color = pal.text
+                    val textFace = ascii || EmojiData.isAsciiFace(emoji)
+                    emojiPaint.textSize = if (textFace) dp(16f) else dp(25f)
+                    // Also fit ASCII faces saved to Favorites. Restrict the
+                    // adjustment to visible rows; no per-frame catalog walks.
+                    if (textFace) {
                         var size = dp(16f)
                         while (size > dp(9f) &&
-                            textPaint.measureText(emoji) > cellW - dp(8f)) {
-                            size -= dp(1f); textPaint.textSize = size
+                            emojiPaint.measureText(emoji) > cellW - dp(8f)) {
+                            size -= dp(1f); emojiPaint.textSize = size
                         }
                     }
                     val cy = cyTop + cellH / 2 -
-                        (textPaint.descent() + textPaint.ascent()) / 2
-                    canvas.drawText(emoji, cx, cy, textPaint)
+                        (emojiPaint.descent() + emojiPaint.ascent()) / 2
+                    canvas.drawText(emoji, cx, cy, emojiPaint)
                 }
             }
         }
@@ -2306,7 +2372,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
             unicodeCat = idx; unicodeScroll = 0f; buzz()
             invalidate(); return
         }
-        unicodeDownY = y; unicodeMoved = false
+        unicodeDownY = y; unicodeLastY = y; unicodeMoved = false
         val cols = 8
         val cellW = r.width() / cols; val cellH = dp(46f)
         val col = ((x - r.left) / cellW).toInt().coerceIn(0, cols - 1)
@@ -3112,7 +3178,18 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 buzz(); listener?.onKey("SHIFT_LONG")
             }
             p.def.code == Layouts.ENG -> {
-                buzz(); listener?.onToolbar(TB_ENG_PICKER)
+                buzz()
+                if (archaeologyActive && Archaeology.heldLanguageSelector(uiMode) &&
+                    enabledLanguageChoices.size > 1) {
+                    languageMenuOptions = enabledLanguageChoices.toList()
+                    alternates = languageMenuOptions.map { it.keyLabel }
+                    alternateSel = languageMenuOptions.indexOf(language).coerceAtLeast(0)
+                    claimTouch()
+                    invalidate()
+                } else listener?.onToolbar(TB_ENG_PICKER)
+            }
+            p.def.code == Layouts.BOTTOM_EMOJI_SLOT -> {
+                buzz(); listener?.onKey(Layouts.EMOJI)
             }
             p.def.code == Layouts.SYM -> {
                 quickSymbolCandidate = false
@@ -3123,7 +3200,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     alternates = listOf("123", "←", "↔", "→", "⚙")
                     alternateSel = 0
                     buzz(); invalidate()
-                } else if (archaeologyActive && Archaeology.isWp81Family(uiMode) && page == Page.ALPHA) {
+                } else if (archaeologyActive && Archaeology.heldSymbolGlide(uiMode) && page == Page.ALPHA) {
                     quickSymbolActive = true
                     quickSymbolPointer = primaryPointerId
                     quickSymbolCancelled = false
@@ -3292,7 +3369,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 downX = x; downY = y; lastTouchX = x; lastTouchY = y
                 nubDownMsForSpace = System.currentTimeMillis()
                 longPressFired = false
-                w10SymbolMenu = false; quickSymbolCandidate = false
+                w10SymbolMenu = false; languageMenuOptions = emptyList(); quickSymbolCandidate = false
                 spaceMoveActive = false; spaceHeld = false
                 alternates = emptyList()
                 resetSwipe()
@@ -3329,7 +3406,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     // Strip taps fall through (ellipsis toggles).
                 }
                 if (oneHand != 0 && y >= stripHeight &&
-                    (x < contentX || x > contentX + contentW)) {
+                    (x < stripX || x > stripX + stripW)) {
                     listener?.onEditAction("ONE_HAND_FLIP"); buzz(); return true
                 }
                 if (editorMode && y >= stripHeight) {
@@ -3663,7 +3740,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         val dx = x - downX; val dy = y - downY
                         val elapsed = System.currentTimeMillis() -
                             nubDownMsForSpace
-                        if (spacebarMode == SpacebarMode.LANGUAGE &&
+                        if (multipleLanguages && spacebarMode == SpacebarMode.LANGUAGE &&
                             !spaceLangFired && abs(dx) >= dp(40f) &&
                             abs(dx) > abs(dy)) {
                             // W10M space swipe switches language.
@@ -3715,8 +3792,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         val dy = y - unicodeDownY
                         if (abs(dy) > dp(8f)) unicodeMoved = true
                         if (unicodeMoved) {
-                            unicodeScroll -= (y - lastTouchY)
-                            lastTouchY = y; invalidate()
+                            unicodeScroll += unicodeScrollDelta(unicodeLastY, y)
+                            unicodeLastY = y; invalidate()
                         }
                     }
                     alternates.isNotEmpty() -> {
@@ -3931,7 +4008,11 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     when {
                         alternates.isNotEmpty() -> {
                             val selected = alternates[alternateSel]
-                            if (w10SymbolMenu) when (selected) {
+                            if (languageMenuOptions.isNotEmpty()) {
+                                languageMenuOptions.getOrNull(alternateSel)?.let {
+                                    listener?.onKey("LANG_PICK:" + it.code)
+                                }
+                            } else if (w10SymbolMenu) when (selected) {
                                 "123" -> listener?.onKey(Layouts.NUMPAD)
                                 "←" -> listener?.onKey("W10_PLACE_LEFT")
                                 "↔" -> listener?.onKey("W10_PLACE_CENTER")
@@ -3964,7 +4045,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         pressedPanelBtn == "SHOT_ACCESS_X" && !stripMoved ->
                             listener?.onClipChip("DISMISS_SCREENSHOT_ACCESS")
                         pressedPanelBtn == "EMOJISUG" && !stripMoved ->
-                            (stripDownEntry ?: emojiSuggestions.firstOrNull())?.let {
+                            stripDownEntry?.takeIf { it in emojiSuggestions && it !in suggestions }?.let {
                                 listener?.onEmojiSuggestion(it); buzz()
                             }
                         pressedPanelBtn == "SUG" && !stripMoved -> {
@@ -4005,6 +4086,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 spaceCandidate = false
                 panelDownItem = null; panelDownSection = -1
                 panelDownIndex = -1; alternates = emptyList(); w10SymbolMenu = false
+                languageMenuOptions = emptyList()
                 stripDownEntry = null; stripMoved = false
                 nubPointerId = -1
                 resetSwipe()
@@ -4044,8 +4126,9 @@ class KeyboardView(ctx: Context) : View(ctx) {
         emojiLastMoveY = y
         emojiLastMoveMs = System.currentTimeMillis()
         val grid = emojiGridRect()
-        // Right-edge drag = fast scroll thumb.
-        if (x >= grid.right - dp(20f)) {
+        // Dedicated right-edge gutter = fast scroll thumb. No cell is
+        // intercepted, including the last column in one-handed mode.
+        if (x >= grid.left + emojiCellsWidth(grid)) {
             emojiThumbDragging = true
             panelMoved = true
             panelDownItem = null
@@ -4059,9 +4142,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
         val contentY = y - grid.top + emojiScroll
         val sec = model.sectionAt(contentY)
         val cols = emojiCols(sec)
-        val col = ((x - grid.left) / (grid.width() / cols)).toInt()
-            .coerceIn(0, cols - 1)
-        val hit = model.locate(contentY, col)
+        val col = EmojiGridGeometry.columnAt(x - grid.left, grid.width(), dp(16f), cols)
+        val hit = col?.let { model.locate(contentY, it) }
         if (hit != null) {
             panelDownSection = hit.first
             panelDownIndex = hit.second

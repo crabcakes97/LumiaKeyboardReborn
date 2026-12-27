@@ -3,6 +3,14 @@ package com.cronch.wpkeyboard
 import android.content.Context
 import android.content.SharedPreferences
 
+/** Process-wide generation/lock for history writes and explicit resets.
+ * Settings and the IME must share the same transaction boundary. */
+internal object ClipHistoryWriteQueue {
+    val generation = java.util.concurrent.atomic.AtomicLong()
+    val lock = Any()
+    val executor by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
+}
+
 object Prefs {
     const val FILE = "wpkeyboard"
     const val DARK = "dark" // legacy, kept in sync with THEME
@@ -26,6 +34,7 @@ object Prefs {
     const val LEARNED = "learned_words"
     const val LEARNED_RESET_EPOCH = "learned_reset_epoch"
     const val CLIP_HISTORY = "clip_history"
+    const val CLIP_HISTORY_RESET_EPOCH = "clip_history_reset_epoch"
     const val RECENT_EMOJI = "recent_emoji"
     const val LONG_PRESS = "long_press" // 0 short, 1 normal, 2 long
     const val SPACE_DRAG = "space_drag"
@@ -80,6 +89,8 @@ object Prefs {
     const val ARCHAEOLOGY_COMMA = "archaeology_comma"
     const val SPACEBAR_MODE = "spacebar_mode" // cursor | move | language
     const val TOOLBAR_STYLE = "toolbar_style" // auto | modern | circles81
+    const val TOOLBAR_EMOJI = "toolbar_emoji"
+    const val BOTTOM_EMOJI_KEY = "bottom_emoji_key"
     const val METRO_ANIM = "metro_animations"
     const val SOUND_PACK = "sound_pack" // none | soft | mechanical | bubble
     const val TTS_READBACK = "tts_readback"
@@ -92,6 +103,7 @@ object Prefs {
     const val UNICODE_RECENTS = "unicode_recents"
     const val GRADIENT_ACCENT = "gradient_accent"
     const val GRADIENT_PAIR = "gradient_pair"
+    const val GRADIENT_CUSTOM = "gradient_custom"
     const val CUSTOM_COLORS = "custom_colors"
     const val DIAGNOSTICS = "diagnostics"
 
@@ -130,6 +142,9 @@ object Prefs {
         val e = p.edit().putString(THEME, t.id)
             .putBoolean(DARK, t != KbTheme.LIGHT)
             .putBoolean(BLUE_MIGRATED, true)
+        // Choosing a theme owns the accent palette until an explicit override.
+        e.putInt(ACCENT, Accents.default).putBoolean(ACCENT_CUSTOM, false)
+            .putBoolean(GRADIENT_CUSTOM, false)
         if (!t.isCronch) e.putString(LAST_NORMAL_THEME, t.id)
         e.apply()
     }
@@ -145,6 +160,8 @@ object Prefs {
         val stored = KbTheme.fromId(p.getString(THEME, KbTheme.BLUE.id))
         val next = themeAfterCronchMode(stored, on, lastNormalTheme(p))
         if (next != stored) e.putString(THEME, next.id).putString(LAST_NORMAL_THEME, next.id)
+            .putInt(ACCENT, Accents.default).putBoolean(ACCENT_CUSTOM, false)
+            .putBoolean(GRADIENT_CUSTOM, false)
         e.apply()
         return next.takeIf { it != stored }
     }
@@ -156,10 +173,12 @@ object Prefs {
     fun accent(p: SharedPreferences): Int = resolveStaticAccent(theme(p),
         p.getInt(ACCENT, Accents.default), accentIsCustom(p))
     fun setAccent(p: SharedPreferences, color: Int) {
-        p.edit().putInt(ACCENT, color).putBoolean(ACCENT_CUSTOM, true).apply()
+        p.edit().putInt(ACCENT, color).putBoolean(ACCENT_CUSTOM, true)
+            .putBoolean(GRADIENT_ACCENT, false).apply()
     }
     fun useThemeAccent(p: SharedPreferences) {
-        p.edit().putInt(ACCENT, Accents.default).putBoolean(ACCENT_CUSTOM, false).apply()
+        p.edit().putInt(ACCENT, Accents.default).putBoolean(ACCENT_CUSTOM, false)
+            .putBoolean(GRADIENT_CUSTOM, false).apply()
     }
     fun sound(p: SharedPreferences) = p.getBoolean(SOUND, true)
     fun soundVolume(p: SharedPreferences): Int =
@@ -238,6 +257,30 @@ object Prefs {
     fun spaceDrag(p: SharedPreferences) = p.getBoolean(SPACE_DRAG, true)
     fun doubleSpace(p: SharedPreferences) = p.getBoolean(DOUBLE_SPACE, true)
     fun clipHistoryOn(p: SharedPreferences) = p.getBoolean(CLIP_HISTORY_ON, true)
+    fun clipHistoryResetEpoch(p: SharedPreferences): Long = p.getLong(CLIP_HISTORY_RESET_EPOCH,0L)
+    fun resetClipHistory(p: SharedPreferences) {
+        synchronized(ClipHistoryWriteQueue.lock) {
+            ClipHistoryWriteQueue.generation.incrementAndGet()
+            p.edit().remove(CLIP_HISTORY).remove(CLIP_IMAGES)
+                .putLong(CLIP_HISTORY_RESET_EPOCH,clipHistoryResetEpoch(p)+1L).apply()
+        }
+    }
+    internal fun writeClipHistoryIfCurrent(p: SharedPreferences, generation: Long,
+                                          epoch: Long, encoded: String): Boolean =
+        synchronized(ClipHistoryWriteQueue.lock) {
+            if (ClipHistoryWriteQueue.generation.get() != generation ||
+                clipHistoryResetEpoch(p) != epoch) false
+            else {
+                p.edit().putString(CLIP_HISTORY, encoded).apply()
+                true
+            }
+        }
+    internal fun writeClipImagesIfCurrent(p: SharedPreferences, epoch: Long,
+                                         encoded: String): Boolean =
+        synchronized(ClipHistoryWriteQueue.lock) {
+            if (clipHistoryResetEpoch(p) != epoch) false
+            else { p.edit().putString(CLIP_IMAGES, encoded).apply(); true }
+        }
     /**
      * One-time (1.1.9): fold the two legacy toggles into the
      * Unfiltered dictionary. ON only if either legacy toggle was
@@ -275,20 +318,83 @@ object Prefs {
 
     private val profileKeys = setOf(ADJ_HEIGHT, ADJ_GAP, ADJ_GAP_EXACT, ADJ_LABEL, ADJ_BOTTOM, ADJ_STRIP, ADJ_TOOLBAR, ADJ_POPUP_ON, ADJ_POPUP, ADJ_BORDERS, ADJ_NUB_SIZE, ADJ_NUB_ALPHA, ADJ_SPACE_WIDE, ADJ_CURSOR_SPEED, KEY_OVERRIDES, ROW_HEIGHTS, KEY_HEIGHT, NUMBER_ROW, CURSOR_NUB, NUB_SIDE, ARCHAEOLOGY_COMMA, ONE_HAND, SPACEBAR_MODE)
     const val CUSTOM_LETTERS = "custom_letters"
+    const val CUSTOM_LAYOUT_CATALOG = "custom_layout_catalog"
     const val W10_REFERENCE_SIZE = "w10_reference_size"
     fun layoutWriteKey(p: SharedPreferences, key: String): String =
-        if (key in profileKeys || key == CUSTOM_LETTERS || key == W10_REFERENCE_SIZE) LayoutProfiles.key(uiMode(p), key) else key
+        if (key in profileKeys || key == CUSTOM_LETTERS || key == CUSTOM_LAYOUT_CATALOG || key == W10_REFERENCE_SIZE || key == BOTTOM_EMOJI_KEY) LayoutProfiles.key(uiMode(p), key) else key
     fun layoutReadKey(p: SharedPreferences, key: String): String {
         val scoped = layoutWriteKey(p, key)
         return if (p.contains(scoped)) scoped else key
     }
     fun w10ReferenceSize(p: SharedPreferences) = p.getInt(layoutWriteKey(p, W10_REFERENCE_SIZE), 2).coerceIn(0,2)
     fun setW10ReferenceSize(p: SharedPreferences, size: Int) { p.edit().putInt(layoutWriteKey(p,W10_REFERENCE_SIZE),size.coerceIn(0,2)).apply() }
+    fun activeCustomRows(p: SharedPreferences): String =
+        CustomLetters.canonical(p.getString(layoutWriteKey(p, CUSTOM_LETTERS), null)) ?: CustomLayoutCatalog.qwerty
     fun customLetters(p: SharedPreferences): CustomLetters? =
         CustomLetters.parse(p.getString(layoutWriteKey(p, CUSTOM_LETTERS), null))
     fun setCustomLetters(p: SharedPreferences, rows: String) {
-        require(CustomLetters.valid(rows))
-        p.edit().putString(layoutWriteKey(p, CUSTOM_LETTERS), CustomLetters.parse(rows)?.encoded ?: "").apply()
+        val normalized = requireNotNull(CustomLetters.canonical(rows))
+        p.edit().putString(layoutWriteKey(p, CUSTOM_LETTERS), storedLetterRows(normalized)).apply()
+    }
+    // Keep old empty-string representation for original QWERTY.
+    private fun storedLetterRows(rows: String) = if (rows == CustomLayoutCatalog.qwerty) "" else rows
+    fun customLayoutPresets(p: SharedPreferences): List<NamedCustomLayout> {
+        val key = layoutWriteKey(p, CUSTOM_LAYOUT_CATALOG)
+        val existing = CustomLayoutCatalog.decode(p.getString(key, null))
+        val migrated = CustomLayoutCatalog.withImportedActive(existing, activeCustomRows(p))
+        if (migrated != existing) p.edit().putString(key, CustomLayoutCatalog.encode(migrated)).apply()
+        return migrated
+    }
+    fun activeCustomLayoutName(p: SharedPreferences): String {
+        val rows = activeCustomRows(p)
+        return CustomLayoutCatalog.builtinName(rows)
+            ?: customLayoutPresets(p).firstOrNull { it.rows == rows }?.name ?: "Custom layout"
+    }
+    /** Return a descriptive error, or null on success. Store catalog + active
+     * rows in a single editor transaction; listeners observe the selected rows
+     * through the unchanged per-mode CUSTOM_LETTERS key. */
+    fun saveAndApplyCustomLayout(p: SharedPreferences, nameInput: String, raw: String): String? {
+        val rows = CustomLetters.canonical(raw) ?: return CustomLetters.validationError(raw) ?: "Invalid layout."
+        if (CustomLayoutCatalog.builtinName(rows) != null) return applyCustomLayoutRows(p, rows)
+        CustomLayoutCatalog.validateName(nameInput)?.let { return it }
+        val name = nameInput.trim()
+        val existing = customLayoutPresets(p)
+        val sameName = existing.firstOrNull { CustomLayoutCatalog.nameKey(it.name) == CustomLayoutCatalog.nameKey(name) }
+        if (sameName != null && sameName.rows != rows) return "A layout named ${sameName.name} already exists. Choose a new name."
+        val sameRows = existing.firstOrNull { it.rows == rows }
+        if (sameRows != null && sameName == null) return "These rows are already saved as ${sameRows.name}. Select it from the list."
+        if (sameName == null && existing.size >= CustomLayoutCatalog.MAX_PRESETS)
+            return "You have ${CustomLayoutCatalog.MAX_PRESETS} saved layouts. Delete one first."
+        val saved = if (sameName == null) existing + NamedCustomLayout(name, rows) else existing
+        return writeCustomLayouts(p, saved, rows)
+    }
+    private fun applyCustomLayoutRows(p: SharedPreferences, rows: String): String? =
+        writeCustomLayouts(p, customLayoutPresets(p), rows)
+    /** Only select built-ins or a preset that still exists in this mode. */
+    fun applySavedCustomLayout(p: SharedPreferences, name: String): String? {
+        val rows = when (CustomLayoutCatalog.nameKey(name)) {
+            "qwerty" -> CustomLayoutCatalog.qwerty
+            "colemak" -> CustomLayoutCatalog.colemak
+            else -> customLayoutPresets(p).firstOrNull {
+                CustomLayoutCatalog.nameKey(it.name) == CustomLayoutCatalog.nameKey(name)
+            }?.rows ?: return "That saved layout is no longer available."
+        }
+        return applyCustomLayoutRows(p, rows)
+    }
+    fun deleteSavedCustomLayout(p: SharedPreferences, name: String): String? {
+        val existing = customLayoutPresets(p)
+        val entry = existing.firstOrNull { CustomLayoutCatalog.nameKey(it.name) == CustomLayoutCatalog.nameKey(name) }
+            ?: return "Only saved custom layouts can be deleted."
+        val active = activeCustomRows(p)
+        // Deleting the active layout returns to built-in QWERTY. Inactive
+        // deletion never changes the active layout or any other mode.
+        return writeCustomLayouts(p, existing.filterNot { it == entry },
+            if (active == entry.rows) CustomLayoutCatalog.qwerty else active)
+    }
+    private fun writeCustomLayouts(p: SharedPreferences, presets: List<NamedCustomLayout>, rows: String): String? {
+        val saved = p.edit().putString(layoutWriteKey(p, CUSTOM_LAYOUT_CATALOG), CustomLayoutCatalog.encode(presets))
+            .putString(layoutWriteKey(p, CUSTOM_LETTERS), storedLetterRows(rows)).commit()
+        return if (saved) null else "Layout could not be saved to storage. Please try again."
     }
     fun correctionAdjacency(p: SharedPreferences, lang: KbLanguage): (Char, Char) -> Boolean {
         val custom = if (lang == KbLanguage.EN && uiMode(p) != KbUiMode.PC) customLetters(p) else null
@@ -365,6 +471,8 @@ object Prefs {
     }
     /** Learned words are kept per language; English keeps the old key. */
     fun learnedKey(lang: KbLanguage): String = learnedPreferenceKey(LEARNED, lang)
+    fun learnedWords(p: SharedPreferences, lang: KbLanguage): LearnedWords =
+        LearnedWords.decode(p.getString(learnedKey(lang), null))
 
     fun learnedResetEpoch(p: SharedPreferences): Long = p.getLong(LEARNED_RESET_EPOCH, 0L)
 
@@ -386,6 +494,12 @@ object Prefs {
     fun spacebarMode(p: SharedPreferences): SpacebarMode =
         SpacebarMode.fromId(p.getString(layoutReadKey(p, SPACEBAR_MODE),
             if (isW10Mobile(uiMode(p)) && style(p) == KbStyle.WP) SpacebarMode.MOVE.id else SpacebarMode.CURSOR.id))
+    fun toolbarEmoji(p: SharedPreferences): Boolean = p.getBoolean(TOOLBAR_EMOJI, true)
+    fun bottomEmojiKey(p: SharedPreferences): BottomEmojiKey =
+        BottomEmojiKey.fromId(p.getString(layoutWriteKey(p, BOTTOM_EMOJI_KEY), null))
+    fun setBottomEmojiKey(p: SharedPreferences, choice: BottomEmojiKey) {
+        p.edit().putString(layoutWriteKey(p, BOTTOM_EMOJI_KEY), choice.id).apply()
+    }
     fun toolbarStyle(p: SharedPreferences): ToolbarStyle =
         ToolbarStyle.fromId(p.getString(TOOLBAR_STYLE,
             ToolbarStyle.AUTO.id))
@@ -408,10 +522,17 @@ object Prefs {
         KbLanguage.fromCode(p.getString(TRANSLATE_TARGET, "es"))
     fun gradientAccent(p: SharedPreferences) =
         p.getBoolean(GRADIENT_ACCENT, false)
+    fun gradientCustom(p: SharedPreferences): Boolean =
+        p.getBoolean(GRADIENT_CUSTOM, p.contains(GRADIENT_PAIR))
+    fun gradientIndex(p: SharedPreferences): Int = if (gradientCustom(p))
+        p.getInt(GRADIENT_PAIR, 0).coerceIn(0, Accents.gradientPairs.lastIndex) else -1
+    fun setGradientPair(p: SharedPreferences, index: Int) {
+        p.edit().putInt(GRADIENT_PAIR, index.coerceIn(0, Accents.gradientPairs.lastIndex))
+            .putBoolean(GRADIENT_CUSTOM, true).putBoolean(GRADIENT_ACCENT, true).apply()
+    }
     fun gradientPair(p: SharedPreferences): Pair<Int, Int> {
-        val i = p.getInt(GRADIENT_PAIR, 0)
-            .coerceIn(0, Accents.gradientPairs.lastIndex)
-        return Accents.gradientPairs[i].second
+        val i = gradientIndex(p)
+        return if (i >= 0) Accents.gradientPairs[i].second else themeGradientPair(theme(p))
     }
     fun diagnostics(p: SharedPreferences) =
         p.getBoolean(DIAGNOSTICS, true)
@@ -470,6 +591,9 @@ object Prefs {
 
     fun resetAdjustments(p: SharedPreferences) {
         p.edit()
+            .putInt(layoutWriteKey(p, KEY_HEIGHT), 1)
+            .putInt(layoutWriteKey(p, ONE_HAND), 0)
+            .putBoolean(layoutWriteKey(p, CURSOR_NUB), true)
             .putInt(layoutWriteKey(p, ADJ_HEIGHT), Adjust.HEIGHT_DEF).putInt(layoutWriteKey(p, ADJ_GAP), Adjust.GAP_DEF).putBoolean(layoutWriteKey(p, ADJ_GAP_EXACT), false)
             .putInt(layoutWriteKey(p, ADJ_LABEL), Adjust.LABEL_DEF).putInt(layoutWriteKey(p, ADJ_BOTTOM), Adjust.BOTTOM_DEF)
             .putInt(layoutWriteKey(p, ADJ_STRIP), Adjust.STRIP_DEF).putBoolean(layoutWriteKey(p, ADJ_TOOLBAR), true)
@@ -480,7 +604,7 @@ object Prefs {
             .putInt(layoutWriteKey(p, ADJ_CURSOR_SPEED), Adjust.CURSOR_SPEED_DEF)
             .putString(layoutWriteKey(p, NUB_SIDE), NubSide.LEFT.id)
             .remove(NUB_FX).remove(NUB_FY)
-            .putString(layoutWriteKey(p, KEY_OVERRIDES), "").putString(layoutWriteKey(p, ROW_HEIGHTS), "").putString(layoutWriteKey(p, CUSTOM_LETTERS), "").putInt(layoutWriteKey(p, W10_REFERENCE_SIZE), 2).apply()
+            .putString(layoutWriteKey(p, KEY_OVERRIDES), "").putString(layoutWriteKey(p, ROW_HEIGHTS), "").putInt(layoutWriteKey(p, W10_REFERENCE_SIZE), 2).apply()
     }
 }
 

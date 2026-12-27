@@ -1,0 +1,12 @@
+Official Unicode 16.0.0 original UCD data used to generate embedded property tables,
+and exact unmodified test reference. Downloaded from https://www.unicode.org/Public/16.0.0/ucd/ :
+auxiliary/GraphemeBreakProperty.txt
+emoji/emoji-data.txt
+DerivedCoreProperties.txt
+auxiliary/GraphemeBreakTest.txt
+License: https://www.unicode.org/license.txt
+c29360bd6f7132811d701d29069541e827eb44bfc4c8fbde8c370d6982689dc1  GraphemeBreakProperty.txt
+f1365a5173eee18e1f98b240cdc492e84a25f1ce7e0c9d1094eb29c41a22696a  emoji-data.txt
+39d35161f2954497f69e08bdb9e701493f476a3d30222de20028feda36c1dabd  DerivedCoreProperties.txt
+ee2b9354d270ac061b29f09662cafea06341d77e704b8cc6bd72aaeeda363cb5  GraphemeBreakTest.txt
+e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96  UNICODE-LICENSE.txt

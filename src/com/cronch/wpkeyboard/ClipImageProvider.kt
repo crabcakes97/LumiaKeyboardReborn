@@ -47,6 +47,10 @@ class ClipImageProvider : ContentProvider() {
             name.endsWith(".png") -> "image/png"
             name.endsWith(".gif") -> "image/gif"
             name.endsWith(".webp") -> "image/webp"
+            name.endsWith(".heic") -> "image/heic"
+            name.endsWith(".heif") -> "image/heif"
+            name.endsWith(".avif") -> "image/avif"
+            name.endsWith(".bmp") -> "image/bmp"
             else -> "image/jpeg"
         }
     }
