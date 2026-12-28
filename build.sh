@@ -342,12 +342,12 @@ PYEOF
     test -f "$signing_key" || { echo "Existing release keystore missing; refusing to generate a new key"; exit 1; }
 
     # Refuse even signing with a mismatched or multi-certificate store.
-    expected_cert=382e1570238c692c89eab2cea70582e8f529430209c735aeaba8c46ad31b8894
+    expected_cert=a9e86cf19cfc16b18010136bbe9e25bfc513c757acbc9c7b3ebe3d4e4c51dee9
     actual_cert=$(LC_ALL=C keytool -list -v -keystore "$signing_key" \
         -storepass:env LUMIA_SIGNING_PASSWORD 2>/dev/null |
         awk '/SHA256:/{print $2}' | tr -d ':' | tr '[:upper:]' '[:lower:]')
     [ "$actual_cert" = "$expected_cert" ] ||
-        { echo "Existing keystore certificate is not the one trusted by 1.1.22"; exit 1; }
+        { echo "Keystore certificate is not the CRONCH Labs release certificate v2 (1.1.35+)"; exit 1; }
 
     "$BT/apksigner" sign \
         --ks "$signing_key" --ks-pass env:LUMIA_SIGNING_PASSWORD \
@@ -357,7 +357,7 @@ PYEOF
 
     echo "-- verify $outfile"
     "$BT/apksigner" verify --print-certs "$outfile" > "$B/certs.txt"
-    grep -Fq 'SHA-256 digest: 382e1570238c692c89eab2cea70582e8f529430209c735aeaba8c46ad31b8894' "$B/certs.txt" ||
+    grep -Fq 'SHA-256 digest: a9e86cf19cfc16b18010136bbe9e25bfc513c757acbc9c7b3ebe3d4e4c51dee9' "$B/certs.txt" ||
         { rm -f "$outfile"; echo "Unexpected signing certificate; signed output discarded"; exit 1; }
     head -3 "$B/certs.txt"
     "$BT/aapt2" dump badging "$outfile" > "$B/badging.txt"

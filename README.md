@@ -9,13 +9,20 @@ It brings back the clean, flat, fast typing feel people loved, then adds the too
 
 No account. No cloud typing. Neither edition requests INTERNET. Automatic cloud backup is disabled. Your words stay on your phone.
 
-**1.1.35 candidate:** Modern clipboard adds a GIFs tab for local files and recent copied GIFs. The local-only file picker does not integrate an online catalog, network SDK, or internet permission. Original GIF bytes are preserved for compatible editor input; otherwise the existing clipboard URI fallback is used. Thumbnails are still previews, not live animation. Photo and GIF clear actions are separate.
+**1.1.35:** Modern clipboard adds a GIFs tab for local files and recent copied GIFs. The local-only file picker does not integrate an online catalog, network SDK, or internet permission. Original GIF bytes are preserved for compatible editor input; otherwise the existing clipboard URI fallback is used. Thumbnails are still previews, not live animation. Photo and GIF clear actions are separate.
 
 **Research and development:** Project Lumia Archaeology involved substantial comparison of public Lumia documentation, reference screenshots, confirmed firmware inventories and selected keyboard-component resource evidence across Windows Phone 7.8 through Windows 10 Mobile, plus published gesture-recognition and motor-control research. The custom Kotlin/Canvas IME and Poultry Prediction engine are written independently; AOSP LatinIME combined wordlists (Apache 2.0) contribute dictionary inputs alongside FrequencyWords, SCOWL and GeoNames. The exact LatinIME wordlist revision is not recorded. No Microsoft code, fonts, sounds or proprietary keyboard assets are incorporated. Read the [full firmware study](WP-STUDY.md) and see the [1.1.19 changelog](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.19).
 
 The public comparative research is available in the [full firmware study](WP-STUDY.md) and [Windows Phone interaction and code-path study](WP-INTERACTION-STUDY.md). The latter includes the deeper Code-path Audit III: 77 specimen/module pairs, 70 with validated code entry points, 42,885 validated starts, 2,603,407 decoded instruction observations and 133,387 direct call-site observations across six verified handset images. These are bounded static observations, not unique recovered functions, source code, or proof of runtime parity.
 
 ## 1.1.35 — Local GIFs and era-specific symbol icons
+
+
+**Signing change (important):** Starting with 1.1.35, Modern and Legacy are signed with a new CRONCH Labs release certificate. Android cannot update an installation signed with the previous certificate. Enable a fallback keyboard, export or note settings where possible, uninstall the previous edition (1.1.34 or earlier), then install the corresponding 1.1.35 APK from this repository. Uninstalling may remove keyboard settings, learned words and clipboard history. Do not uninstall if you need to preserve data that you cannot export. New installations are unaffected.
+
+**签名变更：** 从 1.1.35 起使用新的 CRONCH Labs 发布签名。旧签名版本无法直接覆盖安装；请先启用备用键盘并备份可导出的设置，再卸载旧版并安装新 APK。卸载可能清除设置、学习词汇和剪贴板记录。
+
+New certificate SHA-256: `a9e86cf19cfc16b18010136bbe9e25bfc513c757acbc9c7b3ebe3d4e4c51dee9`. The signing credentials are not distributed with the source.
 
 **QA follow-up:** separate photo/GIF quotas, deduplicated language loading, cold-swipe diagnostics and ordering, background opt-in Space autocorrection, same-app word-order context, and return to letters when an ordinary keyboard reopen leaves the emoji panel. Confirmed same-editor screenshot restoration retains its panel; normal clipboard/helper behavior is unchanged. Physical device validation remains pending.
 
