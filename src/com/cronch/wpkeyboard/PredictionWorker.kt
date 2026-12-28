@@ -33,7 +33,7 @@ fun computePrediction(input: PredictionInput): PredictionResult {
             // After a completed tap-typed word, show only manual context candidates.
             // Swipe alternatives above retain priority; no new learning or auto-commit.
             return PredictionResult(contextWords.map { predictionCase("",it,input.shift,suggestionLocale) },
-                emptyList(), null, if (historical && !isWp7Era(input.profile))
+                emptyList(), null, if (contextEnabled && (input.style != KbStyle.WP || !isWp7Era(input.profile)))
                     Archaeology.initialTapHints(contextWords) else emptySet())
         }
         val list = input.list
@@ -128,7 +128,7 @@ fun computePrediction(input: PredictionInput): PredictionResult {
             .map { predictionCase(word,it,input.shift,suggestionLocale) }
             .distinctBy { it.lowercase() }.take(MAX_STRIP_SUGGESTIONS)
         return PredictionResult(suggestions, emojis, emojiMatch,
-            if (historical && !isWp7Era(input.profile))
+            if (contextEnabled && (input.style != KbStyle.WP || !isWp7Era(input.profile)))
                 Archaeology.nextLetters(word, contextWords + completions) else emptySet())
     }
 

@@ -137,9 +137,9 @@ object Archaeology {
     // Manufacturer landscape reference: 53px pitch, 49px face.
     // U2 shares the 8.1 family approximation, not separately measured constants.
     fun gapFraction(mode: KbUiMode, landscape: Boolean = false): Float = when {
-        isWp7Era(mode) -> 0.085f
+        isWp7Era(mode) -> 6f / 48f // Lumia 510 WP7.8 runtime, shared 900-era visual reference
         isWp81Family(mode) -> if (landscape) 4.5f / 53f else 10f / 72f
-        isWp8Era(mode) -> 0.075f
+        isWp8Era(mode) -> 0.11f // Lumia 1020 launch landscape photo, provisional portrait interpolation
         // Lumia 950 manual p50 diagram: approx 56px pitch, 5–6px horizontal
         // gutter at 700dpi. Xiaomi QA showed .21 faces nearly touching.
         // Diagram-informed candidate only; not an extracted Lumia constant.
@@ -161,17 +161,31 @@ object Archaeology {
             return (reference * userBaseDp / 56f).coerceIn(if (landscape) 32f else 38f,
                 if (landscape) 52f else 78f)
         }
-        if (!isWp81Family(mode)) {
-            if (!(isWp7Era(mode) || isWp8Era(mode) || isW10Mobile(mode))) return userBaseDp
-            return if (landscape) userBaseDp.coerceAtMost(52f)
-                else userBaseDp * adaptiveClassicScale(widthDp)
+        if (isWp7Era(mode) || mode == KbUiMode.WP80) {
+            // WP7.8 real 480px image: 84px row pitch; WP8.0 Nokia
+            // 1020 manual diagram: ~27/155. Not vendor layout constants.
+            if (landscape) return userBaseDp.coerceAtMost(52f)
+            val fraction = if (isWp7Era(mode)) 84f/480f else 27f/155f
+            return (widthDp * fraction * userBaseDp / 56f).coerceIn(38f,78f)
         }
+        if (!isWp81Family(mode)) return userBaseDp
         val reference = if (landscape) (widthDp * 52f / 530f).coerceIn(32f, 52f)
             else (widthDp * 110f / 720f).coerceIn(44f, 68f)
         // Scale the reference by the existing Small/Normal/Large option.
         // Accessibility lower bound and landcape cap are Android adaptations.
         return (reference * userBaseDp / 56f).coerceIn(if (landscape) 32f else 40f,
             if (landscape) 56f else 78f)
+    }
+
+    /** Scale the independently chosen Android font by measured lowercase glyph
+     * height, not a proprietary font or a fixed sp across device widths. */
+    fun earlyVisualLabelDp(mode: KbUiMode, pitchPx: Float, measuredGlyphPx: Float,
+                           probeDp: Float = 20f): Float {
+        if (!(isWp7Era(mode) || mode == KbUiMode.WP80) ||
+            !pitchPx.isFinite() || pitchPx <= 0f ||
+            !measuredGlyphPx.isFinite() || measuredGlyphPx <= 0f) return probeDp
+        val xHeight = if (isWp7Era(mode)) 16f/48f else .31f
+        return (probeDp * pitchPx * xHeight / measuredGlyphPx).coerceIn(14f,32f)
     }
 
     fun referenceStripDp(mode: KbUiMode, widthDp: Float, landscape: Boolean, userDp: Float): Float {
@@ -202,22 +216,25 @@ object Archaeology {
         row += if (symbols) KeyDef("abc", Layouts.ABC, 1.5f) else KeyDef("&123", Layouts.SYM, 1.5f)
         val emoji = KeyDef("", Layouts.EMOJI, 1f)
         val language = KeyDef(lang.keyLabel, Layouts.ENG, 1f)
-        val comma = KeyDef(",", ",", 0.75f, longPress = Layouts.commaLongPress(lang))
-        val period = KeyDef(".", ".", 1f, longPress = "," + eraPeriodAlternates(lang,mode))
-        val enter = KeyDef("", Layouts.ENTER, 1.5f)
-        val includeComma = modern || symbols || (optionalComma && multi && isWp8Era(mode))
+        val wp80SingleAlpha = mode == KbUiMode.WP80 && !multi && !email && !symbols
+        val comma = KeyDef(",", ",", if (wp80SingleAlpha) 1f else .75f,
+            longPress = Layouts.commaLongPress(lang))
+        val period = KeyDef(".", ".", if (wp80SingleAlpha) 1.5f else 1f,
+            longPress = "," + eraPeriodAlternates(lang,mode))
+        val enter = KeyDef("", Layouts.ENTER, if (wp80SingleAlpha) 1.75f else 1.5f)
+        val includeComma = modern || wp80SingleAlpha || symbols || (optionalComma && multi && isWp8Era(mode))
         if (email) row += Layouts.dotComKey
         else if (modern) row += if (multi) language else emoji
         else {
             if (!old && multi) row += language
             row += emoji
         }
-        if (modern && includeComma) row += comma
+        if ((modern || wp80SingleAlpha) && includeComma) row += comma
         // Early phone keyboard labels the space key; W10M uses language/mark.
         val spaceIndex = row.size
         row += KeyDef(if (modern) lang.displayName else "space", Layouts.SPACE, 1f)
         if (old && multi && !email) row += language
-        if (!modern && includeComma) row += comma
+        if (!modern && !wp80SingleAlpha && includeComma) row += comma
         row += period
         row += enter
         val used = row.filterIndexed { i, _ -> i != spaceIndex }.sumOf { it.weight.toDouble() }.toFloat()

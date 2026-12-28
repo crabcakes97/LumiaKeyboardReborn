@@ -89,6 +89,7 @@ object Prefs {
     const val EMOTICON_SWITCH_BACK = "emoticon_switch_back"
     const val AUTOFILL_SUGGESTIONS = "autofill_suggestions"
     const val SWIPE_TYPING = "swipe_typing"
+    const val ADAPTIVE_TAP = "adaptive_tap"
     const val ADJ_CURSOR_SPEED = "adj_cursor_speed_pct"
     const val UI_MODE = "ui_mode" // lumia | wp8 | win8 | win8split | pc
     const val ARCHAEOLOGY_COMMA = "archaeology_comma"
@@ -699,7 +700,7 @@ object Prefs {
         EMOJI_SUGGESTIONS, CRONCH_MODE, VOICE_ENGINE, VOICE_MODEL,
         "voice_gpu_experimental", SLANG_DICT, TECH_DICT, LANGUAGE_ACTIVE,
         LANGUAGES_ENABLED, CLIP_SUGGESTIONS, SCREENSHOT_CHIP, EMOTICON_SWITCH_BACK,
-        AUTOFILL_SUGGESTIONS, SWIPE_TYPING, TOOLBAR_STYLE, TOOLBAR_EMOJI,
+        AUTOFILL_SUGGESTIONS, SWIPE_TYPING, ADAPTIVE_TAP, TOOLBAR_STYLE, TOOLBAR_EMOJI,
         TOOLBAR_MASTER, TOOLBAR_ORDER, TOOLBAR_HIDDEN, METRO_ANIM, TTS_READBACK,
         LIVE_TRANSCRIPTION, UNICODE_PANEL, VOICE_FORMATTING, SILENCE_AUTO_STOP,
         GRADIENT_ACCENT, GRADIENT_PAIR, GRADIENT_CUSTOM, DIAG_LOG, DIAGNOSTICS,

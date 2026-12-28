@@ -202,7 +202,7 @@ fun applyCommaChoice(rows: List<List<KeyDef>>, choice: CommaKeyChoice,
         val width = .75f
         if (bottom[space].weight - width < .9f) return rows
         bottom[space] = bottom[space].copy(weight = bottom[space].weight - width)
-        val index = if (isWp7Era(mode) || isWp8Era(mode)) space + 1 else space
+        val index = if (isWp7Era(mode) || mode == KbUiMode.WP81 || mode == KbUiMode.WP81U2) space + 1 else space
         bottom.add(index, KeyDef(",", ",", width, longPress = Layouts.commaLongPress(lang)))
     } else {
         bottom[space] = bottom[space].copy(weight = bottom[space].weight + bottom[comma].weight)

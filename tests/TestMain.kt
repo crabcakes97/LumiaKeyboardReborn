@@ -3646,17 +3646,17 @@ private fun runArchaeologyTests() {
             Archaeology.referenceRowDp(KbUiMode.WP81,360f,false,48f) &&
         Archaeology.referenceStripDp(KbUiMode.WP81,360f,false,52f) == 52f)
     check("WP8.0 and W10M do not inherit WP8.1 measured geometry",
-        Archaeology.referenceRowDp(KbUiMode.WP80,360f,false,56f) == 56f &&
+        kotlin.math.abs(Archaeology.referenceRowDp(KbUiMode.WP80,360f,false,56f) - 360f*27f/155f)<0.01f &&
         kotlin.math.abs(Archaeology.referenceRowDp(KbUiMode.LUMIA,360f,false,56f)-360f*102f/677f)<0.01f &&
         Archaeology.referenceStripDp(KbUiMode.WP80,360f,false,40f) == 40f)
     // Same physical dp width at different resolutions should yield a stable model.
     val refWidths = listOf(480f / 1.3333333f, 768f / 2.1333333f, 1080f / 3f, 1440f / 4f)
     check("adaptive WP8 geometry stable at equal usable dp width across pixel densities",
-        refWidths.all { kotlin.math.abs(Archaeology.referenceRowDp(KbUiMode.WP80, it, false, 56f) - 56f) < 0.01f })
+        refWidths.all { kotlin.math.abs(Archaeology.referenceRowDp(KbUiMode.WP80, it, false, 56f) - it*27f/155f) < 0.01f })
     check("adaptive classic width scales within bounded range for compact and broad screens",
         listOf(KbUiMode.WP78, KbUiMode.WP80, KbUiMode.W10M1511, KbUiMode.LUMIA).all { mode ->
             Archaeology.referenceRowDp(mode, 260f,false,56f) in 38f..56f &&
-            Archaeology.referenceRowDp(mode, 480f,false,56f) in 56f..73f &&
+            Archaeology.referenceRowDp(mode, 480f,false,56f) in 56f..78f &&
             Archaeology.referenceRowDp(mode, 800f,true,56f) <= 52f &&
             Archaeology.referenceRowDp(mode, Float.NaN,false,56f) == 56f &&
             Archaeology.referenceStripDp(mode, 260f,false,40f) in 32f..40f &&

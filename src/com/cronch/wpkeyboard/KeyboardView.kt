@@ -129,6 +129,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     var spaceDragEnabled: Boolean = true
     /** Swipe/shape gesture typing (1.1.5). Service gates by field. */
     var swipeEnabled: Boolean = true
+    var adaptiveTapEnabled: Boolean = true
     var longPressDelayMs: Long = 350L
     var numberRowEnabled: Boolean = true
         set(v) { field = v; requestLayout(); invalidate() }
@@ -720,7 +721,9 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var swipeCandidate = false
     private var swiping = false
     private var swipePointerId = -1
-    private val swipePoints = ArrayList<SwipePoint>()
+    private val swipeTrace = GlideTrace()
+    private val swipePoints: List<SwipePoint> get() = swipeTrace.view
+    private var swipeIgnoreRest = false
     private val swipeDistinctKeys = mutableSetOf<String>()
     // Spacebar slide-to-cursor candidate: horizontal slide past
     // 18dp after a brief touch engages cursor control without
@@ -748,7 +751,38 @@ class KeyboardView(ctx: Context) : View(ctx) {
     }
     private fun resetSwipe() {
         swipeCandidate = false; swiping = false
-        swipePointerId = -1; swipePoints.clear(); swipeDistinctKeys.clear()
+        swipePointerId = -1; swipeTrace.clear(); swipeDistinctKeys.clear()
+    }
+    private fun recordGlideSample(x: Float, y: Float, release: Boolean = false) {
+        swipeTrace.add(SwipePoint(x,y), dp(2f), release)
+        keyAt(x,y)?.def?.code?.takeIf { it.length==1 && it[0].isLetter() }
+            ?.let { swipeDistinctKeys.add(it) }
+    }
+    private fun recordGlideEvent(event: MotionEvent, index: Int, release: Boolean = false,
+                                 allowEngage: Boolean = false) {
+        for (h in 0 until event.historySize) {
+            val x=event.getHistoricalX(index,h); val y=event.getHistoricalY(index,h)
+            recordGlideSample(x,y)
+            if (allowEngage && maybeEngageGlide(x,y)) engageGlide()
+        }
+        val x=event.getX(index); val y=event.getY(index)
+        recordGlideSample(x,y,release)
+        if(allowEngage && maybeEngageGlide(x,y)) engageGlide()
+    }
+    private fun maybeEngageGlide(x: Float, y: Float): Boolean =
+        !swiping && swipeShouldStart(kotlin.math.hypot(x-downX,y-downY),dp(22f),
+            swipeDistinctKeys.size,swipePathLength(swipePoints),contentW/GRID_UNITS)
+    private fun engageGlide() {
+        swiping = true; pressed = null
+        handler.removeCallbacks(longPressRunnable)
+        claimTouch()
+        listener?.onDiag("swipe start keys=${swipeDistinctKeys.size} points=${swipeTrace.size}")
+    }
+    private fun finishGlide(event: MotionEvent, pointerIndex: Int, alreadyRecorded: Boolean = false) {
+        if (!alreadyRecorded) recordGlideEvent(event,pointerIndex,release=true)
+        val pts=swipeTrace.snapshot()
+        listener?.onDiag("swipe end points=${pts.size} keys=${swipeDistinctKeys.size}")
+        listener?.onSwipe(pts,swipeCentersPx(),contentW/GRID_UNITS)
     }
     private fun swipeCentersPx(): Map<Char, SwipePoint> {
         val out = LinkedHashMap<Char, SwipePoint>()
@@ -1143,7 +1177,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
             (if (w10ReferenceActive) contentW / Archaeology.w10SizeFraction(w10ReferenceSize) else contentW) /
                 GRID_UNITS * Archaeology.gapFraction(uiMode, landscapeProfile()) else 0f
         val gapX = if (adjGapExact) dp(adjGapDp.toFloat()) else max(dp(gapDp), classicGap)
-        val gapY = if (adjGapExact) dp(adjGapDp + 1f) else max(dp(gapDp + 1f), classicGap)
+        val earlyReference = archaeologyActive && grid && !isPanel && (isWp7Era(uiMode) || uiMode == KbUiMode.WP80)
+        val gapY = if (adjGapExact) dp(adjGapDp + 1f)
+            else if (earlyReference) gapX // 480px WP7.8 reference: 6px both axes
+            else max(dp(gapDp + 1f), classicGap)
         fun wOf(def: KeyDef): Float = if (!adjSpaceWide) def.weight else when (def.code) {
             Layouts.SPACE -> def.weight + 1.6f
             ",", "." -> max(0.55f, def.weight - 0.25f)
@@ -1243,16 +1280,18 @@ class KeyboardView(ctx: Context) : View(ctx) {
             Page.UNICODE -> drawUnicodePanel(canvas, pal)
             else -> Unit
         }
-        // Metro turnstile: brief slide-in on page change.
-        val animMs = System.currentTimeMillis() - pageChangedAtMs
-        if (metroAnim && !archaeologyActive && animMs in 1..179) {
-            val p = animMs / 180f
-            canvas.save()
-            canvas.translate((1f - p) * width * 0.06f, 0f)
-            drawKeys(canvas, pal)
-            canvas.restore()
+        // Same independent transition duration, but keep painted key faces and
+        // hit coordinates fixed even when a tap lands during a page change.
+        drawKeys(canvas,pal)
+        val fade = if(metroAnim && !archaeologyActive && !isPanel)
+            pageFadeAlpha(System.currentTimeMillis()-pageChangedAtMs) else 0
+        if(fade>0) {
+            val styleBefore=paint.style
+            paint.style=Paint.Style.FILL; paint.color=pal.bg; paint.alpha=fade
+            canvas.drawRect(contentX,stripHeight,contentX+contentW,height.toFloat(),paint)
+            paint.alpha=255; paint.style=styleBefore
             postInvalidateDelayed(16L)
-        } else drawKeys(canvas, pal)
+        }
         drawSwipeTrail(canvas)
         if (toolbarMenuOpen) drawToolbarMenu(canvas, pal)
         if (nubShown && (page == Page.ALPHA || page == Page.SYM || page == Page.SYM2)) {
@@ -1785,8 +1824,15 @@ class KeyboardView(ctx: Context) : View(ctx) {
         // thread per row per frame: the clipboard ANR suspect.
         ellipsizeToWidth(text, maxWidth) { textPaint.measureText(it) }
 
+    private val earlyGlyphBounds = android.graphics.Rect()
     private fun drawKeys(canvas: Canvas, pal: Palette) {
         setKeyTypography()
+        val earlyReference = archaeologyActive && !isPanel && (isWp7Era(uiMode) || uiMode == KbUiMode.WP80)
+        val earlyLetterDp = if (earlyReference) {
+            keyLabelPaint.textSize = dp(20f)
+            keyLabelPaint.getTextBounds("e",0,1,earlyGlyphBounds)
+            Archaeology.earlyVisualLabelDp(uiMode,contentW / GRID_UNITS,earlyGlyphBounds.height().toFloat())
+        } else 20f
         // Shared horizontal shaders cover the visible board rather than
         // reducing the selected pair to one average hue at rest.
         fun restingShader(base: Int): android.graphics.Shader? {
@@ -1882,12 +1928,12 @@ class KeyboardView(ctx: Context) : View(ctx) {
                             spaceLabelTextDp(displayLabel(def),
                                 kr.rect.width() / density)
                         def.label.length > 2 -> 15f
-                        def.code.length == 1 && def.code[0].isLetterOrDigit() -> 20f
+                        def.code.length == 1 && def.code[0].isLetterOrDigit() -> earlyLetterDp
                         else -> 19f
                     }, adjLabelPct)) *
                         (keyOverrides[def.code]?.labelPct ?: 100) / 100f
-                    if (w10ReferenceActive) {
-                        keyLabelPaint.textSize *= Archaeology.w10KeyScale(true, w10ReferenceSize)
+                    if (w10ReferenceActive || earlyReference) {
+                        if (w10ReferenceActive) keyLabelPaint.textSize *= Archaeology.w10KeyScale(true, w10ReferenceSize)
                         val labelWidth = keyLabelPaint.measureText(displayLabel(def))
                         val textH = keyLabelPaint.descent() - keyLabelPaint.ascent()
                         // Label slider and per-key override still apply. In a very
@@ -3172,17 +3218,27 @@ class KeyboardView(ctx: Context) : View(ctx) {
     // ---------- touch ----------
     private fun keyAt(x: Float, y: Float, tapHint: Boolean = false): KeyRect? {
         if (w10ReferenceActive && (x < contentX || x > contentX + contentW)) return null
-        keyRects.firstOrNull { it.rect.contains(x, y) }?.let { return it }
-        val useHint = tapHint && archaeologyActive && !isWp7Era(uiMode) &&
-            page == Page.ALPHA && !passwordField && suggestionsEnabled
+        val useHint = tapHint && adaptiveTapEnabled && !editorMode && !passwordField &&
+            !autofillActive && !hasSelection && editorScope==EditorKeyboardScope.NORMAL &&
+            page == Page.ALPHA && suggestionsEnabled && (style != KbStyle.WP || !isWp7Era(uiMode))
+        keyRects.firstOrNull { it.rect.contains(x,y) }?.let { hit ->
+            return adaptiveContextTap(x,y,hit,keyRects,contentW/GRID_UNITS,nextTapHints,useHint,
+                {it.def.code},{it.rect.left},{it.rect.top},{it.rect.right},{it.rect.bottom}) ?: hit
+        }
+        if (y < stripHeight) return null
+        fun distance(kr: KeyRect): Float {
+            val dx=max(0f,max(kr.rect.left-x,x-kr.rect.right))
+            val dy=max(0f,max(kr.rect.top-y,y-kr.rect.bottom))
+            return dx*dx+dy*dy
+        }
+        val nearest=keyRects.minByOrNull(::distance) ?: return null
+        // Preserve the original nearest function key even in its gutter.
+        if (!useHint || nextTapHints.isEmpty() || nearest.def.code.singleOrNull()?.isLetter()!=true) return nearest
         return keyRects.minByOrNull { kr ->
-            val dx = max(0f, max(kr.rect.left - x, x - kr.rect.right))
-            val dy = max(0f, max(kr.rect.top - y, y - kr.rect.bottom))
-            val dist = dx * dx + dy * dy
-            val hinted = useHint && dy == 0f &&
-                (kr.def.code.singleOrNull()?.let { it in nextTapHints } == true)
-            Archaeology.gapScore(dist, hinted, contentW / GRID_UNITS)
-        }?.takeIf { y >= stripHeight }
+            val dy=max(0f,max(kr.rect.top-y,y-kr.rect.bottom))
+            val hinted=dy==0f && kr.def.code.singleOrNull()?.let{it.isLetter() && it.lowercaseChar() in nextTapHints}==true
+            Archaeology.gapScore(distance(kr),hinted,contentW/GRID_UNITS)
+        } ?: nearest
     }
 
     private var lastBuzzMs = 0L
@@ -3382,6 +3438,13 @@ class KeyboardView(ctx: Context) : View(ctx) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) swipeIgnoreRest=false
+        else if (swipeIgnoreRest) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                swipeIgnoreRest=false; releaseTouch()
+            }
+            return true
+        }
         val x = event.x; val y = event.y
         val previousTouchX = lastTouchX; val previousTouchY = lastTouchY
         lastPointerCount = event.pointerCount
@@ -3680,8 +3743,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         p.def.code.length == 1 && p.def.code[0].isLetter()) {
                         swipeCandidate = true
                         swipePointerId = event.getPointerId(0)
-                        swipePoints.add(SwipePoint(x, y))
-                        swipeDistinctKeys.add(p.def.code)
+                        swipeTrace.add(SwipePoint(x, y),0f)
+                        keyAt(x,y)?.def?.code?.takeIf { it.length==1 && it[0].isLetter() }?.let { swipeDistinctKeys.add(it) }
                     }
                 }
                 invalidate()
@@ -3722,7 +3785,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         pressed!!.def.code[0].isLetter()) {
                         swipeCandidate = true
                         swipePointerId = primaryPointerId
-                        swipePoints.add(SwipePoint(nx, ny))
+                        swipeTrace.add(SwipePoint(nx, ny),0f)
                         swipeDistinctKeys.add(pressed!!.def.code)
                     }
                     handler.postDelayed(longPressRunnable,
@@ -3736,6 +3799,12 @@ class KeyboardView(ctx: Context) : View(ctx) {
             MotionEvent.ACTION_POINTER_UP -> {
                 val upId = event.getPointerId(event.actionIndex)
                 if (consumedPointers.remove(upId)) return true
+                if (swiping && glideOwnerLifted(swipePointerId,upId,false)) {
+                    finishGlide(event,event.actionIndex)
+                    resetSwipe(); pressed=null; spaceCandidate=false
+                    swipeIgnoreRest=true; handler.removeCallbacks(longPressRunnable)
+                    releaseTouch(); invalidate(); return true
+                }
                 if (swiping || swipeCandidate || nubPotential ||
                     spaceCursorMode) { claimTouch(); return true }
                 return true
@@ -3744,8 +3813,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 if (swiping || swipeCandidate) {
                     // Glide left the window: cancel it, no commit,
                     // keyboard stays open.
-                    resetSwipe(); releaseTouch(); invalidate()
-                    return true
+                    resetSwipe(); pressed=null; swipeIgnoreRest=true
+                    releaseTouch(); invalidate(); return true
                 }
                 // Touch outside the keyboard window during a drag:
                 // end cursor mode cleanly, keyboard stays open.
@@ -3986,40 +4055,13 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         val idx = event.findPointerIndex(swipePointerId)
                         if (idx >= 0) {
                             val px = event.getX(idx); val py = event.getY(idx)
-                            val last = swipePoints.lastOrNull()
-                            if (last == null ||
-                                kotlin.math.hypot(px - last.x, py - last.y) > dp(2f)) {
-                                swipePoints.add(SwipePoint(px, py))
-                            }
-                            keyAt(px, py)?.let { kr ->
-                                if (kr.def.code.length == 1 &&
-                                    kr.def.code[0].isLetter()) {
-                                    swipeDistinctKeys.add(kr.def.code)
-                                }
-                            }
+                            recordGlideEvent(event,idx,allowEngage=true)
                             if (!swiping) {
-                                val unitPx = contentW / GRID_UNITS
-                                val dist = kotlin.math.hypot(
-                                    px - downX, py - downY)
-                                if (swipeShouldStart(dist, dp(22f),
-                                        swipeDistinctKeys.size,
-                                        swipePathLength(swipePoints), unitPx)) {
-                                    swiping = true
-                                    pressed = null
+                                val k = keyAt(px, py,tapHint=true)
+                                if (k != null && k != pressed && k.def.code != Layouts.BACK) {
+                                    pressed = k
                                     handler.removeCallbacks(longPressRunnable)
-                                    claimTouch()
-                                    listener?.onDiag("swipe start keys=" +
-                                        "${swipeDistinctKeys.size} points=" +
-                                        "${swipePoints.size}")
-                                } else {
-                                    val k = keyAt(px, py)
-                                    if (k != null && k != pressed &&
-                                        k.def.code != Layouts.BACK) {
-                                        pressed = k
-                                        handler.removeCallbacks(longPressRunnable)
-                                        handler.postDelayed(longPressRunnable,
-                                            longPressDelayMs)
-                                    }
+                                    handler.postDelayed(longPressRunnable,longPressDelayMs)
                                 }
                             }
                             lastTouchX = px; lastTouchY = py
@@ -4074,22 +4116,24 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 // call exists in any cursor path (grep-audited).
                 val wasNub = nubPotential
                 val wasSpace = spaceCursorMode
+                var releaseRecorded = false
+                if (!cancelled && !wasNub && !wasSpace && swipeCandidate && !swiping && !longPressFired && alternates.isEmpty()) {
+                    val ownerIndex=event.findPointerIndex(swipePointerId)
+                    if (ownerIndex>=0 && glideOwnerLifted(swipePointerId,event.getPointerId(event.actionIndex),false)) {
+                        recordGlideEvent(event,ownerIndex,release=true,allowEngage=true)
+                        releaseRecorded = true
+                    }
+                }
                 val wasSwipe = swiping
                 val wasEngaged = cursor.engaged
                 if (wasSwipe) {
                     // Lift commits the glide (service decodes);
                     // cancel commits nothing. Either way no letter
                     // key fires for this touch.
-                    if (!cancelled) {
-                        val pts = swipePoints.toList() +
-                            SwipePoint(x, y)
-                        listener?.onDiag("swipe end points=${pts.size} " +
-                            "keys=${swipeDistinctKeys.size}")
-                        listener?.onSwipe(pts, swipeCentersPx(),
-                            contentW / GRID_UNITS)
-                    } else {
-                        listener?.onDiag("swipe cancel, no commit")
-                    }
+                    val ownerIndex=event.findPointerIndex(swipePointerId)
+                    if (ownerIndex>=0 && glideOwnerLifted(swipePointerId,event.getPointerId(event.actionIndex),cancelled)) {
+                        finishGlide(event,ownerIndex,releaseRecorded)
+                    } else listener?.onDiag("swipe cancel or non-owner up, no commit")
                 }
                 if (wasNub || wasSpace) countSuppressedKey(x, y)
                 if (wasNub) {

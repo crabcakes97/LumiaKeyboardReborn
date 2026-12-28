@@ -15,11 +15,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewConfiguration
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -77,6 +77,10 @@ class SettingsActivity : Activity() {
     private var accentColor: Int = Accents.default
     private var theme: KbTheme = KbTheme.BLUE
     private var pageIndex: Int = 0
+    private val pivotGesture by lazy {
+        SettingsPivotGesture(ViewConfiguration.get(this).scaledTouchSlop.toFloat(), dp(52).toFloat())
+    }
+    private var pivotConsumesTouch = false
 
     private lateinit var headerRow: LinearLayout
     private lateinit var headerScroll: HorizontalScrollView
@@ -335,24 +339,79 @@ class SettingsActivity : Activity() {
         }
         scroll.addView(content, ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        // Horizontal swipe switches pivot page; vertical scroll still works.
-        val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onFling(
-                e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float
-            ): Boolean {
-                if (e1 == null) return false
-                val dx = e2.x - e1.x
-                if (kotlin.math.abs(dx) > dp(70) &&
-                    kotlin.math.abs(dx) > kotlin.math.abs(e2.y - e1.y) * 1.6f) {
-                    if (dx < 0 && pageIndex < 4) showPage(pageIndex + 1)
-                    else if (dx > 0 && pageIndex > 0) showPage(pageIndex - 1)
+        return scroll
+    }
+
+    private fun pointInside(view: View, rawX: Float, rawY: Float): Boolean {
+        if (!view.isShown || view.width <= 0 || view.height <= 0) return false
+        val origin = IntArray(2)
+        view.getLocationOnScreen(origin)
+        return rawX >= origin[0] && rawX < origin[0] + view.width &&
+            rawY >= origin[1] && rawY < origin[1] + view.height
+    }
+
+    // Sliders, editable text, horizontal lists and the key-size preview own
+    // their gestures. A radio/checkbox/button can receive a regular tap; a
+    // page drag that starts on one must cancel that pending click.
+    private fun reservesHorizontalTouch(view: View, rawX: Float, rawY: Float): Boolean {
+        if (!pointInside(view,rawX,rawY)) return false
+        if (view is SeekBar || view is EditText || view is HorizontalScrollView ||
+            view is KeyboardPreviewHost || view is KeyboardView ||
+            (view is TextView && view.isTextSelectable)) return true
+        if (view is ViewGroup) {
+            for (i in view.childCount-1 downTo 0)
+                if (reservesHorizontalTouch(view.getChildAt(i),rawX,rawY)) return true
+        }
+        return false
+    }
+
+    private fun cancelPivotChild(event: MotionEvent) {
+        val cancel = MotionEvent.obtain(event)
+        try {
+            cancel.action = MotionEvent.ACTION_CANCEL
+            super.dispatchTouchEvent(cancel)
+        } finally { cancel.recycle() }
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        // The Activity sees every event, even when a clickable descendant
+        // swallows DOWN or a ScrollView intercepts a later MOVE.
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                pivotConsumesTouch = false
+                val eligible = ::contentFrame.isInitialized && pointInside(contentFrame,event.rawX,event.rawY) &&
+                    !reservesHorizontalTouch(contentFrame,event.rawX,event.rawY)
+                pivotGesture.begin(pageIndex,event.rawX,event.rawY,eligible)
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                pivotGesture.cancel()
+                if (pivotConsumesTouch) return true
+            }
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+                val up = event.actionMasked == MotionEvent.ACTION_UP
+                if (!pivotConsumesTouch && event.pointerCount == 1 &&
+                    pivotGesture.move(event.rawX,event.rawY)) {
+                    pivotConsumesTouch = true
+                    cancelPivotChild(event)
+                }
+                if (pivotConsumesTouch) {
+                    if (up) {
+                        val next = if (event.pointerCount == 1)
+                            pivotGesture.release(event.rawX,event.rawY,pageIndex,pages.lastIndex) else null
+                        pivotConsumesTouch = false
+                        pivotGesture.cancel()
+                        if (next != null) showPage(next)
+                    }
                     return true
                 }
-                return false
+                if (up) pivotGesture.cancel()
             }
-        })
-        scroll.setOnTouchListener { _, event -> detector.onTouchEvent(event); false }
-        return scroll
+            MotionEvent.ACTION_CANCEL -> {
+                pivotGesture.cancel()
+                if (pivotConsumesTouch) { pivotConsumesTouch = false; return true }
+            }
+        }
+        return super.dispatchTouchEvent(event)
     }
 
     private fun showPage(index: Int, animate: Boolean = true) {
@@ -393,6 +452,7 @@ class SettingsActivity : Activity() {
             page.animate().translationX(0f).alpha(1f).setDuration(180).start()
         }
         headerScroll.post {
+            if (pageIndex != index) return@post
             val tv = headerViews[index]
             headerScroll.smoothScrollTo(maxOf(0, tv.left - dp(20)), 0)
         }
@@ -1451,6 +1511,9 @@ class SettingsActivity : Activity() {
         root.addView(settingRow("Swipe typing",
             "Glide across letters to type a word",
             Prefs.SWIPE_TYPING, true))
+        root.addView(settingRow("Adaptive touch targets",
+            "Use current word suggestions to gently expand nearby letter targets at ambiguous seams. Centers and sensitive fields are unchanged.",
+            Prefs.ADAPTIVE_TAP, true))
         Prefs.ensureUnfilteredMigration(prefs)
         root.addView(settingRow("Unfiltered dictionary",
             "Includes offensive words as manual completions only when almost spelled out.",
