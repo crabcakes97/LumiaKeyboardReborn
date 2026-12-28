@@ -17,6 +17,9 @@ The public comparative research is available in the [full firmware study](WP-STU
 
 ## 1.1.35 — Local GIFs and era-specific symbol icons
 
+**QA follow-up:** separate photo/GIF quotas, deduplicated language loading, cold-swipe diagnostics and ordering, background opt-in Space autocorrection, same-app word-order context, and return to letters when an ordinary keyboard reopen leaves the emoji panel. Confirmed same-editor screenshot restoration retains its panel; normal clipboard/helper behavior is unchanged. Physical device validation remains pending.
+
+
 - Modern: Clipboard → GIFs → Browse local GIFs and reuse saved GIFs. Original bytes preserve animation in compatible receiving apps; previews are static. No online GIF provider or network access. GIF and photo history can be cleared separately.
 - WP7/8 number/symbol page uses a more-symbols arrow instead of the Shift arrow. Windows 10 Mobile has an independently drawn circled chevron. Existing height settings and default geometry remain unchanged, including 8.1 and Update 2.
 - Warm sound pack remains available; no original Microsoft assets are shipped.
