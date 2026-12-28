@@ -30,12 +30,12 @@ build_edition() {
     local ed="$1" pkg label minsdk outfile
     if [ "$ed" = modern ]; then
         pkg="com.cronch.wpkeyboard"; label="Lumia Keyboard Reborn"
-        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.35.apk"
+        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.36.apk"
 
     else
         pkg="com.cronch.wpkeyboard.legacy"
         label="Lumia Keyboard Reborn Legacy"
-        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.35.apk"
+        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.36.apk"
     fi
     echo "== $ed edition ($pkg, minSdk $minsdk) =="
     local B="build/$ed"
@@ -94,7 +94,20 @@ PYEOF
     # or signature metadata are copied. Baseline SHA is checked before use.
     local ASSETS="assets"
     local baseline=""
-    if [ -n "${LUMIA_BASELINE34_APKS:-}" ]; then
+    if [ -n "${LUMIA_BASELINE35_APKS:-}" ]; then
+        local expected
+        if [ "$ed" = modern ]; then
+            baseline="$LUMIA_BASELINE35_APKS/LumiaKeyboardReborn-Modern-1.1.35.apk"
+            expected=a4b0c11b79d1067fbd77a3ccfa3b0e56d574a6be5a8c859cf7473204d2ea4255
+        else
+            baseline="$LUMIA_BASELINE35_APKS/LumiaKeyboardReborn-Legacy-1.1.35.apk"
+            expected=17a089d0f416ab92a949c6dce8e63876ea143632cf5ad9be7b5be7628115a0b6
+        fi
+        test -f "$baseline"
+        [ "$(sha256sum "$baseline" | awk '{print $1}')" = "$expected" ] || { echo "Exact .35 baseline hash check failed"; exit 1; }
+        baseline="$(realpath "$baseline")"
+        ASSETS="$B/assets"; mkdir -p "$ASSETS"
+    elif [ -n "${LUMIA_BASELINE34_APKS:-}" ]; then
         local expected
         if [ "$ed" = modern ]; then
             baseline="$LUMIA_BASELINE34_APKS/LumiaKeyboardReborn-Modern-1.1.34.apk"
@@ -385,7 +398,7 @@ case "${1:-all}" in
     legacy) build_edition legacy ;;
     all) build_edition modern; build_edition legacy
          if [ "${LUMIA_UNSIGNED_ONLY:-0}" != 1 ]; then
-             cp -f LumiaKeyboardReborn-Modern-1.1.35.apk LumiaKeyboardReborn-1.1.35.apk
+             cp -f LumiaKeyboardReborn-Modern-1.1.36.apk LumiaKeyboardReborn-1.1.36.apk
          fi ;;
     *) echo "usage: $0 [modern|legacy|all]"; exit 1 ;;
 esac
