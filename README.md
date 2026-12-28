@@ -1,3 +1,5 @@
+![CRONCH Labs](https://github.com/crabcakes97/CRONCH-Labs/blob/main/assets/cronch-labs.png?raw=true)
+
 Lumia Keyboard Reborn
 =====================
 
