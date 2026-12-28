@@ -11,7 +11,11 @@ No account. No cloud typing. Neither edition requests INTERNET. Automatic cloud 
 
 **Research and development:** Project Lumia Archaeology involved substantial comparison of public Lumia documentation, reference screenshots, confirmed firmware inventories and selected keyboard-component resource evidence across Windows Phone 7.8 through Windows 10 Mobile, plus published gesture-recognition and motor-control research. The custom Kotlin/Canvas IME and Poultry Prediction engine are written independently; AOSP LatinIME combined wordlists (Apache 2.0) contribute dictionary inputs alongside FrequencyWords, SCOWL and GeoNames. The exact LatinIME wordlist revision is not recorded. No Microsoft code, fonts, sounds or proprietary keyboard assets are incorporated. Read the [full firmware study](WP-STUDY.md) and see the [1.1.19 changelog](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.19).
 
-The public comparative research is available in [Windows Phone interaction study](https://github.com/crabcakes97/LumiaKeyboardReborn/blob/main/WP-INTERACTION-STUDY.md). The deeper private firmware/source audits are kept separately from public release material.
+The public comparative research is available in the [full firmware study](WP-STUDY.md) and [Windows Phone interaction and code-path study](WP-INTERACTION-STUDY.md). The latter includes the deeper Code-path Audit III: 77 specimen/module pairs, 70 with validated code entry points, 42,885 validated starts, 2,603,407 decoded instruction observations and 133,387 direct call-site observations across six verified handset images. These are bounded static observations, not unique recovered functions, source code, or proof of runtime parity.
+
+**1.1.28 — Quality-of-life and prediction responsiveness:** Clipboard Photos no longer remains open after normal keyboard dismissal; reopen letters (or the correct numeric pad) without clearing clipboard history, while deliberate same-editor screenshot/helper returns retain their panel. Ordinary suggestion ranking now uses a latest-only background worker, with current-editor and text validation before rendering; selected-word corrections and Space auto-correction confidence still use the existing synchronous paths. Optional correction lists are cached, and a separate bounded probation cache allows new words to be learned after the 500 established-word limit. Successfully committed composing words learn at punctuation and Enter; field-local context recognizes contractions without cross-app or protected-field learning. All .27 offensive-word ranking, 20 scrollable suggestions, and app-text suggestion controls remain; no added AI model or INTERNET permission. Both editions compiled and verified with the same production signing certificate. **1,181 host regression checks passed**, plus a separate background-worker smoke test. Host stress results are not full benchmark parity or evidence of zero device lag. The maintainer authorized production release; physical .28 validation remains welcome. See the [Code-path Audit III](WP-INTERACTION-STUDY.md#code-path-audit-iii--deeper-static-reinspection) and [release notes](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.28).
+
+**简体中文 — 1.1.28 质量与性能改进：** 正常关闭键盘后再次打开将返回字母键盘（数字输入框返回数字键盘），保留剪贴板内容。常规候选词计算移至后台线程，只保留最新待处理任务并验证当前输入框，避免旧候选词覆盖新输入。优化词典查询缓存和新词学习，支持标点、回车及缩写语境。保留离线预测、敏感词排序与 20 项候选词上限，无新增大模型或网络权限。两版使用原正式签名，1,181 项主机回归测试通过；仍欢迎真实设备的性能与交互测试。完整 Windows Phone 固件研究及深入代码路径审计见 [研究报告](WP-STUDY.md) 与 [交互研究](WP-INTERACTION-STUDY.md)。
 
 **1.1.27 — Performance, prediction and customization:** A fixed Reset to defaults control stays visible on Keyboard, Adjust and Typing. Restore only the selected keyboard profile or all keyboard settings, with a confirmation and no deletion of saved custom layouts, learned words, clipboard history or saved colors. Custom English layouts use a visual tap-two-keys swap draft, clearly labeled built-in and saved presets, atomic Save and apply / Edit / Delete actions and an optional manual-row editor. All historical and Modern profiles retain their existing interaction behaviors. This release improves the independent prediction engine: literal completions, conservative contextual ranking, case preservation, and learning only from accepted swipe words. No new model, network dependency or forced autocorrection. 1,167 host regression tests passed; the 80-case internal host replay scored 72/80 (90%). This is not an Android device-to-device comparison. See the [detailed changelog](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.27). The extended dictionary search optimizes extended dictionary length filtering without changing candidate ordering. The new suggestion policy gates all already-classified offensive terms to deliberate near-complete manual input, expands the scrollable strip to 20 candidates when available, and adds a default-on switch for suggestions from app-entered text (including third-party dictation), independent of microphone access.
 
@@ -23,7 +27,7 @@ The public comparative research is available in [Windows Phone interaction study
 
 **1.1.22 baseline (previously tested):** W10M's three reference-scaled sizes and measured URL layout, per-era layout settings, custom English letters/Colemak, swipe-to-symbol, W10M placement menu and space movement, cursor edge-repeat exclusivity, permission-aware screenshot picker hints, and a compact offline English context model (129,864 contexts; 553,750 continuation pairs) plus six-word field-local context. Normal synthetic top-1 swipe exceeded 90% on independent QWERTY and Colemak holdout traces; faster/rougher gestures remain below that target. WP7/8.1 appearance defaults unchanged. The original .22 build was signed and tested by the maintainer; behavior parity remains under review.
 
-Latest release: [v1.1.27](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.27)
+Latest release: [v1.1.28](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.28)
 
 **1.1.21 — Major Firmware-Informed Overhaul 🌷🌹🥀🪾:** Read-only keyboard component inspection covers six Lumia stock packages and a separate 1709 emulator reference; evidence and limitations are tracked in the research notes. WP8.1 visual reference proportions and symbol layout inform the original Flat implementation, with Update 2 sharing the family approximation. Windows 10 Mobile 1511 and 1709 have distinct research profiles and retain the same independently drawn W10M layout pending verified visual differences. The existing offline context uses up to four prior words and local field-scoped learning; the supplemental lexicon does not change the swipe or autocorrect ranking. Screenshot pickup and wrapped-line cursor navigation have targeted source fixes requiring physical-device QA. Both editions omit INTERNET, runtime model downloads and unrestricted voice recognizers. The supplemental tier leaves the original frequency, swipe and correction pools unchanged. Both signed APKs passed package integrity checks and 987 host regression tests passed. Known issue: screenshot pasting is not working yet on the maintainer's device; Windows 10 key spacing remains under review. See docs/SUPPLEMENTAL-LEXICON-AUDIT.json and the source attribution notices for the exact entry types and integrity checks.
 
@@ -49,7 +53,7 @@ Editions
 **Modern**
 The full build.
 
-**Download size: approximately 373 MB.** Most of that size is bundled language packs and the three offline Whisper models, so voice typing works without downloading models separately.
+**Download size: approximately 388 MB.** Most of that size is bundled language packs and the three offline Whisper models, so voice typing works without downloading models separately.
 
 - Offline Whisper voice typing
 - 2,000,000 original English dictionary entries plus a separate supplemental lexicon of 3,000,000 attested rare forms and proper names; supplemental manual-prefix lookup only (Modern)
@@ -62,7 +66,7 @@ The full build.
 - 11 languages
 
 **Legacy**
-The lightweight build for older Android devices. **Download size: ~3.38 MB.**
+The lightweight build for older Android devices. **Download size: ~3.54 MB.**
 
 - Small install size
 - Basic cursor control
@@ -116,12 +120,12 @@ Edition comparison
 | Dictionary | Lightweight | 2,000,000 original English entries + 3,000,000 supplemental entries |
 | Native code | None | Yes, voice only |
 | Network | No network permission | No network permission |
-| Download size | ~3.53 MB | ~373.52 MB |
+| Download size | ~3.54 MB | ~388.15 MB |
 
 Build
 -----
 
-Requires JDK 21, Android SDK 34 (build-tools and platform), and kotlinc. For the 1.1.27 release-reproduction path, set `LUMIA_BASELINE25_APKS` to a directory containing both original signed [1.1.25 APKs](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.25). The build checks their exact hashes and reuses only unchanged models/dictionaries/native CPU payloads; all Kotlin, resources and manifests are rebuilt. The optional ARM64 Vulkan library is pinned, with its source wrapper/build script and third-party licenses included; set `LUMIA_UNSIGNED_ONLY=1` for local unsigned testing. Set `LUMIA_SIGNING_PASSWORD` privately for your local development keystore; never commit a keystore or its credentials.
+Requires JDK 21, Android SDK 34 (build-tools and platform), and kotlinc. A source build no longer requires a prior signed APK: Modern requires the licensed offline model files (set `LUMIA_MODEL_ASSETS`) and native CPU libraries built via `native/build-native.sh`; Legacy does not need models or native libraries. For the optional 1.1.27 release-reproduction path, set `LUMIA_BASELINE25_APKS` to a directory containing both original signed [1.1.25 APKs](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.25). The build checks their exact hashes and reuses only unchanged models/dictionaries/native CPU payloads; all Kotlin, resources and manifests are rebuilt. The optional ARM64 Vulkan library is pinned, with its source wrapper/build script and third-party licenses included; set `LUMIA_UNSIGNED_ONLY=1` for local unsigned testing. Set `LUMIA_SIGNING_PASSWORD` privately for your local development keystore; never commit a keystore or its credentials.
 
 ```sh
 ./build.sh all
@@ -138,4 +142,4 @@ Found a bug? Open an issue in [GitHub Issues](https://github.com/crabcakes97/Lum
 
 The Emoji 18.0 picker includes 3,972 unique RGI/component sequences with Unicode CLDR 49 English names and aliases (Unicode License V3; see docs/EMOJI-CATALOG-PROVENANCE.md, docs/UNICODE-CLDR-LICENSE.txt and the bundled notices). Actual glyph availability follows the installed Android font; no OEM artwork or stickers are bundled.
 
-The 1.1.27 production packaging used Kotlin 1.9.24 and JDK 21. Android SDK 34 resources retained. Original signed model/native assets were reused unchanged; source ZIP never contains signing credentials.
+The 1.1.28 production packaging used Kotlin 1.9.24 and JDK 21. Android SDK 34 resources retained. Original signed model/native assets were reused unchanged; source ZIP never contains signing credentials.

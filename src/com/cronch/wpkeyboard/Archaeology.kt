@@ -403,8 +403,8 @@ private fun contextTail(prior: String, maxWords: Int): List<String> {
     if (prior.lastOrNull()?.isWhitespace() != true ||
         prior.lastOrNull() == '\n' || prior.lastOrNull() == '\r') return emptyList()
     val sentence = prior.trimEnd().takeLastWhile { it !in ".!?;\n\r" }
-    return sentence.lowercase().split(contextWhitespace).takeLast(maxWords)
-        .takeLastWhile { it.isNotEmpty() && it.length <= 24 && it.all(Char::isLetter) }
+    return sentence.lowercase().replace('’', '\'').split(contextWhitespace).takeLast(maxWords)
+        .takeLastWhile { it.isNotEmpty() && it.length <= 24 && it.all { c -> c.isLetter() || c == '\'' } }
 }
 
 /** Field-scoped contextual word ranking. Only dictionary-known letters are observed by the caller;
@@ -424,8 +424,8 @@ class LocalContextRanker(private val maxContexts: Int = 192, private val maxCand
         if (prefix.isEmpty()) before else if (before.endsWith(prefix, true)) before.dropLast(prefix.length) else null
 
     fun observe(before: String, word: String, allowed: (String) -> Boolean) {
-        val w = word.lowercase()
-        if (w.isEmpty() || w.length > 24 || !w.all(Char::isLetter) || !allowed(w)) return
+        val w = word.lowercase().replace('’', '\'')
+        if (w.isEmpty() || w.length > 24 || !w.all { it.isLetter() || it == '\'' } || !allowed(w)) return
         val prev = prior(before.trimEnd(), word) ?: return
         for (k in keys(prev).asReversed()) {
             if (!k.split(' ').all(allowed)) continue

@@ -13,7 +13,6 @@
 # (Apache 2.0) from Google Maven; its res/ files live in res/.
 set -euo pipefail
 cd "$(dirname "$0")"
-: "${LUMIA_BASELINE25_APKS:?Exact signed production .25 payload directory required}"
 
 SDK="${ANDROID_SDK:-$HOME/workspace/toolchain/android-sdk}"
 BT="$SDK/build-tools/34.0.0"
@@ -31,12 +30,12 @@ build_edition() {
     local ed="$1" pkg label minsdk outfile
     if [ "$ed" = modern ]; then
         pkg="com.cronch.wpkeyboard"; label="Lumia Keyboard Reborn"
-        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.27-r4.apk"
+        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.28.apk"
 
     else
         pkg="com.cronch.wpkeyboard.legacy"
         label="Lumia Keyboard Reborn Legacy"
-        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.27-r4.apk"
+        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.28.apk"
     fi
     echo "== $ed edition ($pkg, minSdk $minsdk) =="
     local B="build/$ed"
@@ -178,7 +177,7 @@ PYEOF
     "$BT/aapt2" compile --dir "$B/res" -o "$B/res.zip"
     local EXTRA=()
     if [ "$ed" = modern ]; then
-        EXTRA=(--extra-packages androidx.autofill -0 lxs -0 ctx)
+        EXTRA=(--extra-packages androidx.autofill -0 lxs -0 ctx -0 bin)
     fi
     "$BT/aapt2" link \
         -o "$B/unsigned.apk" \
@@ -360,7 +359,7 @@ case "${1:-all}" in
     legacy) build_edition legacy ;;
     all) build_edition modern; build_edition legacy
          if [ "${LUMIA_UNSIGNED_ONLY:-0}" != 1 ]; then
-             cp -f LumiaKeyboardReborn-Modern-1.1.27-r4.apk LumiaKeyboardReborn-1.1.27.apk
+             cp -f LumiaKeyboardReborn-Modern-1.1.28.apk LumiaKeyboardReborn-1.1.27.apk
          fi ;;
     *) echo "usage: $0 [modern|legacy|all]"; exit 1 ;;
 esac

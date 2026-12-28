@@ -552,11 +552,15 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
     }
 
+    private data class ClipboardHide(val editor: String?, val helper: Boolean, val explicitBack: Boolean)
+    private var clipboardHide: ClipboardHide? = null
+    private var currentInputClass = 1
     private val sessionContext = LocalContextRanker()
     @Volatile private var corpusContext: CorpusContextModel? = null
     private var contextLearningAllowed = false
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        invalidatePrediction()
         super.onStartInputView(info, restarting)
         lastPredictionStamp = null
         selectedWordCandidates = null
@@ -570,6 +574,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val inputType = info?.inputType ?: InputType.TYPE_CLASS_TEXT
         val field = classifyEditorInput(inputType)
         val cls = field.inputClass
+        currentInputClass = cls
         passwordField = field.password
         val uriOrEmail = field.uriOrEmail
         fieldAllowsSuggestions = field.suggestions
@@ -592,7 +597,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val editorKey = (info?.packageName ?: "?") + "/" +
             (info?.fieldId ?: -1) + "/" + inputType
         val sameVisibilityEditor = editorKey == currentEditorKey
-        if (!sameVisibilityEditor || passwordField || credentialField) rejectedCorrectionRetry.clear()
+        if (!sameVisibilityEditor || passwordField || credentialField) {
+            rejectedCorrectionRetry.clear()
+            view?.suggestions = emptyList(); view?.emojiSuggestions = emptyList()
+        }
         if (!sameVisibilityEditor || !visibilityGuard.inputActive) editorStartedAtMs = System.currentTimeMillis()
         visibilityGuard.onInputStarted(sameVisibilityEditor)
         contextLearningAllowed = fieldAllowsSuggestions &&
@@ -666,6 +674,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        invalidatePrediction()
         Diag.log(this, "onFinishInputView finishing=$finishingInput" +
             " page=${view?.page} " + hideContextTag())
         stopRecording(discard = true)
@@ -691,6 +700,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onWindowHidden() {
+        invalidatePrediction()
         applyScreenshotMark()
         // Hide during/just after cursor drag = transient signal,
         // not NO_SIGNAL (Kyle log 23:04:10 space-cursor hide).
@@ -703,6 +713,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         editorKeyAtHide = currentEditorKey
         val now = System.currentTimeMillis()
+        clipboardHide = if ((view?.page ?: pendingPage) == Page.CLIPBOARD)
+            ClipboardHide(currentEditorKey,pendingHelper != null && helperOrigin == currentEditorKey,visibilityGuard.intentionalDismiss)
+            else null
         val decision = visibilityGuard.onHidden(now)
         mainHandler.removeCallbacks(screenshotPoll)
         Diag.log(this, "onWindowHidden decision=$decision" +
@@ -725,6 +738,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onFinishInput() {
+        invalidatePrediction()
         lastPredictionStamp = null
         deferredSwipeLearning.discard()
         rejectedCorrectionRetry.clear()
@@ -745,6 +759,15 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     override fun onWindowShown() {
         Diag.log(this, "onWindowShown page=${view?.page}")
+        val clipboardReturn = clipboardHide
+        clipboardHide = null
+        val screenshot = visibilityGuard.hasRecentScreenshot(System.currentTimeMillis())
+        if (clipboardReturn != null && (view?.page ?: pendingPage) == Page.CLIPBOARD) {
+            pendingPage = Page.valueOf(pageAfterClipboardReopen("CLIPBOARD", currentInputClass,
+                clipboardReturn.editor == currentEditorKey,clipboardReturn.helper,
+                screenshot,clipboardReturn.explicitBack))
+            view?.page = pendingPage
+        }
         visibilityGuard.onShown()
         if (!visibilityGuard.inputActive) minimizeIfStillInactive()
         startScreenshotPolling()
@@ -774,6 +797,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onUnbindInput() {
+        invalidatePrediction()
         deferredSwipeLearning.discard()
         sessionContext.clear(); contextLearningAllowed = false
         voiceResultGeneration++
@@ -857,6 +881,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onDestroy() {
+        invalidatePrediction(); predictionWorker.close()
         imageHistoryEpoch.incrementAndGet()
         voiceResultGeneration++
         stopRecording(discard = true)
@@ -1774,7 +1799,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         guardStaleComposing(reason)
         if (composingText.isEmpty()) return
         val w = composingText; composingText = ""
-        currentInputConnection?.commitText(w, 1)
+        val beforeForContext = if (reason == "enter") textBefore(160) else ""
+        if (currentInputConnection?.commitText(w, 1) == true && reason == "enter")
+            observeTypedWord(w, beforeForContext = beforeForContext)
         Diag.log(this, "COMPOSE",
             "finish reason=$reason len=${w.length} shift=${shift.mode}")
     }
@@ -1845,8 +1872,12 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 ic.deleteSurroundingText(1, 0)
                 lastSwipeWord = null; lastSwipeAlternatives = emptyList()
             }
-            val w = composingText; composingText = ""
-            ic.commitText(w + out, 1)
+            val w = composingText
+            val beforeForContext = if (w.isNotEmpty()) textBefore(160) else ""
+            composingText = ""
+            if (ic.commitText(w + out, 1) && w.isNotEmpty() &&
+                out.any { !it.isLetterOrDigit() && it != '\'' && it != '’' })
+                observeTypedWord(w, beforeForContext = beforeForContext)
             if (w.isNotEmpty()) Diag.log(this, "COMPOSE",
                 "commit punct len=${w.length} shift=${shift.mode}")
         }
@@ -1893,9 +1924,13 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         v.suggestions = distinct
     }
 
+    private val predictionWorker = LatestPredictionWorker()
+    private var predictionGeneration = 0L
+    private fun invalidatePrediction() { predictionGeneration++; predictionWorker.clear() }
     private var lastPredictionStamp: Long? = null
 
     private fun clearAppTextSuggestions() {
+        invalidatePrediction()
         lastPredictionStamp = null
         emojiMatch = null
         selectedWordCandidates = null
@@ -1905,6 +1940,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun updateSuggestions(editorBefore: String? = null) {
+        invalidatePrediction()
         lastPredictionStamp = null
         emojiMatch = null
         guardStaleComposing("suggestions")
@@ -1936,121 +1972,54 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val before = editorBefore ?: textBefore(160)
         lastPredictionStamp = editorPredictionStamp(before)
         val word = typedWord(before)
-        val historical = Archaeology.active(Prefs.uiMode(p), Prefs.style(p))
-        val suggestionLocale = java.util.Locale(activeLang.code)
-        val contextEnabled = Archaeology.contextualPrediction(v.uiMode, Prefs.style(p))
-        val canLearnContext = contextEnabled && contextLearningAllowed && Prefs.learn(p)
+        val profile = v.uiMode
+        val style = Prefs.style(p)
+        val contextEnabled = Archaeology.contextualPrediction(profile, style)
+        val learn = Prefs.learn(p)
+        val canLearnContext = contextEnabled && contextLearningAllowed && learn
         if (!canLearnContext) sessionContext.clear()
-        val contextWords = if (contextEnabled) mergeContextSuggestions(
-            if (canLearnContext) sessionContext.suggest(before, word) else emptyList(),
-            if (activeLang == KbLanguage.EN) corpusContext?.suggestions(before, word, 8).orEmpty() else emptyList(),
-            Archaeology.contextWords(if (Prefs.style(p) == KbStyle.WP) v.uiMode else KbUiMode.LUMIA, activeLang, before, word),
-            word, 5, Archaeology.specificContextWords(
-                if (Prefs.style(p) == KbStyle.WP) v.uiMode else KbUiMode.LUMIA, activeLang, before, word)) { Profanity.predictionAllowed(it, Prefs.allowOffensive(p), Prefs.racialSlurPredictions(p)) &&
-                MatureLexicon.manualAllowed(it,word,Prefs.allowOffensive(p)) }
-        else emptyList()
-        if (word.isEmpty()) {
-            // After a completed tap-typed word, show only manual context candidates.
-            // Swipe alternatives above retain priority; no new learning or auto-commit.
-            v.suggestions = contextWords.map { predictionCase("",it,shift.mode,suggestionLocale) }
-            v.emojiSuggestions = emptyList()
-            if (historical && !isWp7Era(v.uiMode))
-                v.nextTapHints = Archaeology.initialTapHints(contextWords)
-            return
-        }
-        val list = activeWordList()
-        val english = activeLang == KbLanguage.EN
-        // Unfiltered dictionary works in every language (1.1.14);
-        // slang/tech lists stay English-only.
-        val allowOffensive = Prefs.allowOffensive(p)
-        val allowSlurs = Prefs.racialSlurPredictions(p)
-        val learnedOrdered = if (Prefs.learn(p)) learned.learned() else emptyList()
-        val learnedSet = learnedOrdered.toSet()
-        val mode = Prefs.autocorrectMode(p)
-        val slangOn = english && Prefs.slangDict(p)
-        val techOn = english && Prefs.techDict(p)
-        val adjacency = Prefs.correctionAdjacency(p, activeLang)
-        val rawCorrections = if (mode == AutocorrectMode.OFF || list == null) emptyList()
-            else list.corrections(word, learnedSet, 6, allowOffensive,
-                slangOn, techOn, allowSlurs, adjacency)
         val preceding = if (before.endsWith(word)) before.dropLast(word.length) else ""
-        val correctionContext = if (contextEnabled && rawCorrections.size > 1 && preceding.isNotBlank())
-            mergeContextSuggestions(
-                if (canLearnContext) sessionContext.suggest(preceding, "") else emptyList(),
-                if (english) corpusContext?.suggestions(preceding, "", 8).orEmpty() else emptyList(),
-                Archaeology.contextWords(if (Prefs.style(p) == KbStyle.WP) v.uiMode else KbUiMode.LUMIA,
-                    activeLang, preceding, ""), "", 8) {
-                Profanity.predictionAllowed(it, allowOffensive, allowSlurs) &&
-                    !MatureLexicon.containsToken(it)
-            } else emptyList()
-        val corrections = rankContextCorrections(word, rawCorrections, correctionContext, adjacency)
-        val completions = if (list == null) emptyList()
-            else list.suggest(word, learnedSet, learnedOrdered, MAX_STRIP_SUGGESTIONS,
-                allowOffensive, slangOn, techOn, allowSlurs,
-                includeCorrections = false)
-                // Keep canonical-case exact forms (twrp -> TWRP).
-                .filter { it != word }
-                .map { c ->
-                    if (shift.isShifted && corrections.isEmpty() &&
-                        c == c.lowercase())
-                        c.replaceFirstChar { it.uppercaseChar() } else c
-                }
-        val phrases = phraseSuggestions(word, allowOffensive, slangOn, techOn, allowSlurs)
-        // Poultry Prediction Engine: CRONCH first, then emoji/phrase,
-        // then normal suggestions if space. Manual tap only.
-        val prevWord = (if (before.endsWith(word))
-            before.dropLast(word.length) else before).trimEnd()
-            .split(Regex("[^\\p{L}']+")).lastOrNull { it.isNotEmpty() }
-        val cronch = CronchEngine.suggestions(word, prevWord, Prefs.cronchMode(p))
-        val cronchEmoji = cronch.firstOrNull { CronchEngine.isEmojiEntry(it) }
-        val cronchText = cronch.filter { !CronchEngine.isEmojiEntry(it) }
-        // Emoji slot at strip end, e.g. crunch -> CRONCH | cronch | 🐔.
-        val asciiFace = AsciiKeywords.face(word)
-        val emojis = when {
-            cronchEmoji != null -> listOf(cronchEmoji)
-            else -> {
-                emojiMatch = EmojiKeywords.match(before, word, Prefs.emojiSuggestions(p) &&
-                    (!Archaeology.active(Prefs.uiMode(p), Prefs.style(p)) ||
-                        Archaeology.contextualEmoji(Prefs.uiMode(p))))
-                listOfNotNull(emojiMatch?.emoji ?: asciiFace)
+        val input = PredictionInput(before,word,profile,style,
+            if (style == KbStyle.WP) profile else KbUiMode.LUMIA,activeLang,shift.mode,
+            contextEnabled,canLearnContext,
+            if (canLearnContext) sessionContext.suggest(before,word) else emptyList(),
+            if (canLearnContext) sessionContext.suggest(preceding,"") else emptyList(),
+            activeWordList(),corpusContext,
+            if (learn) learned.learned().toList() else emptyList(),
+            Prefs.autocorrectMode(p),learn,contextLearningAllowed,Prefs.allowOffensive(p),Prefs.racialSlurPredictions(p),
+            Prefs.slangDict(p),Prefs.techDict(p),Prefs.cronchMode(p),Prefs.emojiSuggestions(p),
+            Prefs.correctionAdjacency(p,activeLang))
+        val generation = predictionGeneration
+        val editor = currentEditorKey
+        val expectedPage = v.page
+        v.suggestions = pendingLiteralSuggestions(v.suggestions,word,input.allowOffensive,input.allowSlurs)
+        v.emojiSuggestions = emptyList()
+        predictionWorker.submit {
+            val result = computePrediction(input)
+            mainHandler.post {
+                if (generation != predictionGeneration || editor != currentEditorKey ||
+                    view !== v || v.hasSelection || passwordField || credentialField ||
+                    !visibilityGuard.visible || !visibilityGuard.inputActive ||
+                    !fieldAllowsSuggestions || v.page != expectedPage ||
+                    shift.mode != input.shift || activeLang != input.lang ||
+                    v.uiMode != input.profile || Prefs.style(Prefs.get(this)) != input.style ||
+                    lastAutoFix != null || lastSwipeWord != null ||
+                    textBefore(160) != input.before) return@post
+                val current = Prefs.get(this)
+                if (!Prefs.suggestionsForLanguage(current,activeLang) ||
+                    Prefs.autocorrectMode(current) != input.mode ||
+                    Prefs.learn(current) != input.learn ||
+                    Prefs.allowOffensive(current) != input.allowOffensive ||
+                    Prefs.racialSlurPredictions(current) != input.allowSlurs ||
+                    Prefs.slangDict(current) != input.slang || Prefs.techDict(current) != input.tech ||
+                    Prefs.cronchMode(current) != input.cronch ||
+                    Prefs.emojiSuggestions(current) != input.emoji) return@post
+                emojiMatch = result.emojiMatch
+                v.suggestions = result.suggestions
+                v.emojiSuggestions = result.emojis
+                v.nextTapHints = result.hints
             }
         }
-        v.emojiSuggestions = emojis
-        var normal = stripSuggestionsUnfiltered(corrections,
-            completions, word, MAX_STRIP_SUGGESTIONS, allowOffensive)
-            .filter { n -> cronchText.none { it.equals(n, ignoreCase = true) } }
-        // WP: corrected word tapped -> original shown first after it.
-        // Manual mode: correction first, original second, swipe for more.
-        if (corrections.isNotEmpty() && list?.contains(word) != true &&
-            word !in learnedSet) {
-            normal = (listOf(corrections.first(), word) +
-                normal.filter { it != corrections.first() && it != word })
-        }
-        if (list != null) normal = preferLiteralCompletions(word,normal,completions,
-            list.isFrequentWord(word) || word.lowercase() in learnedSet, list.explicitCorrection(word)) {
-            list.isFrequentWord(it) || it.lowercase() in learnedSet
-        }
-        val merged = (cronchText + contextWords + normal + phrases + completions.filter(Profanity::deliberateOnly))
-            .distinctBy { it.lowercase() }.toMutableList()
-        // +word add-to-dictionary entry when the word is unknown.
-        val known = list?.contains(word) == true ||
-            (english && (TechDict.isTech(word) || Slang.isSlang(word) ||
-            Profanity.isProfane(word)))
-        if (Prefs.learn(p) && contextLearningAllowed &&
-            offerAddWord(word, known, word in learnedSet)) {
-            merged.add("+" + word)
-        }
-        val eligible = merged.filter {
-            MatureLexicon.manualAllowed(it,word,allowOffensive) &&
-                (!Profanity.deliberateOnly(it) ||
-                    Profanity.predictionAllowed(it, allowOffensive, allowSlurs, word))
-        }
-        val tail = eligible.filter(Profanity::deliberateOnly).take(2)
-        v.suggestions = (eligible.filterNot(Profanity::deliberateOnly).take(MAX_STRIP_SUGGESTIONS-tail.size) + tail)
-            .map { predictionCase(word,it,shift.mode,suggestionLocale) }
-            .distinctBy { it.lowercase() }.take(MAX_STRIP_SUGGESTIONS)
-        if (historical && !isWp7Era(v.uiMode))
-            v.nextTapHints = Archaeology.nextLetters(word, contextWords + completions)
     }
 
     private fun commit(text: String) {
@@ -2078,7 +2047,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             ?.let { observeTypedWord(it.lowercase()) }
     }
 
-    private fun observeTypedWord(word: String, deliberate: Boolean = false) {
+    private fun observeTypedWord(word: String, deliberate: Boolean = false, beforeForContext: String? = null) {
         val p = Prefs.get(this)
         refreshLearnedReset(p)
         if (' ' in word || MatureLexicon.containsToken(word)) return // no automatic learning of mature lexicon
@@ -2092,7 +2061,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         if (list?.contains(word) == true) {
             if (contextLearningAllowed && Archaeology.contextualPrediction(Prefs.uiMode(p), Prefs.style(p))) {
-                sessionContext.observe(textBefore(160), word) { candidate ->
+                sessionContext.observe(beforeForContext ?: textBefore(160), word) { candidate ->
                     list.contains(candidate) && Profanity.predictionAllowed(candidate, Prefs.allowOffensive(p), Prefs.racialSlurPredictions(p))
                 }
             }

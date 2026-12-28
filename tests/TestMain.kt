@@ -480,7 +480,43 @@ private fun deliberatePrefixRegression(wl: WordList) {
 
 }
 
+private fun maintenance28Regression() {
+    check("clipboard ordinary hide returns letters", pageAfterClipboardReopen("CLIPBOARD",1,true,false,false,false) == "ALPHA")
+    check("clipboard ordinary numeric hide returns pad", pageAfterClipboardReopen("CLIPBOARD",2,true,false,false,false) == "NUMBER")
+    check("clipboard confirmed screenshot preserves", pageAfterClipboardReopen("CLIPBOARD",1,true,false,true,false) == "CLIPBOARD")
+    check("clipboard helper return preserves", pageAfterClipboardReopen("CLIPBOARD",1,true,true,false,false) == "CLIPBOARD")
+    check("explicit Back wins over screenshot/helper", pageAfterClipboardReopen("CLIPBOARD",1,true,true,true,true) == "ALPHA")
+    check("different field cannot preserve clipboard", pageAfterClipboardReopen("CLIPBOARD",1,false,true,true,false) == "ALPHA")
+    check("new editor never inherits clipboard",pageForNewInput(1,"CLIPBOARD")=="ALPHA")
+    val learned = LearnedWords(2)
+    learned.addNow("alpha"); learned.addNow("beta")
+    check("full cache first use remains probation", !learned.observe("gamma"))
+    check("full cache new word promotes", learned.observe("gamma") && learned.isLearned("gamma") && learned.learnedCount == 2)
+    val full = LearnedWords()
+    repeat(500) { n -> full.addNow("word" + (('a'.code + n/26).toChar()) + (('a'.code+n%26).toChar())) }
+    full.observe("novelword")
+    val restored = LearnedWords.decode(full.encode())
+    check("probation survives full cache persistence",restored.observe("novelword") && restored.isLearned("novelword") && restored.learnedCount==500)
+    val context = LocalContextRanker()
+    context.observe("don't worry", "worry") { true }
+    check("contraction context", context.suggest("don't w", "w") == listOf("worry"))
+    val entered = java.util.concurrent.CountDownLatch(1)
+    val release = java.util.concurrent.CountDownLatch(1)
+    val done = java.util.concurrent.CountDownLatch(1)
+    val events = java.util.Collections.synchronizedList(mutableListOf<Int>())
+    val worker = LatestPredictionWorker()
+    worker.submit { events.add(1); entered.countDown(); release.await() }
+    check("worker starts",entered.await(3,java.util.concurrent.TimeUnit.SECONDS))
+    worker.submit { events.add(2) }
+    worker.submit { events.add(3); done.countDown() }
+    release.countDown()
+    check("worker latest-only coalescing",done.await(3,java.util.concurrent.TimeUnit.SECONDS) && events.toList()==listOf(1,3))
+    worker.close()
+    check("pending literal candidates only", pendingLiteralSuggestions(listOf("change","nice","check"),"ch",true,true)==listOf("change","check"))
+}
+
 fun main(args: Array<String>) {
+    maintenance28Regression()
     screenshotGradientRegression()
     customLayoutRegression()
     roundTwoRegression()

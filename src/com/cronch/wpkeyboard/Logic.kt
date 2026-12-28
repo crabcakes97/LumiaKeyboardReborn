@@ -1281,6 +1281,14 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
             cleaned.drop(freqTier).filter { it.lowercase() !in seenFreq })
     }
 
+    private val slangCorrectionExtras by lazy {
+        Slang.singleWords.filter { it !in freqSet && it.all { c -> c.isLetter() || c == '\'' } }
+            .map { freqTier / 8 to it }
+    }
+    private val techCorrectionExtras by lazy {
+        TechDict.singleTerms.filter { it.lowercase() !in freqSet }.map { freqTier / 8 to it }
+    }
+
     fun contains(word: String): Boolean {
         val l = word.lowercase()
         return l in freqSet || extended.contains(l) || supplemental?.contains(l) == true
@@ -1385,13 +1393,10 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
             extended.candidates(bucketChars, word.length - 1,
                 word.length + 1, cap = 600).map { freqTier to it }
         else emptyList()
-        val pool: List<Pair<Int, String>> =
-            bucketChars.flatMap { freqByFirst[it].orEmpty() } + extendedPool +
-            (if (allowSlang) Slang.singleWords.filter { it !in freqSet &&
-                it.all { c -> c.isLetter() || c == '\'' } }
-                .map { freqTier / 8 to it } else emptyList()) +
-            (if (allowTech) TechDict.singleTerms.filter { it.lowercase() !in freqSet }
-                .map { freqTier / 8 to it } else emptyList())
+        val pool = bucketChars.asSequence().flatMap { freqByFirst[it].orEmpty().asSequence() } +
+            extendedPool.asSequence() +
+            (if (allowSlang) slangCorrectionExtras.asSequence() else emptySequence()) +
+            (if (allowTech) techCorrectionExtras.asSequence() else emptySequence())
         for ((idx, w) in pool) {
             val wl = w.lowercase()
             if (wl == word) continue
@@ -2394,69 +2399,65 @@ fun doubleSpacePeriodWanted(enabled: Boolean, before: String, lastTapMs: Long,
  */
 class LearnedWords(private val cap: Int = 500) {
     private val counts = LinkedHashMap<String, Int>()
-    // Cached learned() (1.1.11): filter+sort ran twice per
-    // keystroke in updateSuggestions. Invalidated on change.
+    private val probation = LinkedHashMap<String, Int>()
     private var learnedCache: List<String>? = null
-
+    init { require(cap > 0) }
     private fun clean(word: String): String? {
-        val w = word.lowercase().trim()
+        val w = word.lowercase().trim().replace('’', '\'')
         if (w.length < 2 || w.length > 24) return null
         if (!w.all { it.isLetter() || it == '\'' }) return null
         return w
     }
-
-    /** Count one committed use. Returns true if the word is now learned. */
     fun observe(word: String): Boolean {
         val w = clean(word) ?: return false
-        counts[w] = (counts[w] ?: 0) + 1
-        learnedCache = null
-        trim()
-        return isLearned(w)
+        val old = counts[w]
+        if (old != null) {
+            counts.remove(w); counts[w] = if (old < Int.MAX_VALUE) old + 1 else old
+            learnedCache = null; return true
+        }
+        if (probation.remove(w) != null) { promote(w, 2); return true }
+        probation[w] = 1
+        while (probation.size > 128) probation.remove(probation.keys.first())
+        return false
     }
-
-    fun addNow(word: String): Boolean {
-        val w = clean(word) ?: return false
-        counts[w] = maxOf(counts[w] ?: 0, 2)
-        learnedCache = null
-        trim()
-        return true
-    }
-
-    fun isLearned(word: String): Boolean = (counts[word.lowercase()] ?: 0) >= 2
-
-    fun learned(): List<String> = learnedCache ?: counts.entries
-        .filter { it.value >= 2 }
-        .sortedByDescending { it.value }.map { it.key }
-        .also { learnedCache = it }
-
-    fun suggest(prefixRaw: String, limit: Int = 3): List<String> {
-        val prefix = prefixRaw.lowercase()
-        if (prefix.isEmpty()) return emptyList()
-        return learned().filter { it.length > prefix.length && it.startsWith(prefix) }
-            .take(limit)
-    }
-
-    fun clear() { counts.clear(); learnedCache = null }
-    val learnedCount: Int get() = counts.values.count { it >= 2 }
-
-    private fun trim() {
-        while (counts.size > cap) {
+    private fun promote(w: String, n: Int) {
+        probation.remove(w)
+        counts.remove(w)
+        while (counts.size >= cap) {
             val victim = counts.entries.minByOrNull { it.value }?.key ?: break
             counts.remove(victim)
         }
+        counts[w] = n.coerceAtLeast(2); learnedCache = null
     }
-
-    fun encode(): String = counts.entries.joinToString("\n") { "${it.key}\t${it.value}" }
-
+    fun addNow(word: String): Boolean {
+        val w = clean(word) ?: return false
+        promote(w, counts[w] ?: 2); return true
+    }
+    fun isLearned(word: String): Boolean = clean(word)?.let { it in counts } == true
+    fun learned(): List<String> = learnedCache ?: counts.entries.sortedByDescending { it.value }
+        .map { it.key }.also { learnedCache = it }
+    fun suggest(prefixRaw: String, limit: Int = 3): List<String> {
+        val prefix = prefixRaw.lowercase().replace('’', '\'')
+        if (prefix.isEmpty()) return emptyList()
+        return learned().filter { it.length > prefix.length && it.startsWith(prefix) }.take(limit)
+    }
+    fun clear() { counts.clear(); probation.clear(); learnedCache = null }
+    val learnedCount: Int get() = counts.size
+    fun encode(): String = (counts.entries.asSequence() + probation.entries.asSequence())
+        .joinToString("\n") { "${it.key}\t${it.value}" }
     companion object {
         fun decode(s: String?): LearnedWords {
             val l = LearnedWords()
             if (s.isNullOrEmpty()) return l
             for (line in s.split("\n")) {
                 val f = line.split("\t")
-                if (f.size == 2) {
-                    val n = f[1].toIntOrNull() ?: continue
-                    if (f[0].isNotBlank() && n > 0) l.counts[f[0]] = n
+                if (f.size != 2) continue
+                val n = f[1].toIntOrNull() ?: continue
+                val w = l.clean(f[0]) ?: continue
+                if (n >= 2) l.promote(w, n)
+                else if (n == 1 && w !in l.counts) {
+                    l.probation[w] = 1
+                    while (l.probation.size > 128) l.probation.remove(l.probation.keys.first())
                 }
             }
             return l
@@ -6275,6 +6276,10 @@ class ImeVisibilityGuard(
         return RestoreDecision.RESTORE
     }
 
+    fun hasRecentScreenshot(nowMs: Long): Boolean =
+        !intentionalDismiss && positiveScreenshotAtMs >= 0L &&
+            nowMs - positiveScreenshotAtMs in 0..restoreWindowMs
+
     fun noteAttempt() { attempts++ }
 
     /** Same-editor restart is not a screenshot signal by itself. Caller
@@ -6322,7 +6327,7 @@ fun pageAfterKey(current: String, code: String): String = when (code) {
  */
 fun pageForNewInput(inputClass: Int, saved: String?): String = when {
     inputClass == 2 || inputClass == 3 || inputClass == 4 -> "NUMBER"
-    saved == "NUMBER" -> "ALPHA"
+    saved == "NUMBER" || saved == "CLIPBOARD" -> "ALPHA"
     else -> preservedPanelName(saved)
 }
 
@@ -6332,6 +6337,15 @@ fun pageForNewInput(inputClass: Int, saved: String?): String = when {
  * letters chosen from a numeric field's pad or the pad itself.
  */
 fun pageForRestart(saved: String?): String = preservedPanelName(saved)
+
+/** A normal hide must not resume a clipboard panel. A deliberate helper
+ * return or confirmed screenshot can preserve it, only in the same editor. */
+fun pageAfterClipboardReopen(saved: String?, inputClass: Int, sameEditor: Boolean,
+    helperReturn: Boolean, screenshot: Boolean, explicitBack: Boolean): String =
+    if (saved != "CLIPBOARD") preservedPanelName(saved)
+    else if (sameEditor && !explicitBack && (helperReturn || screenshot)) "CLIPBOARD"
+    else pageForNewInput(inputClass, saved)
+
 
 // ---------- Cursor edge auto-repeat (1.1.6) ----------
 
