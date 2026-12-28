@@ -9,7 +9,13 @@ It brings back the clean, flat, fast typing feel people loved, then adds the too
 
 No account. No cloud typing. Neither edition requests INTERNET. Automatic cloud backup is disabled. Your words stay on your phone.
 
-**1.1.35:** Modern clipboard adds a GIFs tab for local files and recent copied GIFs. The local-only file picker does not integrate an online catalog, network SDK, or internet permission. Original GIF bytes are preserved for compatible editor input; otherwise the existing clipboard URI fallback is used. Thumbnails are still previews, not live animation. Photo and GIF clear actions are separate.
+**Latest release — 1.1.36:** [Release notes and checksums](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.36) · [Modern APK (Android 8.0+)](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/download/v1.1.36/LumiaKeyboardReborn-Modern-1.1.36.apk) · [Legacy APK (Android 4.0+)](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/download/v1.1.36/LumiaKeyboardReborn-Legacy-1.1.36.apk)
+
+This update adds the optional collapsible toolbar with a left/right three-dot menu, correct standalone English “i” capitalization, and an adjustable 0–3 second return-to-ABC timer after number entry. It corrects the standalone heart emoji category, improves cursor nub drag ownership and nearby-key forgiveness, and fixes the screenshot clipboard chip. Existing offline typing, five-million-entry English dictionary, Modern local GIF clipboard/picker and prior interaction features are preserved.
+
+**Verification:** Both signed APKs were built from the [verified 1.1.36 source](https://github.com/crabcakes97/LumiaKeyboardReborn/commit/7001842c0af2ac008c870d3c96e3cc7fae69686a). 27 host suites passed, including 1,767 general regressions and the 3,972-sequence emoji catalog. Both signing certificates match 1.1.35; matching 1.1.35 installations can normally upgrade in place. Phone typing latency and interaction remain subject to physical-device testing. No new network permission.
+
+**简体中文 — 1.1.36：** [正式版下载及校验值](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.36)。新增可折叠工具栏、可选左右三点菜单及数字输入后返回字母键盘的可调计时器；修复英文独立 i 自动大写、爱心表情分类、光标控制点拖动和截图剪贴板提示。保留完整离线词典和已有本地 GIF 功能。两版使用 1.1.35 相同的发布签名，主机测试通过，实机延迟仍需验证。
 
 **Research and development:** Project Lumia Archaeology involved substantial comparison of public Lumia documentation, reference screenshots, confirmed firmware inventories and selected keyboard-component resource evidence across Windows Phone 7.8 through Windows 10 Mobile, plus published gesture-recognition and motor-control research. The custom Kotlin/Canvas IME and Poultry Prediction engine are written independently; AOSP LatinIME combined wordlists (Apache 2.0) contribute dictionary inputs alongside FrequencyWords, SCOWL and GeoNames. The exact LatinIME wordlist revision is not recorded. No Microsoft code, fonts, sounds or proprietary keyboard assets are incorporated. Read the [full firmware study](WP-STUDY.md) and see the [1.1.19 changelog](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.19).
 
@@ -18,7 +24,7 @@ The public comparative research is available in the [full firmware study](WP-STU
 ## 1.1.35 — Local GIFs and era-specific symbol icons
 
 
-**Signing change (important):** Starting with 1.1.35, Modern and Legacy are signed with a new CRONCH Labs release certificate. Android cannot update an installation signed with the previous certificate. Enable a fallback keyboard, export or note settings where possible, uninstall the previous edition (1.1.34 or earlier), then install the corresponding 1.1.35 APK from this repository. Uninstalling may remove keyboard settings, learned words and clipboard history. Do not uninstall if you need to preserve data that you cannot export. New installations are unaffected.
+**Signing change (important):** Starting with 1.1.35, Modern and Legacy are signed with a new CRONCH Labs release certificate. Android cannot update an installation signed with the previous certificate. Enable a fallback keyboard, export or note settings where possible, uninstall the previous edition (1.1.34 or earlier), then install the corresponding current release APK from this repository. Uninstalling may remove keyboard settings, learned words and clipboard history. Do not uninstall if you need to preserve data that you cannot export. New installations are unaffected.
 
 **签名变更：** 从 1.1.35 起使用新的 CRONCH Labs 发布签名。旧签名版本无法直接覆盖安装；请先启用备用键盘并备份可导出的设置，再卸载旧版并安装新 APK。卸载可能清除设置、学习词汇和剪贴板记录。
 
@@ -88,7 +94,7 @@ See the [1.1.31 release notes](https://github.com/crabcakes97/LumiaKeyboardRebor
 
 **1.1.22 baseline (previously tested):** W10M's three reference-scaled sizes and measured URL layout, per-era layout settings, custom English letters/Colemak, swipe-to-symbol, W10M placement menu and space movement, cursor edge-repeat exclusivity, permission-aware screenshot picker hints, and a compact offline English context model (129,864 contexts; 553,750 continuation pairs) plus six-word field-local context. Normal synthetic top-1 swipe exceeded 90% on independent QWERTY and Colemak holdout traces; faster/rougher gestures remain below that target. WP7/8.1 appearance defaults unchanged. The original .22 build was signed and tested by the maintainer; behavior parity remains under review.
 
-Latest release: [v1.1.32](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.32)
+Latest release: [v1.1.36](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.36)
 
 **1.1.21 — Major Firmware-Informed Overhaul 🌷🌹🥀🪾:** Read-only keyboard component inspection covers six Lumia stock packages and a separate 1709 emulator reference; evidence and limitations are tracked in the research notes. WP8.1 visual reference proportions and symbol layout inform the original Flat implementation, with Update 2 sharing the family approximation. Windows 10 Mobile 1511 and 1709 have distinct research profiles and retain the same independently drawn W10M layout pending verified visual differences. The existing offline context uses up to four prior words and local field-scoped learning; the supplemental lexicon does not change the swipe or autocorrect ranking. Screenshot pickup and wrapped-line cursor navigation have targeted source fixes requiring physical-device QA. Both editions omit INTERNET, runtime model downloads and unrestricted voice recognizers. The supplemental tier leaves the original frequency, swipe and correction pools unchanged. Both signed APKs passed package integrity checks and 987 host regression tests passed. Known issue: screenshot pasting is not working yet on the maintainer's device; Windows 10 key spacing remains under review. See docs/SUPPLEMENTAL-LEXICON-AUDIT.json and the source attribution notices for the exact entry types and integrity checks.
 
@@ -127,7 +133,7 @@ The full build.
 - 11 languages
 
 **Legacy**
-The lightweight build for older Android devices. **Download size: ~3.54 MB.**
+The lightweight build for older Android devices. **Download size: ~3.59 MB.**
 
 - Small install size
 - Basic cursor control
@@ -181,7 +187,7 @@ Edition comparison
 | Dictionary | Lightweight | 2,000,000 original English entries + 3,000,000 supplemental entries |
 | Native code | None | Yes, voice only |
 | Network | No network permission | No network permission |
-| Download size | ~3.55 MB | ~388.16 MB |
+| Download size | ~3.59 MB | ~388.20 MB |
 
 Build
 -----
