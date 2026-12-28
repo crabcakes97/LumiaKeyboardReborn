@@ -164,6 +164,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
     var spacebarMode: SpacebarMode = SpacebarMode.CURSOR
     var toolbarMaster: Boolean = true
         set(v) { if (field != v) { field = v; toolbarMenuOpen = false; invalidate() } }
+    var toolbarCollapsed: Boolean = false
+        set(v) { if (field != v) { field = v; toolbarMenuOpen = false; invalidate() } }
+    var toolbarMenuLeft: Boolean = false
+        set(v) { if (field != v) { field = v; toolbarMenuOpen = false; invalidate() } }
     var toolbarConfig: ToolbarConfig.Config = ToolbarConfig.defaults()
         set(v) { if (field != v) { field = v; toolbarMenuOpen = false; invalidate() } }
     private var fullToolsMenu = false
@@ -211,10 +215,15 @@ class KeyboardView(ctx: Context) : View(ctx) {
         set(v) { field = v; invalidate() }
     var screenshotAccessHint: String? = null
         set(v) { field = v; invalidate() }
+    var screenshotHintWordActive: Boolean = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+    var predictionPending: Boolean = false
+        set(v) { if (field != v) { field = v; invalidate() } }
     // Never displace typed suggestions, undo, real clipboard items, or autofill.
     private fun visibleScreenshotHint(): String? = screenshotAccessHint?.takeIf {
         !passwordField && !autofillActive && clipChipPreview == null && revertWord == null &&
-            (!suggestionsEnabled || (suggestions.isEmpty() && emojiSuggestions.isEmpty()))
+            screenshotIdleHintAllowed(true, screenshotHintWordActive, predictionPending, hasSelection,
+                suggestionsEnabled && (suggestions.isNotEmpty() || emojiSuggestions.isNotEmpty()))
     }
     var clipChipThumb: android.graphics.Bitmap? = null
     // A fresh screenshot is an explicit paste target; do not hide it
@@ -734,6 +743,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var spaceCandidate = false
     private var nubDownMsForSpace = 0L
     private fun cancelLayoutGesture() {
+        if (nubPointerId >= 0) swipeIgnoreRest = true
         quickShift.reset()
         if (quickSymbolActive) page = Page.ALPHA
         quickSymbolCandidate = false; quickSymbolActive = false
@@ -1318,7 +1328,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var toolbarCacheKey: String = ""
     private fun toolbarButtons(): List<Pair<String, RectF>> {
         val key = "$stripX|$stripW|$stripHeight|$adjShowToolbar|" +
-            "$circlesMode|$uiMode|$style|$density|$toolbarEmojiVisible|$toolbarMaster|$toolbarConfig|$unicodeEnabled"
+            "$circlesMode|$uiMode|$style|$density|$toolbarEmojiVisible|$toolbarMaster|$toolbarConfig|$unicodeEnabled|$toolbarCollapsed|$toolbarMenuLeft"
         if (key == toolbarCacheKey) return toolbarCache
         val buttons = computeToolbarButtons()
         toolbarCache = buttons; toolbarCacheKey = key
@@ -1331,6 +1341,13 @@ class KeyboardView(ctx: Context) : View(ctx) {
             circlesMode -> ToolbarStripKind.CIRCLES
             isWpReplica() -> ToolbarStripKind.FLAT
             else -> ToolbarStripKind.MODERN
+        }
+        if (toolbarCollapsed) {
+            val buttonWidth = minOf(stripW, dp(when (kind) {
+                ToolbarStripKind.CIRCLES -> 36f; ToolbarStripKind.FLAT -> 32f; else -> 40f
+            }))
+            val x = if (toolbarMenuLeft) stripX else stripX + stripW - buttonWidth
+            return listOf(TB_ELLIPSIS to RectF(x, 0f, x + buttonWidth, stripHeight))
         }
         // Flat previously had no overflow. When hiding Emoji, preserve explicit
         // access from the menu even in a field without an ALPHA Emoji slot.
@@ -1350,9 +1367,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
 
     private fun suggestionArea(): RectF {
         val buttons = toolbarButtons()
-        val left = buttons.firstOrNull { it.first == TB_VOICE && it.second.left == stripX }?.second?.right ?: stripX
-        val right = buttons.firstOrNull { it.first != TB_VOICE || it.second.left != stripX }?.second?.left
-            ?: (stripX + stripW)
+        val leftAction = buttons.firstOrNull { it.second.left == stripX &&
+            (it.first == TB_VOICE || (toolbarCollapsed && toolbarMenuLeft)) }
+        val left = leftAction?.second?.right ?: stripX
+        val right = buttons.firstOrNull { it != leftAction }?.second?.left ?: (stripX + stripW)
         val margin = minOf(dp(2f), ((right - left) / 2f).coerceAtLeast(0f))
         val end = if (buttons.isEmpty()) right else right - margin
         return RectF(left + margin, 0f, maxOf(left + margin, end), stripHeight)
@@ -3473,6 +3491,19 @@ class KeyboardView(ctx: Context) : View(ctx) {
         return steps
     }
 
+    /** Return timer never flips the page during a key touch. */
+    fun numberReturnGestureInProgress(): Boolean = pressed != null || nubPotential || spaceCursorMode
+    private fun nubGrabHit(x: Float, y: Float): Boolean {
+        val base = if (isW10Mobile(uiMode)) Archaeology.nubGeometry(contentW / GRID_UNITS, adjNubSizePct).grab
+            else dp(Adjust.nubGrabRadiusDp(adjNubSizePct))
+        // Most key touches are nowhere near the nub; no key-center scan in
+        // the common path.
+        if (!nubHit(x, y, nubCx, nubCy, base + dp(3.5f))) return false
+        val nearest = keyRects.minOfOrNull {
+            kotlin.math.hypot(it.rect.centerX() - nubCx, it.rect.centerY() - nubCy)
+        } ?: base + dp(8f)
+        return nubHit(x, y, nubCx, nubCy, nubSafeGrabRadius(base, dp(3.5f), nearest, dp(6f)))
+    }
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) swipeIgnoreRest=false
         else if (swipeIgnoreRest) {
@@ -3724,9 +3755,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 }
                 if (nubShown &&
                     (page == Page.ALPHA || page == Page.SYM || page == Page.SYM2) &&
-                    nubHit(x, y, nubCx, nubCy, if (isW10Mobile(uiMode))
-                        Archaeology.nubGeometry(contentW / GRID_UNITS, adjNubSizePct).grab
-                        else dp(Adjust.nubGrabRadiusDp(adjNubSizePct)))) {
+                    nubGrabHit(x, y)) {
                     // Nub owns this touch from DOWN (1.1.4 P0):
                     // pending key/long-press/alternates cancelled,
                     // zero letter commits before engage, during
@@ -3835,6 +3864,14 @@ class KeyboardView(ctx: Context) : View(ctx) {
             MotionEvent.ACTION_POINTER_UP -> {
                 val upId = event.getPointerId(event.actionIndex)
                 if (consumedPointers.remove(upId)) return true
+                if (nubPotential && upId == nubPointerId) {
+                    handler.removeCallbacks(nubEngageRunnable)
+                    stopEdgeRepeat("nub pointer lifted")
+                    cursor.end(CursorDragEnd.UP)
+                    nubPointerId = -1; nubArrowDir = EdgeDir.NONE
+                    pressed = null; swipeIgnoreRest = true
+                    releaseTouch(); invalidate(); return true
+                }
                 if (swiping && glideOwnerLifted(swipePointerId,upId,false)) {
                     finishGlide(event,event.actionIndex)
                     resetSwipe(); pressed=null; spaceCandidate=false
@@ -3865,6 +3902,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     lastCursorEndAtMs = System.currentTimeMillis()
                     cursor.end(CursorDragEnd.CANCEL)
                     nubPointerId = -1
+                    swipeIgnoreRest = true
                     releaseTouch(); invalidate()
                 }
                 return true

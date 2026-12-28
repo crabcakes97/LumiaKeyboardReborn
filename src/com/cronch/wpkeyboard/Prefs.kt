@@ -42,6 +42,8 @@ object Prefs {
     const val SPACE_DRAG = "space_drag"
     const val DOUBLE_SPACE = "double_space"
     const val RETURN_AFTER_PUNCT = "return_after_punctuation"
+    const val RETURN_AFTER_NUMBER = "return_after_number"
+    const val NUMBER_RETURN_DELAY = "number_return_delay_ms"
     const val CLIP_HISTORY_ON = "clip_history_on"
     const val CLIP_PHOTO_GRID = "clip_photo_grid"
     const val ALLOW_OFFENSIVE = "allow_offensive" // legacy, pre-1.1.9
@@ -97,6 +99,8 @@ object Prefs {
     const val TOOLBAR_STYLE = "toolbar_style" // auto | modern | circles81
     const val TOOLBAR_EMOJI = "toolbar_emoji"
     const val TOOLBAR_MASTER = "toolbar_master"
+    const val TOOLBAR_COLLAPSED = "toolbar_collapsed"
+    const val TOOLBAR_MENU_LEFT = "toolbar_menu_left"
     const val TOOLBAR_ORDER = "toolbar_order"
     const val TOOLBAR_HIDDEN = "toolbar_hidden"
     const val BOTTOM_EMOJI_KEY = "bottom_emoji_key"
@@ -269,6 +273,8 @@ object Prefs {
     fun spaceDrag(p: SharedPreferences) = p.getBoolean(SPACE_DRAG, true)
     fun doubleSpace(p: SharedPreferences) = p.getBoolean(DOUBLE_SPACE, true)
     fun returnAfterPunct(p: SharedPreferences) = p.getBoolean(RETURN_AFTER_PUNCT, false)
+    fun returnAfterNumber(p: SharedPreferences) = p.getBoolean(RETURN_AFTER_NUMBER, false)
+    fun numberReturnDelay(p: SharedPreferences) = clampNumberReturnDelayMs(p.getInt(NUMBER_RETURN_DELAY, 0))
     fun clipHistoryOn(p: SharedPreferences) = p.getBoolean(CLIP_HISTORY_ON, true)
     fun clipPhotoGrid(p: SharedPreferences) = p.getBoolean(CLIP_PHOTO_GRID, true)
     fun clipHistoryResetEpoch(p: SharedPreferences): Long = p.getLong(CLIP_HISTORY_RESET_EPOCH,0L)
@@ -533,6 +539,8 @@ object Prefs {
             if (isW10Mobile(uiMode(p)) && style(p) == KbStyle.WP) SpacebarMode.MOVE.id else SpacebarMode.CURSOR.id))
     fun toolbarEmoji(p: SharedPreferences): Boolean = p.getBoolean(TOOLBAR_EMOJI, true)
     fun toolbarMaster(p: SharedPreferences) = p.getBoolean(TOOLBAR_MASTER, true)
+    fun toolbarCollapsed(p: SharedPreferences) = p.getBoolean(TOOLBAR_COLLAPSED, false)
+    fun toolbarMenuLeft(p: SharedPreferences) = p.getBoolean(TOOLBAR_MENU_LEFT, false)
     fun toolbarConfig(p: SharedPreferences) = ToolbarConfig.decode(
         p.getString(TOOLBAR_ORDER, null), p.getString(TOOLBAR_HIDDEN, null), toolbarEmoji(p))
     fun saveToolbarConfig(p: SharedPreferences, config: ToolbarConfig.Config) {
@@ -695,13 +703,13 @@ object Prefs {
         DARK, THEME, ACCENT, ACCENT_CUSTOM, LAST_NORMAL_THEME, STYLE, UI_MODE,
         SOUND, SOUND_VOLUME, SOUND_PACK, VIBRATE, VIBRATE_STRENGTH, SUGGESTIONS, APP_TEXT_SUGGESTIONS, CHAT_COMPATIBILITY,
         AUTOCAP, AUTOCORRECT, AUTOCORRECT_MODE, LEARN, LONG_PRESS, SPACE_DRAG,
-        DOUBLE_SPACE, RETURN_AFTER_PUNCT, CLIP_HISTORY_ON, CLIP_PHOTO_GRID,
+        DOUBLE_SPACE, RETURN_AFTER_PUNCT, RETURN_AFTER_NUMBER, NUMBER_RETURN_DELAY, CLIP_HISTORY_ON, CLIP_PHOTO_GRID,
         ALLOW_OFFENSIVE, RACIAL_SLUR_PREDICTIONS, UNFILTERED_DICTIONARY,
         EMOJI_SUGGESTIONS, CRONCH_MODE, VOICE_ENGINE, VOICE_MODEL,
         "voice_gpu_experimental", SLANG_DICT, TECH_DICT, LANGUAGE_ACTIVE,
         LANGUAGES_ENABLED, CLIP_SUGGESTIONS, SCREENSHOT_CHIP, EMOTICON_SWITCH_BACK,
         AUTOFILL_SUGGESTIONS, SWIPE_TYPING, ADAPTIVE_TAP, TOOLBAR_STYLE, TOOLBAR_EMOJI,
-        TOOLBAR_MASTER, TOOLBAR_ORDER, TOOLBAR_HIDDEN, METRO_ANIM, TTS_READBACK,
+        TOOLBAR_MASTER, TOOLBAR_ORDER, TOOLBAR_HIDDEN, TOOLBAR_COLLAPSED, TOOLBAR_MENU_LEFT, METRO_ANIM, TTS_READBACK,
         LIVE_TRANSCRIPTION, UNICODE_PANEL, VOICE_FORMATTING, SILENCE_AUTO_STOP,
         GRADIENT_ACCENT, GRADIENT_PAIR, GRADIENT_CUSTOM, DIAG_LOG, DIAGNOSTICS,
         NUB_FX, NUB_FY, "live_translate", "translate_target"
