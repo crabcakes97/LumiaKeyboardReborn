@@ -9,8 +9,11 @@ fun main(args: Array<String>) {
     val glyphs = sections.flatMap { it.emojis }
     check(EmojiData.unicodeVersion == "18.0" && EmojiData.rgiCount == 3972)
     check(glyphs.size == 3972 && glyphs.toSet().size == 3972)
-    check(sections.map { it.emojis.size } == listOf(172, 161, 2439, 353, 132, 221, 494))
+    check(sections.map { it.emojis.size } == listOf(148, 161, 2439, 353, 132, 221, 518))
     check(sections.first { it.id == "people" }.emojis.take(2) == listOf("👀", "👁️"))
+    check(sections.first { it.id == "symbols" }.emojis.take(24) == EmojiData.standaloneHearts)
+    check(sections.first { it.id == "smileys" }.emojis.none { it in EmojiData.standaloneHearts })
+    check(listOf("🥰","😍","😘","😻").all { it in sections.first { it.id == "smileys" }.emojis })
     check(EmojiData.sectionIds == listOf("favorites", "smileys", "animals_nature", "people", "celebrations_objects", "food_plants", "transport_places", "symbols", "ascii"))
     check(EmojiData.tabCount(true) == 10 && EmojiData.tabCount(false) == 9)
     check(EmojiData.asciiFaces.contains(":-)") && EmojiData.asciiFaces.size >= 140)
