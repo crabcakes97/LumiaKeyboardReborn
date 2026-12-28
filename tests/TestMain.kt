@@ -580,6 +580,48 @@ private fun sound29Regression() {
         priorSoundHashes.all { (pack, sha) -> soundHash(KeySoundSynth.wav(pack)) == sha })
 }
 
+private fun nubReferenceRegression() {
+    val en=Layouts.alphaFlat[2]
+    val left=nubJunctionIndex(en,NubSide.LEFT)!!
+    val right=nubJunctionIndex(en,NubSide.RIGHT)!!
+    check("photo left gutter is z/x",en[left].code=="z" && en[left+1].code=="x")
+    check("photo right gutter is m/Delete",en[right].code=="m" && en[right+1].code==Layouts.BACK)
+    check("N/M is explicitly not the right anchor",en[right-1].code=="n" && right!=en.size-3)
+    for (lang in KbLanguage.values()) {
+        val rows=Layouts.alphaFor(lang,true)
+        val row=rows[rows.size-2]
+        val li=nubJunctionIndex(row,NubSide.LEFT)!!
+        val ri=nubJunctionIndex(row,NubSide.RIGHT)!!
+        check("physical left pair $lang",li==1 && row[li+1].code!=Layouts.BACK)
+        check("right adjacency $lang",row[ri+1].code==Layouts.BACK && ri==row.lastIndex-1)
+    }
+    for (rows in listOf(Layouts.symbols,Layouts.symbols2)) {
+        val row=rows[rows.size-2]
+        check("symbol Delete junction",row[nubJunctionIndex(row,NubSide.RIGHT)!!+1].code==Layouts.BACK)
+        check("symbol left junction",nubJunctionIndex(row,NubSide.LEFT)==1)
+    }
+    // Use production layout arithmetic for the adjacent faces. The boundary remains
+    // between M and Delete after active-width scaling and independent key overrides.
+    for (width in listOf(240f,360f,720f,1080f)) for (hand in 0..2) for (size in 0..2) {
+        val (activeW,activeX)=oneHandGeometry(width,hand)
+        val (cw,ox)=Archaeology.w10GridGeometry(activeW,activeX,size)
+        for (number in listOf(false,true)) for (adjust in listOf(70,100,150)) {
+            val row=if (number) (listOf(Layouts.numberRowFor(KbLanguage.EN))+Layouts.alphaFlat).let { it[it.size-2] } else en
+            val weights=row.map{it.weight}
+            val renorm=renormalizedUnits(weights,row.map{if(it.code=="m" || it.code==Layouts.BACK)adjust else 100},gridAvailableUnits(weights.sum()))
+            val pitch=cw/GRID_UNITS
+            val ri=nubJunctionIndex(row,NubSide.RIGHT)!!
+            val edge=ox+(gridOffsetUnits(weights.sum())+renorm.take(ri+1).sum())*pitch
+            val gap=pitch*.06f
+            val y=120f+(if(number)45f else 0f)+180f
+            val anchor=nubRenderedAnchor(edge-gap/2,edge+gap/2,y)
+            check("right gutter scales hand=$hand width=$width size=$size number=$number adj=$adjust",kotlin.math.abs(anchor.first-edge)<.001f && anchor.second==y && anchor.first in ox..(ox+cw))
+            if(adjust==100) check("reference 85 percent of active width",kotlin.math.abs(anchor.first-(ox+cw*.85f))<.002f)
+        }
+    }
+    check("empty malformed row returns safe fallback",nubJunctionIndex(emptyList(),NubSide.RIGHT)==null)
+}
+
 private fun chatCompatibilityRegression() {
     val prose = 0xA0001
     check("ordinary multiline chat override", classifyEditorInput(prose,true).suggestions)
@@ -995,6 +1037,7 @@ fun main(args: Array<String>) {
 
     editorEnterRegression()
     chatCompatibilityRegression()
+    nubReferenceRegression()
 
     // ---- Learned words ----
     val lw = LearnedWords()
@@ -1061,24 +1104,24 @@ fun main(args: Array<String>) {
     check("nub left is low-left not center",
         nubAnchor(NubSide.LEFT, 0f, 1000f, 120f, 150f, 0f).first < 333f &&
         nubAnchor(NubSide.LEFT, 0f, 1000f, 120f, 150f, 0f).second > 120f + 300f)
-    // Right anchor mirrors left: 74% across, same y (by delete key).
-    check("nub right anchor mirrors left",
-        nubAnchor(NubSide.RIGHT, 0f, 1000f, 120f, 150f, 0f) == (740f to 570f) &&
-        nubAnchorFx(NubSide.RIGHT) == 1f - nubAnchorFx(NubSide.LEFT))
+    // Right anchor is asymmetric: M/Delete at 85%, same y.
+    check("nub right anchor at M/Delete, not mirrored N/M",
+        nubAnchor(NubSide.RIGHT, 0f, 1000f, 120f, 150f, 0f) == (850f to 570f) &&
+        nubAnchorFx(NubSide.RIGHT) == 0.85f && nubAnchorFx(NubSide.RIGHT) != 1f - nubAnchorFx(NubSide.LEFT))
     check("nub anchor with number row",
         nubAnchor(NubSide.LEFT, 0f, 1000f, 120f, 135f, 90f) == (260f to 615f) &&
-        nubAnchor(NubSide.RIGHT, 0f, 1000f, 120f, 135f, 90f) == (740f to 615f))
+        nubAnchor(NubSide.RIGHT, 0f, 1000f, 120f, 135f, 90f) == (850f to 615f))
     val (ohw, lx) = oneHandGeometry(1000f, 1)
     check("nub anchor one-hand left",
         nubAnchor(NubSide.LEFT, lx, ohw, 100f, 140f, 0f).first == 820f * 0.26f &&
-        nubAnchor(NubSide.RIGHT, lx, ohw, 100f, 140f, 0f).first == 820f * 0.74f)
+        nubAnchor(NubSide.RIGHT, lx, ohw, 100f, 140f, 0f).first == 820f * 0.85f)
     val (ohw2, rx) = oneHandGeometry(1000f, 2)
     check("nub anchor one-hand right",
         nubAnchor(NubSide.LEFT, rx, ohw2, 100f, 140f, 0f).first == 180f + 820f * 0.26f &&
-        nubAnchor(NubSide.RIGHT, rx, ohw2, 100f, 140f, 0f).first == 180f + 820f * 0.74f)
+        nubAnchor(NubSide.RIGHT, rx, ohw2, 100f, 140f, 0f).first == 180f + 820f * 0.85f)
     check("nub anchor narrow width",
         nubAnchor(NubSide.LEFT, 10f, 300f, 50f, 60f, 0f) == (88f to 230f) &&
-        nubAnchor(NubSide.RIGHT, 10f, 300f, 50f, 60f, 0f) == (232f to 230f))
+        nubAnchor(NubSide.RIGHT, 10f, 300f, 50f, 60f, 0f) == (265f to 230f))
     check("nub default anchor is left",
         nubDefaultAnchor(0f, 1000f, 120f, 150f, 0f) ==
             nubAnchor(NubSide.LEFT, 0f, 1000f, 120f, 150f, 0f))
@@ -1088,7 +1131,7 @@ fun main(args: Array<String>) {
     nubPad.feed(60f, 0f); nubPad.feed(-40f, 45f); nubPad.feed(200f, -90f)
     check("nub drag does not change anchor",
         nubAnchor(NubSide.LEFT, 0f, 1000f, 120f, 150f, 0f) == (260f to 570f) &&
-        nubAnchor(NubSide.RIGHT, 0f, 1000f, 120f, 150f, 0f) == (740f to 570f))
+        nubAnchor(NubSide.RIGHT, 0f, 1000f, 120f, 150f, 0f) == (850f to 570f))
     // Side parsing / persistence values.
     check("nub side from id",
         NubSide.fromId("left") == NubSide.LEFT &&
@@ -1137,12 +1180,12 @@ fun main(args: Array<String>) {
         Layouts.symbolsFlat.all { rowSum(it) == 10f } &&
         Layouts.symbols2Flat.all { rowSum(it) == 10f })
     // Nub anchors from the grid: left at z/x boundary (2.5 units,
-    // dot just right at 2.6), right mirrored by delete (7.4 units).
+    // dot just right at 2.6), right by Delete (8.5 units).
     check("nub anchors from grid units",
         nubAnchor(NubSide.LEFT, 0f, 1000f, 0f, 100f, 0f).first ==
             2.6f * (1000f / GRID_UNITS) &&
         nubAnchor(NubSide.RIGHT, 0f, 1000f, 0f, 100f, 0f).first ==
-            7.4f * (1000f / GRID_UNITS))
+            8.5f * (1000f / GRID_UNITS))
 
     // ---- 1.1.2: per-key overrides ----
     check("key override clamps",
@@ -2657,9 +2700,9 @@ fun main(args: Array<String>) {
     check("tap comma center types, not nub",
         centerDistDp(2.875f, 3f, 2.6f) > grab * 2)
     check("tap m period enter centers type, right nub",
-        centerDistDp(8.0f, 2f, 7.4f) > grab * 2 &&
-        centerDistDp(8.125f, 3f, 7.4f) > grab * 2 &&
-        centerDistDp(9.25f, 3f, 7.4f) > grab * 4)
+        centerDistDp(8.0f, 2f, 8.5f) > grab * 2 &&
+        centerDistDp(8.125f, 3f, 8.5f) > grab * 2 &&
+        centerDistDp(9.25f, 3f, 8.5f) > grab * 2)
     check("dot itself still claims, edge of grab claims",
         nubHit(0f, 0f, 0f, 0f, grab) &&
         nubHit(12f, 0f, 0f, 0f, grab) &&
@@ -3689,7 +3732,7 @@ private fun runArchaeologyTests() {
     check("reference nub scales with keyboard width", kotlin.math.abs(Archaeology.nubGeometry(20f, 100).core - reference.core / 2) < 0.001f)
     check("reference nub hit area does not consume adjoining center", Archaeology.nubGeometry(36f, 150).grab < 18f)
     check("reference nub exact normal junctions", Archaeology.nubBoundary(0f, 400f, NubSide.LEFT) == 100f &&
-        Archaeology.nubBoundary(10f, 400f, NubSide.RIGHT) == 310f)
+        Archaeology.nubBoundary(10f, 400f, NubSide.RIGHT) == 350f)
     val contextRank = LocalContextRanker()
     val known: (String) -> Boolean = { it in setOf("good", "morning", "night", "have", "a", "nice", "day", "great") }
     contextRank.observe("good morning", "morning", known)

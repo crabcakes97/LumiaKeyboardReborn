@@ -13,6 +13,12 @@ No account. No cloud typing. Neither edition requests INTERNET. Automatic cloud 
 
 The public comparative research is available in the [full firmware study](WP-STUDY.md) and [Windows Phone interaction and code-path study](WP-INTERACTION-STUDY.md). The latter includes the deeper Code-path Audit III: 77 specimen/module pairs, 70 with validated code entry points, 42,885 validated starts, 2,603,407 decoded instruction observations and 133,387 direct call-site observations across six verified handset images. These are bounded static observations, not unique recovered functions, source code, or proof of runtime parity.
 
+## 1.1.32 — Cursor nub reference correction and layout quality of life
+
+The right cursor nub now anchors between the last letter and Delete (M/Delete on English QWERTY), rather than the incorrectly mirrored N/M junction. The existing left position, grab radius and cursor routing are kept. True row boundaries keep the dot aligned when key height, number rows, one-handed width or custom layout settings change. Both letter and symbol pages use semantic adjacent-key selection. The supplied original-device one-handed photo is the visual reference; actual device validation remains welcome. **1,767 general host regression checks and 1,278 separate W10 geometry assertions passed.** Both editions retain the existing signing certificate, offline prediction, and 1.1.31 quality-of-life changes. No new permissions. See the [1.1.32 release notes](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.32).
+
+**简体中文 — 1.1.32 正式版：** 修复右侧光标控制点位置，在英文 QWERTY 键盘上应位于 M 键和删除键之间，而非 N/M 键之间；按实际按键边界定位，保持单手模式、数字行以及自定义按键高度和宽度调整的正确位置。保留左侧控制点、拖动行为、离线预测及原签名。1,767 项主机回归测试及 1,278 项 W10 几何断言通过；仍欢迎真实设备反馈。
+
 ## 1.1.31 — Chat compatibility, keyboard layout and quality-of-life update
 
 **Production release:** Modern and Legacy use the same signing certificate as 1.1.28. This release includes the intervening 1.1.29 sound and 1.1.30 editor-action fixes.
@@ -46,7 +52,7 @@ See the [1.1.31 release notes](https://github.com/crabcakes97/LumiaKeyboardRebor
 
 **1.1.22 baseline (previously tested):** W10M's three reference-scaled sizes and measured URL layout, per-era layout settings, custom English letters/Colemak, swipe-to-symbol, W10M placement menu and space movement, cursor edge-repeat exclusivity, permission-aware screenshot picker hints, and a compact offline English context model (129,864 contexts; 553,750 continuation pairs) plus six-word field-local context. Normal synthetic top-1 swipe exceeded 90% on independent QWERTY and Colemak holdout traces; faster/rougher gestures remain below that target. WP7/8.1 appearance defaults unchanged. The original .22 build was signed and tested by the maintainer; behavior parity remains under review.
 
-Latest release: [v1.1.31](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.31)
+Latest release: [v1.1.32](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.32)
 
 **1.1.21 — Major Firmware-Informed Overhaul 🌷🌹🥀🪾:** Read-only keyboard component inspection covers six Lumia stock packages and a separate 1709 emulator reference; evidence and limitations are tracked in the research notes. WP8.1 visual reference proportions and symbol layout inform the original Flat implementation, with Update 2 sharing the family approximation. Windows 10 Mobile 1511 and 1709 have distinct research profiles and retain the same independently drawn W10M layout pending verified visual differences. The existing offline context uses up to four prior words and local field-scoped learning; the supplemental lexicon does not change the swipe or autocorrect ranking. Screenshot pickup and wrapped-line cursor navigation have targeted source fixes requiring physical-device QA. Both editions omit INTERNET, runtime model downloads and unrestricted voice recognizers. The supplemental tier leaves the original frequency, swipe and correction pools unchanged. Both signed APKs passed package integrity checks and 987 host regression tests passed. Known issue: screenshot pasting is not working yet on the maintainer's device; Windows 10 key spacing remains under review. See docs/SUPPLEMENTAL-LEXICON-AUDIT.json and the source attribution notices for the exact entry types and integrity checks.
 

@@ -376,7 +376,7 @@ object Archaeology {
     }
 
     fun nubBoundary(left: Float, width: Float, side: NubSide): Float =
-        left + width * if (side == NubSide.LEFT) 0.25f else 0.75f
+        left + width * if (side == NubSide.LEFT) 0.25f else NUB_RIGHT_FX
 
     /** Context hints only from already-visible local completions, never from sensitive fields. */
     fun nextLetters(prefix: String, candidates: List<String>): Set<Char> {

@@ -2240,6 +2240,7 @@ fun nubHit(x: Float, y: Float, cx: Float, cy: Float, grabRadius: Float): Boolean
  */
 const val NUB_DEFAULT_FX = 0.26f
 const val NUB_DEFAULT_FY = 0.75f
+const val NUB_RIGHT_FX = 0.85f
 
 /** Which side the fixed nub anchors to. It never moves from there. */
 enum class NubSide(val id: String) {
@@ -2250,18 +2251,36 @@ enum class NubSide(val id: String) {
     }
 }
 
-/** Anchor fraction across the key area: left photo spot, or mirrored
- *  right spot by the delete key (m / period / enter junction). */
+/** Fallback anchor fractions from the photographed lower-row junctions.
+ * Right is deliberately asymmetric: M/Delete is at 8.5 of 10 units. */
 fun nubAnchorFx(side: NubSide): Float = when (side) {
     NubSide.LEFT -> NUB_DEFAULT_FX
-    NubSide.RIGHT -> 1f - NUB_DEFAULT_FX
+    NubSide.RIGHT -> NUB_RIGHT_FX
 }
+
+/**
+ * Select the physical lower-row gutter, not a guessed symmetric column.
+ * The referenced QWERTY board uses z/x on the left and m/Delete on the
+ * right. Other writing languages/custom rows use the corresponding keys.
+ * The caller uses the real rendered adjacent rectangles for x and the
+ * true row boundary for y, so per-key height cannot drag the nub.
+ */
+fun nubJunctionIndex(row: List<KeyDef>, side: NubSide): Int? {
+    val delete = row.indexOfLast { it.code == Layouts.BACK }
+    if (delete < 2) return null
+    val first = if (row.first().code in setOf(Layouts.SHIFT, Layouts.SYM, Layouts.SYM2)) 1 else 0
+    val index = if (side == NubSide.RIGHT) delete - 1 else first
+    return index.takeIf { it >= 0 && it + 1 < row.size && (side == NubSide.RIGHT || it + 1 < delete) }
+}
+fun nubRenderedAnchor(leftFaceRight: Float, rightFaceLeft: Float,
+                      lowerRowTop: Float): Pair<Float, Float> =
+    ((leftFaceRight + rightFaceLeft) / 2f) to lowerRowTop
 
 /**
  * Fixed nub anchor (1.1.2): the nub does NOT move or follow the
  * finger. Dragging from it moves the text cursor; the dot stays at
  * this anchor. Left = z/x/comma junction per Kyle's photo. Right =
- * mirrored junction by the delete key. Y is the boundary under the
+ * last letter / Delete junction, not a mirrored left position. Y is the boundary under the
  * shift row either way.
  */
 fun nubAnchor(side: NubSide, contentX: Float, contentW: Float,

@@ -1089,13 +1089,16 @@ class KeyboardView(ctx: Context) : View(ctx) {
             w10ReferenceActive && w10ReferenceSize < 2)
         stripW = strip.first; stripX = strip.second
         val rects = ArrayList<KeyRect>()
+        val layoutRows = rows
+        val rowTops = ArrayList<Float>(layoutRows.size)
         if (isPanel) {
             val rowH = dp(baseRowDp()) * 0.92f
             addRow(rects, panelBottomRow(),
                 height - dp(adjBottomDp.toFloat()) - rowH - dp(3f), rowH, grid = true)
         } else {
             var y = stripHeight + dp(3f)
-            rows.forEachIndexed { i, row ->
+            layoutRows.forEachIndexed { i, row ->
+                rowTops.add(y)
                 addRow(rects, row, y, rowHeight(i),
                     grid = page == Page.ALPHA || page == Page.SYM ||
                         page == Page.SYM2)
@@ -1106,25 +1109,24 @@ class KeyboardView(ctx: Context) : View(ctx) {
         // old whole-rect transform stretched center keys.
         keyRects = rects
         // Fixed anchor: small dot low-left at the z/x/comma junction
-        // (or mirrored low-right by the delete key). Always here,
+        // (or the asymmetric M/Delete junction on the right). Always here,
         // even while dragging — the cursor moves, the nub does not.
         val (cx, cy) = nubAnchor(nubSide, contentX, contentW,
             stripHeight + dp(3f), nubRowH(), nubNumExtra())
-        if (isW10Mobile(uiMode) && !isPanel && page != Page.NUMBER && rows.size >= 3) {
-            // Shared reference anchor in all styles, including optional
-            // number rows and adjusted heights: use the actual junction.
-            val rowIndex = rows.size - 2
-            val rowStart = rows.take(rowIndex).sumOf { it.size }
-            val rowSize = rows[rowIndex].size
-            val leftIndex = rowStart + if (nubSide == NubSide.LEFT) 1 else rowSize - 3
-            val leftKey = rects.getOrNull(leftIndex)?.rect
-            val rightKey = rects.getOrNull(leftIndex + 1)?.rect
-            val bottomRowTop = rects.getOrNull(rowStart+rowSize)?.rect?.top
-            nubCx = if (leftKey != null && rightKey != null)
-                (leftKey.right + rightKey.left) / 2f
-            else Archaeology.nubBoundary(contentX, contentW, nubSide)
-            nubCy = if (leftKey != null && bottomRowTop != null)
-                (leftKey.bottom + bottomRowTop) / 2f else cy
+        if (isW10Mobile(uiMode) && !isPanel && page != Page.NUMBER && layoutRows.size >= 3) {
+            // The right nub separates the last letter/symbol from Delete.
+            // Use the actual rectangles and row boundary, not mirrored fractions
+            // or face-height offsets. This also tracks one-hand and key resizing.
+            val rowIndex = layoutRows.size - 2
+            val rowStart = layoutRows.take(rowIndex).sumOf { it.size }
+            val localIndex = nubJunctionIndex(layoutRows[rowIndex], nubSide)
+            val leftKey = localIndex?.let { rects.getOrNull(rowStart + it)?.rect }
+            val rightKey = localIndex?.let { rects.getOrNull(rowStart + it + 1)?.rect }
+            val bottomRowTop = rowTops.getOrNull(rowIndex + 1)
+            val anchor = if (leftKey != null && rightKey != null && bottomRowTop != null)
+                nubRenderedAnchor(leftKey.right, rightKey.left, bottomRowTop)
+            else Archaeology.nubBoundary(contentX, contentW, nubSide) to (bottomRowTop ?: cy)
+            nubCx = anchor.first; nubCy = anchor.second
         } else { nubCx = cx; nubCy = cy }
     }
 
