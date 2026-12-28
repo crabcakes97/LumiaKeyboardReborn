@@ -4,7 +4,11 @@ fun main() {
     var assertions = 0
     fun checkIt(v: Boolean) { check(v); assertions++ }
     for(d in listOf(1f,1.5f,2f,3f)) for(w in 96..600 step 4) for(tab in ClipboardTab.values()) {
-        for(confirm in listOf(null,if(tab==ClipboardTab.TEXT) ClipboardConfirmation.ClearText else ClipboardConfirmation.ClearPhotos)) {
+        for(confirm in listOf(null,when(tab) {
+            ClipboardTab.TEXT -> ClipboardConfirmation.ClearText
+            ClipboardTab.PHOTOS -> ClipboardConfirmation.ClearPhotos
+            ClipboardTab.GIFS -> ClipboardConfirmation.ClearGifs
+        })) {
             val g=clipboardHeaderGeometry(w*d,d,tab,confirm)
             checkIt(g.controls.map { it.first }.distinct().size==g.controls.size)
             checkIt(g.controls.all { (_,r) -> r.width>=48f*d-.01f && r.height>=48f*d-.01f && r.left>=0f && r.right<=w*d+.01f })
@@ -38,6 +42,13 @@ fun main() {
     checkIt(sc.restore(ClipboardTab.TEXT)==125f && sc.restore(ClipboardTab.PHOTOS)==45f)
     sc.reset(ClipboardTab.PHOTOS)
     checkIt(sc.restore(ClipboardTab.TEXT)==125f && sc.restore(ClipboardTab.PHOTOS)==0f)
+    sc.save(ClipboardTab.GIFS,90f)
+    checkIt(sc.restore(ClipboardTab.GIFS)==90f && sc.restore(ClipboardTab.TEXT)==125f && sc.restore(ClipboardTab.PHOTOS)==0f)
+    checkIt(clipboardHeaderGeometry(360f,1f,ClipboardTab.GIFS,null).controls.any { it.first==ClipboardControl.GALLERY })
+    checkIt(clipboardHeaderGeometry(360f,1f,ClipboardTab.TEXT,null,showGifs=false).controls.none { it.first==ClipboardControl.GIFS })
+    checkIt(ClipboardConfirmation.ClearGifs.validFor(ClipboardTab.GIFS) && !ClipboardConfirmation.ClearGifs.validFor(ClipboardTab.PHOTOS))
+    checkIt(clipboardImageBelongs(ClipboardTab.GIFS,"image/GIF") && !clipboardImageBelongs(ClipboardTab.PHOTOS,"image/gif"))
+    checkIt(!clipboardImageBelongs(ClipboardTab.GIFS,"image/png"))
     val p=ClipboardTapTarget(ClipboardTapAction.PASTE_TEXT,"hello")
     val q=ClipboardTapTarget(ClipboardTapAction.PASTE_TEXT,"other")
     checkIt(clipboardConfirmedTap(p,p,false)==p)
@@ -58,6 +69,21 @@ fun main() {
     text.add("keep",3L)
     checkIt(clearClipboardTab(ClipboardTab.PHOTOS,text,photos).toSet()==setOf("one","two"))
     checkIt(text.size==2 && photos.size==0)
+    photos.add(ClipImageEntry("animated","image/gif",10L,43L))
+    photos.add(ClipImageEntry("still","image/png",11L,100L))
+    checkIt(clearClipboardTab(ClipboardTab.GIFS,text,photos)==listOf("animated"))
+    checkIt(photos.ordered().map { it.id }==listOf("still"))
+    photos.add(ClipImageEntry("animated","image/gif",12L,43L))
+    checkIt(clearClipboardTab(ClipboardTab.PHOTOS,text,photos)==listOf("still"))
+    checkIt(photos.ordered().map { it.id }==listOf("animated"))
+    checkIt(imagePasteDecision(arrayOf("image/gif"),"image/gif")==ImagePasteDecision.COMMIT)
+    checkIt(imagePasteDecision(arrayOf("image/jpeg"),"image/gif")==ImagePasteDecision.COPY_FALLBACK)
+    val gif = java.util.Base64.getDecoder().decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+    checkIt(validLocalGifHeader(gif))
+    checkIt(!validLocalGifHeader(gif.copyOf(8)))
+    checkIt(!validLocalGifHeader(gif.copyOf().apply { this[0]=0 }))
+    checkIt(!validLocalGifHeader(gif.copyOf().apply { this[6]=0; this[7]=0 }))
+    checkIt(!validLocalGifHeader(gif.copyOf().apply { this[6]=0; this[7]=16; this[8]=0; this[9]=16 }))
     val lines=clipboardPreviewLines("hello world again",8f){it.length.toFloat()}
     checkIt(lines.size==2 && lines.first()=="hello" && lines.last().startsWith("world"))
     val emoji=clipboardPreviewLines("👀 abc def",5f){it.length.toFloat()}

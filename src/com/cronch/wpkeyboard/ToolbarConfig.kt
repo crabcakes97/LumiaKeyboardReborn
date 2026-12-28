@@ -50,7 +50,7 @@ object ToolbarConfig {
     }
 }
 
-enum class ClipboardTab { TEXT, PHOTOS }
+enum class ClipboardTab { TEXT, PHOTOS, GIFS }
 
 
 enum class ClipboardSection { CURRENT, PINNED, HISTORY, PHOTOS }
@@ -60,5 +60,5 @@ fun clipboardSections(tab: ClipboardTab, hasCurrent: Boolean, hasPinned: Boolean
         ClipboardSection.CURRENT.takeIf { hasCurrent },
         ClipboardSection.PINNED.takeIf { hasPinned },
         ClipboardSection.HISTORY.takeIf { hasHistory })
-    ClipboardTab.PHOTOS -> listOfNotNull(ClipboardSection.PHOTOS.takeIf { hasPhotos })
+    ClipboardTab.PHOTOS, ClipboardTab.GIFS -> listOfNotNull(ClipboardSection.PHOTOS.takeIf { hasPhotos })
 }

@@ -276,8 +276,6 @@ object Archaeology {
                         else -> it
                     }
                 }
-                i == 2 && !isW10Mobile(mode) && !second && !isWp81Family(mode) ->
-                    r.map { if (it.code == Layouts.SYM2) it.copy(label = "⇧") else it }
                 else -> r
             }
         }

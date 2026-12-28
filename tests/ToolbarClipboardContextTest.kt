@@ -30,6 +30,8 @@ fun main() {
         listOf(ClipboardSection.CURRENT, ClipboardSection.PINNED, ClipboardSection.HISTORY))
     check(clipboardSections(ClipboardTab.PHOTOS,true,true,true,true) == listOf(ClipboardSection.PHOTOS))
     check(clipboardSections(ClipboardTab.PHOTOS,true,true,true,false).isEmpty())
+    check(clipboardSections(ClipboardTab.GIFS,true,true,true,true) == listOf(ClipboardSection.PHOTOS))
+    check(clipboardSections(ClipboardTab.GIFS,true,true,true,false).isEmpty())
     check(clipboardSections(ClipboardTab.TEXT,false,false,false,true).isEmpty())
     val noAdj: (Char,Char)->Boolean = { _,_ -> false }
     check(rankContextCorrections("cot", listOf("cat","cut","completely"), listOf("cut"), noAdj).first()=="cut")

@@ -41,6 +41,7 @@ class HelperActivity : Activity() {
         const val EXTRA_LANGUAGE = "helper_language"
         const val MODE_VOICE = "voice"
         const val MODE_GALLERY = "gallery"
+        const val MODE_GIF_GALLERY = "gif_gallery"
         const val MODE_MIC = "mic"
         private const val REQ_GALLERY = 42
         private const val REQ_MIC_PERMISSION = 43
@@ -61,6 +62,7 @@ class HelperActivity : Activity() {
             MODE_VOICE -> startVoice()
             MODE_MIC -> requestMicOnly()
             MODE_GALLERY -> startGallery()
+            MODE_GIF_GALLERY -> startGallery(gifOnly = true)
             else -> closeHelper()
         }
     }
@@ -180,14 +182,24 @@ class HelperActivity : Activity() {
     }
 
     // ---------- gallery ----------
-    private fun startGallery() {
+    private val gifOnly get() = intent.getStringExtra(EXTRA_MODE) == MODE_GIF_GALLERY
+
+    private fun startGallery(gifOnly: Boolean = false) {
         if ((java.io.File(filesDir,"clip_images").listFiles()?.count { it.name.startsWith("picked-") } ?: 0) >= 12) {
             if (validRequest) HelperBridge.onImageError?.invoke("temporary transfers full")
             toast("Temporary photo transfers are full. Clear temporary transfers in Typing → Clipboard.")
             closeHelper()
             return
         }
-        val intent = if (Build.VERSION.SDK_INT >= 33) {
+        val intent = if (gifOnly) {
+            // Local-only Android document picker: no cloud search, accounts,
+            // provider SDKs, or network permission in the keyboard.
+            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                type = "image/gif"
+                addCategory(Intent.CATEGORY_OPENABLE)
+                putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+            }
+        } else if (Build.VERSION.SDK_INT >= 33) {
             Intent("android.provider.action.PICK_IMAGES").apply { type = "image/*" }
         } else {
             Intent(Intent.ACTION_GET_CONTENT).apply {
@@ -202,7 +214,9 @@ class HelperActivity : Activity() {
             try {
                 @Suppress("DEPRECATION")
                 startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply {
-                    type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE)
+                    type = if (gifOnly) "image/gif" else "image/*"
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    if (gifOnly) putExtra(Intent.EXTRA_LOCAL_ONLY, true)
                 }, REQ_GALLERY)
             } catch (e2: Exception) {
                 if (validRequest) HelperBridge.onImageError?.invoke("no photo picker on this phone")
@@ -250,6 +264,7 @@ class HelperActivity : Activity() {
         var file: java.io.File? = null
         return try {
             val mime = contentResolver.getType(uri)?.lowercase() ?: return null
+            if (gifOnly && (uri.scheme != "content" || mime != "image/gif")) return null
             val ext = when (mime) {
                 "image/jpeg", "image/jpg" -> "jpg"
                 "image/png" -> "png"
@@ -264,7 +279,7 @@ class HelperActivity : Activity() {
             val bytes = contentResolver.openInputStream(uri)?.use {
                 readBoundedImage(it, 24 * 1024 * 1024)
             } ?: return null
-            if (bytes.isEmpty()) return null
+            if (bytes.isEmpty() || (mime == "image/gif" && !validLocalGifHeader(bytes))) return null
             file = java.io.File(dir, "picked-" + java.util.UUID.randomUUID() + "." + ext)
             file.writeBytes(bytes)
             file

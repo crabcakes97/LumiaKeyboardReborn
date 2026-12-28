@@ -19,6 +19,9 @@ fun main() {
     for(mode in listOf(KbUiMode.WP81,KbUiMode.WP81U2)) {
         verify(close(Archaeology.gapFraction(mode),10f/72f),"8.1 unchanged")
         verify(close(Archaeology.referenceRowDp(mode,360f,false,56f),55f),"8.1 unchanged")
+        verify(Archaeology.referenceRowDp(mode,360f,false,64f)>55f,"8.1 user height override")
+        verify(Archaeology.referenceRowDp(mode,360f,false,48f)<55f,"8.1 smaller height override")
+        verify(Archaeology.referenceRowDp(mode,800f,true,56f)<=56f,"8.1 landscape cap")
         verify(close(Archaeology.earlyVisualLabelDp(mode,36f,10f),20f),"8.1 untouched font")
     }
     val mode=KbUiMode.WP80; val lang=KbLanguage.EN

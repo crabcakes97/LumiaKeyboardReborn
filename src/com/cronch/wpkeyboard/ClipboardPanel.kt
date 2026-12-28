@@ -6,34 +6,45 @@ data class ClipboardRect(val left: Float, val top: Float, val right: Float, val 
     val height get() = bottom - top
     fun contains(x: Float, y: Float) = x >= left && x < right && y >= top && y < bottom
 }
-enum class ClipboardControl { TEXT, PHOTOS, GALLERY, CLEAR, CANCEL, CONFIRM }
+enum class ClipboardControl { TEXT, PHOTOS, GIFS, GALLERY, CLEAR, CANCEL, CONFIRM }
 sealed class ClipboardConfirmation {
     object ClearText : ClipboardConfirmation()
     object ClearPhotos : ClipboardConfirmation()
+    object ClearGifs : ClipboardConfirmation()
     data class DeletePhoto(val id: String) : ClipboardConfirmation()
     fun validFor(tab: ClipboardTab) = when (this) {
         ClearText -> tab == ClipboardTab.TEXT
-        ClearPhotos, is DeletePhoto -> tab == ClipboardTab.PHOTOS
+        ClearPhotos -> tab == ClipboardTab.PHOTOS
+        ClearGifs -> tab == ClipboardTab.GIFS
+        is DeletePhoto -> tab != ClipboardTab.TEXT
     }
 }
 data class ClipboardHeaderGeometry(val controls: List<Pair<ClipboardControl, ClipboardRect>>, val height: Float)
 fun clipboardHeaderGeometry(width: Float, density: Float, tab: ClipboardTab,
-                            confirmation: ClipboardConfirmation?, availableHeight: Float = Float.MAX_VALUE): ClipboardHeaderGeometry {
+                            confirmation: ClipboardConfirmation?, availableHeight: Float = Float.MAX_VALUE,
+                            showGifs: Boolean = true): ClipboardHeaderGeometry {
     val w = width.coerceAtLeast(0f)
     val d = density.coerceAtLeast(.1f)
     val h = 48f * d
-    val tabs = listOf(ClipboardControl.TEXT, ClipboardControl.PHOTOS)
+    val tabs = listOf(ClipboardControl.TEXT, ClipboardControl.PHOTOS) +
+        if (showGifs) listOf(ClipboardControl.GIFS) else emptyList()
     val actions = if (confirmation != null && confirmation.validFor(tab))
         listOf(ClipboardControl.CANCEL, ClipboardControl.CONFIRM)
-    else if (tab == ClipboardTab.PHOTOS) listOf(ClipboardControl.GALLERY, ClipboardControl.CLEAR)
+    else if (tab != ClipboardTab.TEXT) listOf(ClipboardControl.GALLERY, ClipboardControl.CLEAR)
     else listOf(ClipboardControl.CLEAR)
-    val controlCount = tabs.size + actions.size
-    val narrow = w < controlCount * 48f * d && availableHeight >= 2*h + 48f*d
-    fun rectangles(controls: List<ClipboardControl>, y: Float) = controls.mapIndexed { i, control ->
-        control to ClipboardRect(i*w/controls.size, y, (i+1)*w/controls.size, y+h)
+    val all = tabs + actions
+    // At narrow widths wrap the controls, preserving 48dp hit regions whenever
+    // the panel permits it. Keep the original one-row fallback for short panels.
+    val maxColumns = (w / h).toInt().coerceAtLeast(1)
+    val wrapped = if (all.size <= maxColumns) listOf(all)
+        else tabs.chunked(maxColumns) + actions.chunked(maxColumns)
+    val rows = if (availableHeight >= (wrapped.size + 1)*h) wrapped else listOf(all)
+    val controls = rows.flatMapIndexed { row, items ->
+        items.mapIndexed { i, control ->
+            control to ClipboardRect(i*w/items.size, row*h, (i+1)*w/items.size, (row+1)*h)
+        }
     }
-    return if (narrow) ClipboardHeaderGeometry(rectangles(tabs, 0f) + rectangles(actions, h), 2*h)
-        else ClipboardHeaderGeometry(rectangles(tabs + actions, 0f), h)
+    return ClipboardHeaderGeometry(controls, rows.size*h)
 }
 class ClipboardPhotoGrid(width: Float, density: Float) {
     private val d = density.coerceAtLeast(.1f)
@@ -108,5 +119,26 @@ data class LanguageSelectionState(val enabled: List<KbLanguage>, val active: KbL
 fun clearClipboardTab(tab: ClipboardTab, text: ClipboardHistory, photos: ImageHistory): List<String> =
     when(tab) {
         ClipboardTab.TEXT -> { text.clearHistory(); emptyList() }
-        ClipboardTab.PHOTOS -> photos.clear()
+        ClipboardTab.PHOTOS, ClipboardTab.GIFS ->
+            photos.ordered().filter { clipboardImageBelongs(tab, it.mime) }
+                .map { it.id }.also { ids -> ids.forEach { photos.delete(it) } }
     }
+
+/** Distinct photo/GIF histories share a bounded private store, not a network catalog. */
+fun clipboardImageBelongs(tab: ClipboardTab, mime: String): Boolean = when (tab) {
+    ClipboardTab.TEXT -> false
+    ClipboardTab.PHOTOS -> !mime.equals("image/gif", ignoreCase = true)
+    ClipboardTab.GIFS -> mime.equals("image/gif", ignoreCase = true)
+}
+
+/** Reject mislabeled GIFs and unreasonable logical canvas sizes before transfer.
+ * Never decode/re-encode selected GIF bytes: preserve frames and timings. */
+fun validLocalGifHeader(bytes: ByteArray): Boolean {
+    if (bytes.size < 14 || bytes.size > 24 * 1024 * 1024) return false
+    val signature = String(bytes, 0, 6, Charsets.US_ASCII)
+    if (signature != "GIF87a" && signature != "GIF89a") return false
+    fun u16(offset: Int) = (bytes[offset].toInt() and 255) or
+        ((bytes[offset + 1].toInt() and 255) shl 8)
+    val w = u16(6); val h = u16(8)
+    return w in 1..4096 && h in 1..4096 && w.toLong() * h <= 4_194_304L
+}

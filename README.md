@@ -9,9 +9,19 @@ It brings back the clean, flat, fast typing feel people loved, then adds the too
 
 No account. No cloud typing. Neither edition requests INTERNET. Automatic cloud backup is disabled. Your words stay on your phone.
 
+**1.1.35 candidate:** Modern clipboard adds a GIFs tab for local files and recent copied GIFs. The local-only file picker does not integrate an online catalog, network SDK, or internet permission. Original GIF bytes are preserved for compatible editor input; otherwise the existing clipboard URI fallback is used. Thumbnails are still previews, not live animation. Photo and GIF clear actions are separate.
+
 **Research and development:** Project Lumia Archaeology involved substantial comparison of public Lumia documentation, reference screenshots, confirmed firmware inventories and selected keyboard-component resource evidence across Windows Phone 7.8 through Windows 10 Mobile, plus published gesture-recognition and motor-control research. The custom Kotlin/Canvas IME and Poultry Prediction engine are written independently; AOSP LatinIME combined wordlists (Apache 2.0) contribute dictionary inputs alongside FrequencyWords, SCOWL and GeoNames. The exact LatinIME wordlist revision is not recorded. No Microsoft code, fonts, sounds or proprietary keyboard assets are incorporated. Read the [full firmware study](WP-STUDY.md) and see the [1.1.19 changelog](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.19).
 
 The public comparative research is available in the [full firmware study](WP-STUDY.md) and [Windows Phone interaction and code-path study](WP-INTERACTION-STUDY.md). The latter includes the deeper Code-path Audit III: 77 specimen/module pairs, 70 with validated code entry points, 42,885 validated starts, 2,603,407 decoded instruction observations and 133,387 direct call-site observations across six verified handset images. These are bounded static observations, not unique recovered functions, source code, or proof of runtime parity.
+
+## 1.1.35 — Local GIFs and era-specific symbol icons
+
+- Modern: Clipboard → GIFs → Browse local GIFs and reuse saved GIFs. Original bytes preserve animation in compatible receiving apps; previews are static. No online GIF provider or network access. GIF and photo history can be cleared separately.
+- WP7/8 number/symbol page uses a more-symbols arrow instead of the Shift arrow. Windows 10 Mobile has an independently drawn circled chevron. Existing height settings and default geometry remain unchanged, including 8.1 and Update 2.
+- Warm sound pack remains available; no original Microsoft assets are shipped.
+
+**简体中文 — 1.1.35：** Modern 剪贴板新增本地 GIF 标签及选择器，保留原始动画数据，不接入在线 GIF 服务或互联网权限。修正各时代符号页图标，保留键盘高度和已有声音预设。
 
 ## 1.1.34 — Early Lumia visual fidelity, Word Flow and settings swipe fixes
 

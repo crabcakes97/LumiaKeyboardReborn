@@ -1492,7 +1492,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             val bounds = imageBounds(bytes) ?: return null
             val safeOriginal = maxOf(bounds.first,bounds.second) <= 4096 &&
                 bounds.first.toLong() * bounds.second <= 4_194_304L
-            if (mime == "image/gif" && !safeOriginal) return null
+            if (mime == "image/gif" && (!safeOriginal || !validLocalGifHeader(bytes))) return null
             val keepOriginal = safeOriginal && (mime == "image/gif" ||
                 (storedMime == mime && bytes.size <= 2 * 1024 * 1024))
             if (keepOriginal) {
@@ -1628,7 +1628,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         v.clipImages = if (!passwordField && !credentialField && Edition.MODERN && Prefs.clipHistoryOn(p)) {
             imageHistory.ordered().map { entry ->
                 ClipImageItem(entry.id, cachedThumb(entry.id),
-                    "image · tap to paste")
+                    if (entry.mime.equals("image/gif", true)) "GIF · tap to paste" else "image · tap to paste",
+                    entry.mime)
             }
         } else emptyList()
         if (!passwordField && !credentialField) warmThumbnails()
@@ -3491,15 +3492,20 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
     }
 
-    override fun onGallery() {
-        if (deferGlideAction { onGallery() }) return
+    override fun onGallery() = openImagePicker(false)
+
+    override fun onGifGallery() = openImagePicker(true)
+
+    private fun openImagePicker(gifOnly: Boolean) {
+        if (deferGlideAction { openImagePicker(gifOnly) }) return
         if (Edition.LEGACY) {
             toast("Image paste is in Modern Edition."); return
         }
         val origin = beginHelperRequest() ?: return
         HelperBridge.onImagePicked = { uri ->
             val mime = try { contentResolver.getType(uri) } catch (_: Exception) { null }
-            if (mime?.startsWith("image/") == true) {
+            if (mime?.startsWith("image/") == true &&
+                (!gifOnly || mime.equals("image/gif", true))) {
                 queueHelperResult(origin, onDiscard = {
                     val name = uri.lastPathSegment
                     if (uri.authority == ClipImageProvider.AUTHORITY && name != null &&
@@ -3515,8 +3521,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             } else clearHelperResult()
         }
         HelperBridge.onImageError = { clearHelperResult() }
-        if (!launchHelper(HelperActivity.MODE_GALLERY))
-            toast("No photo picker on this phone.")
+        if (!launchHelper(if (gifOnly) HelperActivity.MODE_GIF_GALLERY else HelperActivity.MODE_GALLERY))
+            toast(if (gifOnly) "No local GIF picker on this phone." else "No photo picker on this phone.")
     }
 
     override fun onClipPaste(text: String): Unit = timedAction("onClipPaste") {
@@ -3555,15 +3561,15 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 if (!clipChip.isImage) clipChip.dismiss()
                 toast("Unpinned text history cleared.")
             }
-            ClipboardTab.PHOTOS -> {
+            ClipboardTab.PHOTOS, ClipboardTab.GIFS -> {
                 synchronized(imageHistoryLock) {
                     // Invalidate concurrent image copies before clearing files.
                     imageHistoryEpoch.incrementAndGet()
-                    for (id in clearClipboardTab(ClipboardTab.PHOTOS,clipHistory,imageHistory)) deleteImageFile(id)
+                    for (id in clearClipboardTab(tab,clipHistory,imageHistory)) deleteImageFile(id)
                     saveImageHistory()
                 }
-                if (clipChip.isImage) clipChip.dismiss()
-                toast("Saved photos cleared.")
+                if (clipChip.isImage && clipboardImageBelongs(tab, clipChip.imageMime.orEmpty())) clipChip.dismiss()
+                toast(if (tab == ClipboardTab.GIFS) "Saved GIFs cleared." else "Saved photos cleared.")
             }
         }
         updateClipChipUi()

@@ -3718,7 +3718,12 @@ private fun runArchaeologyTests() {
             Archaeology.symbols(KbLanguage.EN, mode, true, false, true, true)).flatten().map { it.code }
         Layouts.standardSymbols.all { it in codes } && Layouts.ABC in codes && Layouts.SYM2 in codes && Layouts.SYM in codes
     })
-    check("archaeology legacy more symbols uses shift visual", Archaeology.symbols(KbLanguage.EN, KbUiMode.WP80, false, false, false, false)[2].first().label == "⇧")
+    check("archaeology legacy more symbols uses right arrow, not caps shift",
+        listOf(KbUiMode.WP70, KbUiMode.WP75, KbUiMode.WP78, KbUiMode.WP80,
+            KbUiMode.WP81, KbUiMode.WP81U2, KbUiMode.W10M1511, KbUiMode.LUMIA).all { mode ->
+            val more = Archaeology.symbols(KbLanguage.EN, mode, false, false, false, false)[2].first()
+            more.code == Layouts.SYM2 && more.label == "→"
+        })
     check("archaeology context after complete word", Archaeology.contextWords(KbUiMode.WP80, KbLanguage.EN, "see you ", "") == listOf("soon", "later", "tomorrow"))
     check("archaeology context during prefix", Archaeology.contextWords(KbUiMode.WP81, KbLanguage.EN, "see you la", "la") == listOf("later"))
     check("archaeology context avoids early mode and foreign dictionaries", Archaeology.contextWords(KbUiMode.WP78, KbLanguage.EN, "good ", "").isEmpty() && Archaeology.contextWords(KbUiMode.LUMIA, KbLanguage.FR, "good ", "").isEmpty())

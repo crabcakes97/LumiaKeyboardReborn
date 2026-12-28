@@ -24,7 +24,7 @@ enum class Page { ALPHA, SYM, SYM2, NUMBER, EMOJI, CLIPBOARD, EDIT, VOICE, UNICO
 enum class VoicePanelState { IDLE, PREPARING, RECORDING, TRANSCRIBING, ERROR }
 
 /** One clipboard image shown in the panel. Bitmap is a thumbnail. */
-data class ClipImageItem(val id: String, val thumb: Bitmap?, val label: String)
+data class ClipImageItem(val id: String, val thumb: Bitmap?, val label: String, val mime: String)
 
 /**
  * Original canvas keyboard, studied WP10M behavior: flat keys, accent
@@ -55,6 +55,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         fun onClipImagePaste(id: String)
         fun onClipImageDelete(id: String)
         fun onGallery()
+        fun onGifGallery()
         fun onEditAction(action: String)
         fun onEmojiSuggestion(emoji: String)
         fun onDisableEmojiSuggestions()
@@ -350,11 +351,12 @@ class KeyboardView(ctx: Context) : View(ctx) {
             if (field == v) return
             field = v
             clipboardTabScroll.reset(ClipboardTab.PHOTOS)
-            if (clipboardTab == ClipboardTab.PHOTOS) clipScroll = 0f
+            clipboardTabScroll.reset(ClipboardTab.GIFS)
+            if (clipboardTab != ClipboardTab.TEXT) clipScroll = 0f
             clearClipCache(); invalidate()
         }
     private fun switchClipboardTab(tab: ClipboardTab) {
-        if (clipboardTab == tab) return
+        if (clipboardTab == tab || (tab == ClipboardTab.GIFS && !Edition.MODERN)) return
         clipboardTabScroll.save(clipboardTab, clipConfirmationScroll ?: clipScroll)
         clipboardTab = tab
         clipboardConfirmation = null; clipConfirmationScroll = null
@@ -1895,6 +1897,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
             val fg = if (isPressed || shiftActive || enterPrimary ||
                 (spaceCursorMode && def.code == Layouts.SPACE)) Color.WHITE
                 else if (shiftOnce) effectiveAccent() else pal.text
+            if (w10ReferenceActive && def.code == Layouts.SYM2) {
+                drawFittedW10Icon(canvas, kr.rect, 24f, 24f) { drawMoreSymbolsIcon(canvas, kr.rect, fg) }
+                continue
+            }
             when (def.code) {
                 Layouts.SHIFT -> drawFittedW10Icon(canvas, kr.rect, 20f, 28f) { drawShiftIcon(canvas, kr.rect, fg) }
                 Layouts.BACK -> drawFittedW10Icon(canvas, kr.rect, 32f, 24f) { drawBackspaceIcon(canvas, kr.rect, fg) }
@@ -2655,15 +2661,17 @@ class KeyboardView(ctx: Context) : View(ctx) {
         val cur = currentClip?.takeIf { it.isNotBlank() && clipboardEntries.none { e -> e.text == it } }
         val pinned = clipboardEntries.filter { it.pinned }
         val history = clipboardEntries.filter { !it.pinned }
+        val images = clipImages.filter { clipboardImageBelongs(clipboardTab, it.mime) }
         val sections = clipboardSections(clipboardTab, cur != null,
-            pinned.isNotEmpty(), history.isNotEmpty(), clipImages.isNotEmpty())
+            pinned.isNotEmpty(), history.isNotEmpty(), images.isNotEmpty())
         val confirmation = clipboardConfirmation
         // Keep necessary destructive-action confirmation, not redundant
         // instructions on every visit to the clipboard.
         when (confirmation) {
             ClipboardConfirmation.ClearText -> rows.add(ClipRow.Header("Clear unpinned text? Pinned stays."))
             ClipboardConfirmation.ClearPhotos -> rows.add(ClipRow.Header("Clear all saved photos?"))
-            is ClipboardConfirmation.DeletePhoto -> rows.add(ClipRow.Header("Delete this saved photo?"))
+            ClipboardConfirmation.ClearGifs -> rows.add(ClipRow.Header("Clear all saved GIFs?"))
+            is ClipboardConfirmation.DeletePhoto -> rows.add(ClipRow.Header(if (clipboardTab == ClipboardTab.GIFS) "Delete this saved GIF?" else "Delete this saved photo?"))
             null -> Unit
         }
         for (section in sections) {
@@ -2681,8 +2689,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     history.forEach { rows.add(ClipRow.Item(it, false, clipDisplayText(it.text))) }
                 }
                 ClipboardSection.PHOTOS -> if (clipPhotoGrid)
-                    clipImages.chunked(clipPhotoGeometry().columns).forEach { rows.add(ClipRow.Grid(it)) }
-                else clipImages.forEach { rows.add(ClipRow.Image(it)) }
+                    images.chunked(clipPhotoGeometry().columns).forEach { rows.add(ClipRow.Grid(it)) }
+                else images.forEach { rows.add(ClipRow.Image(it)) }
             }
         }
         clipRowsCache = rows
@@ -2701,7 +2709,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private fun clipPhotoGeometry() = ClipboardPhotoGrid(contentW, density)
     private fun clipHeaderGeometry() =
         clipboardHeaderGeometry(contentW, density, clipboardTab, clipboardConfirmation,
-            (height - stripHeight - dp(baseRowDp())*.92f - dp(adjBottomDp.toFloat()) - dp(6f)).coerceAtLeast(0f))
+            (height - stripHeight - dp(baseRowDp())*.92f - dp(adjBottomDp.toFloat()) - dp(6f)).coerceAtLeast(0f),
+            showGifs = Edition.MODERN)
     private fun clipHeaderRect(): RectF =
         RectF(contentX, stripHeight, contentX + contentW, stripHeight + clipHeaderGeometry().height)
     private fun clipListRect(): RectF {
@@ -2715,7 +2724,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         }
     private fun clipControlEnabled(control: ClipboardControl): Boolean = when(control) {
         ClipboardControl.CLEAR -> if (clipboardTab == ClipboardTab.TEXT) clipboardEntries.any { !it.pinned }
-            else clipImages.isNotEmpty()
+            else clipImages.any { clipboardImageBelongs(clipboardTab, it.mime) }
         ClipboardControl.CONFIRM -> clipboardConfirmation?.validFor(clipboardTab) == true
         ClipboardControl.GALLERY -> !passwordField
         else -> true
@@ -2753,7 +2762,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private fun drawClipboardPanelInner(canvas: Canvas, pal: Palette) {
         for ((control, rect) in clipHeaderButtons()) {
             val selected = (control == ClipboardControl.TEXT && clipboardTab == ClipboardTab.TEXT) ||
-                (control == ClipboardControl.PHOTOS && clipboardTab == ClipboardTab.PHOTOS)
+                (control == ClipboardControl.PHOTOS && clipboardTab == ClipboardTab.PHOTOS) ||
+                (control == ClipboardControl.GIFS && clipboardTab == ClipboardTab.GIFS)
             val enabled = clipControlEnabled(control)
             val down = pressedPanelBtn == "CLIP_" + control.name
             if (down && enabled) {
@@ -2769,7 +2779,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
             val label = when(control) {
                 ClipboardControl.TEXT -> "Text"
                 ClipboardControl.PHOTOS -> "Photos"
-                ClipboardControl.GALLERY -> "Gallery"
+                ClipboardControl.GIFS -> "GIFs"
+                ClipboardControl.GALLERY -> if (clipboardTab == ClipboardTab.GIFS) "Browse" else "Gallery"
                 ClipboardControl.CLEAR -> "Clear"
                 ClipboardControl.CANCEL -> "Cancel"
                 ClipboardControl.CONFIRM -> if (clipboardConfirmation is ClipboardConfirmation.DeletePhoto)
@@ -2796,11 +2807,19 @@ class KeyboardView(ctx: Context) : View(ctx) {
         val rows = clipRows()
         if (rows.isEmpty()) {
             textPaint.color = pal.sub; textPaint.textSize = dp(15f)
-            canvas.drawText(if (clipboardTab == ClipboardTab.TEXT) "No copied text yet." else "No saved photos yet.", listRect.centerX(),
+            canvas.drawText(when (clipboardTab) {
+                ClipboardTab.TEXT -> "No copied text yet."
+                ClipboardTab.PHOTOS -> "No saved photos yet."
+                ClipboardTab.GIFS -> "No saved GIFs yet."
+            }, listRect.centerX(),
                 listRect.centerY() - dp(10f), textPaint)
             textPaint.textSize = dp(13f)
             canvas.drawText(if (clipHistoryEnabled)
-                if (clipboardTab == ClipboardTab.TEXT) "Copy text in any app." else "Use Gallery or copy an image."
+                when (clipboardTab) {
+                    ClipboardTab.TEXT -> "Copy text in any app."
+                    ClipboardTab.PHOTOS -> "Use Gallery or copy an image."
+                    ClipboardTab.GIFS -> "Browse local GIFs or copy a GIF."
+                }
                 else "Clipboard history is off.",
                 listRect.centerX(), listRect.centerY() + dp(14f), textPaint)
             return
@@ -2880,6 +2899,12 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         drawStyledRect(canvas,r)
                         val thumb = clipThumbRect.apply { set(r.left+dp(2f),r.top+dp(2f),r.right-dp(2f),r.bottom-dp(2f)) }
                         drawClipThumbnail(canvas,item,thumb,pal)
+                        if (item.mime.equals("image/gif", true)) {
+                            paint.color = Color.BLACK
+                            canvas.drawRect(r.left+dp(3f),r.bottom-dp(18f),r.left+dp(32f),r.bottom-dp(3f),paint)
+                            textPaint.color = Color.WHITE; textPaint.textSize = dp(10f)
+                            canvas.drawText("GIF", r.left+dp(17.5f),r.bottom-dp(7f),textPaint)
+                        }
                     }
                 }
             }
@@ -2991,6 +3016,17 @@ class KeyboardView(ctx: Context) : View(ctx) {
         // WP reference icons are thin line style in flat mode.
         strokePaint.strokeWidth = dp(if (isWpReplica()) widthDp * 0.75f else widthDp)
         strokePaint.style = Paint.Style.STROKE
+    }
+
+    /** W10 Mobile first symbol page: independent circled right chevron. */
+    private fun drawMoreSymbolsIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX(); val cy = rect.centerY()
+        strokePaint.color = color
+        strokePaint.style = Paint.Style.STROKE
+        strokePaint.strokeWidth = dp(1.5f)
+        canvas.drawCircle(cx, cy, dp(9f), strokePaint)
+        canvas.drawLine(cx-dp(2f),cy-dp(4f),cx+dp(2f),cy,strokePaint)
+        canvas.drawLine(cx+dp(2f),cy,cx-dp(2f),cy+dp(4f),strokePaint)
     }
 
     private fun drawShiftIcon(canvas: Canvas, rect: RectF, color: Int) {
@@ -4408,9 +4444,13 @@ class KeyboardView(ctx: Context) : View(ctx) {
         when(control) {
             ClipboardControl.TEXT -> switchClipboardTab(ClipboardTab.TEXT)
             ClipboardControl.PHOTOS -> switchClipboardTab(ClipboardTab.PHOTOS)
-            ClipboardControl.GALLERY -> listener?.onGallery()
-            ClipboardControl.CLEAR -> setClipConfirmation(if (clipboardTab == ClipboardTab.TEXT)
-                ClipboardConfirmation.ClearText else ClipboardConfirmation.ClearPhotos)
+            ClipboardControl.GIFS -> switchClipboardTab(ClipboardTab.GIFS)
+            ClipboardControl.GALLERY -> if (clipboardTab == ClipboardTab.GIFS) listener?.onGifGallery() else listener?.onGallery()
+            ClipboardControl.CLEAR -> setClipConfirmation(when (clipboardTab) {
+                ClipboardTab.TEXT -> ClipboardConfirmation.ClearText
+                ClipboardTab.PHOTOS -> ClipboardConfirmation.ClearPhotos
+                ClipboardTab.GIFS -> ClipboardConfirmation.ClearGifs
+            })
             ClipboardControl.CANCEL -> setClipConfirmation(null)
             ClipboardControl.CONFIRM -> {
                 val action = clipboardConfirmation ?: return
@@ -4419,7 +4459,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 when(action) {
                     ClipboardConfirmation.ClearText -> listener?.onClipClear(ClipboardTab.TEXT)
                     ClipboardConfirmation.ClearPhotos -> listener?.onClipClear(ClipboardTab.PHOTOS)
-                    is ClipboardConfirmation.DeletePhoto -> if (clipImages.any { it.id == action.id })
+                    ClipboardConfirmation.ClearGifs -> listener?.onClipClear(ClipboardTab.GIFS)
+                    is ClipboardConfirmation.DeletePhoto -> if (clipImages.any { it.id == action.id && clipboardImageBelongs(clipboardTab,it.mime) })
                         listener?.onClipImageDelete(action.id)
                 }
             }
