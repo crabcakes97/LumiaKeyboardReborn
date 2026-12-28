@@ -65,8 +65,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private var restartsDuringDrag = 0
     private var selectionAnchor = -1
     private var lastCursorHideCheckMs = -10_000L
-    private var wordList: WordList? = null // English (compat)
-    private val wordLists = HashMap<KbLanguage, WordList>()
+    private val wordLists = DictionaryLoadRegistry<KbLanguage, WordList>()
     private var activeLang: KbLanguage = KbLanguage.EN
     private val clipChip = ClipChipState()
     private var credentialField = false
@@ -115,11 +114,31 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private var lastSwipeAlternatives: List<String> = emptyList()
     // Decoder and its mutable index belong exclusively to the dedicated worker.
     private var swipeEngine: SwipeEngine? = null
-    private var swipeEngineList: WordList? = null
+    @Volatile private var swipeEngineList: WordList? = null
     private val swipeWorker=LatestPredictionWorker()
+    private val spaceWorker=LatestPredictionWorker()
     private val glideActions=OrderedGlideGate()
     private fun deferGlideAction(action: () -> Unit): Boolean = glideActions.defer(action)
-    private fun clearGlideActions() { glideActions.clear(); swipeWorker.clear() }
+    private fun clearGlideActions() { glideActions.clear(); swipeWorker.clear(); spaceWorker.clear() }
+
+    // Called on the main thread only when no real gesture owns the queue.
+    // A subsequent real gesture may replace a pending warmup; it must never
+    // be replaced by a warmup itself.
+    private fun prewarmSwipe(lang: KbLanguage, list: WordList) {
+        if (lang != activeLang || glideActions.pending ||
+            !Prefs.swipeTyping(Prefs.get(this)) || swipeEngineList === list) return
+        swipeWorker.submit { prepareSwipeEngine(list, lang == KbLanguage.EN) }
+    }
+
+    // Worker-owned decoder; publish readiness only after construction succeeds.
+    private fun prepareSwipeEngine(list: WordList, english: Boolean): SwipeEngine {
+        if (swipeEngine == null || swipeEngineList !== list) {
+            val built = SwipeEngine(list.swipePool, if (english) SwipeRanking.ENGLISH else SwipeRanking())
+            swipeEngine = built
+            swipeEngineList = list
+        }
+        return checkNotNull(swipeEngine)
+    }
 
 
     private var clipboard: ClipboardManager? = null
@@ -277,6 +296,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         if (key == Prefs.CLIP_HISTORY_RESET_EPOCH)
             mainHandler.post { refreshClipReset() }
+        if (key == Prefs.LEARN && !Prefs.learn(Prefs.get(this))) {
+            mainHandler.post { sessionContext.clear(); contextMemoryScope = null }
+        }
         if (key == Prefs.LEARNED_RESET_EPOCH) {
             mainHandler.post {
                 refreshLearnedReset(Prefs.get(this))
@@ -374,7 +396,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun loadDictionary(lang: KbLanguage) {
-        if (wordLists.containsKey(lang)) return
+        if (!wordLists.claim(lang)) return
         Thread {
             try {
                 val t0 = System.currentTimeMillis()
@@ -421,9 +443,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                     " words=" + list.size + " prebuilt=" +
                     (prebuilt != null) + " supplemental=" + list.supplementalSize + " ms=" +
                     (System.currentTimeMillis() - t0))
-                synchronized(wordLists) { wordLists[lang] = list }
+                wordLists.complete(lang, list)
                 if (lang == KbLanguage.EN) {
-                    wordList = list
                     if (Edition.MODERN) {
                         corpusContext = try {
                             val mapped = assets.openFd("context_en.ctx").use { fd ->
@@ -437,23 +458,27 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                         Diag.log(this, "DICT", "English corpus contexts=" + (corpusContext?.contextCount ?: 0))
                     }
                 }
-                view?.post { updateSuggestions() }
-            } catch (_: Exception) {
-                synchronized(wordLists) {
-                    wordLists[lang] = WordList(emptyList())
+                mainHandler.post {
+                    if (lang == activeLang) {
+                        prewarmSwipe(lang, list)
+                        updateSuggestions()
+                    }
                 }
+            } catch (_: Exception) {
+                Diag.log(this, "DICT", "load failed lang=" + lang.name)
+            } finally {
+                // Release an unfinished claim so a later explicit selection can retry.
+                wordLists.fail(lang)
             }
         }.start()
     }
 
-    private fun activeWordList(): WordList? =
-        synchronized(wordLists) { wordLists[activeLang] }
-            ?: if (activeLang == KbLanguage.EN) wordList else null
+    private fun activeWordList(): WordList? = wordLists.get(activeLang)
 
     private fun refreshLearnedReset(p: android.content.SharedPreferences): Boolean {
         if (!learnedReset.consume(Prefs.learnedResetEpoch(p))) return false
         learned = Prefs.learnedWords(p, activeLang)
-        sessionContext.clear()
+        sessionContext.clear(); contextMemoryScope = null
         deferredSwipeLearning.discard()
         lastAutoFix = null
         lastSwipeWord = null; lastSwipeAlternatives = emptyList()
@@ -481,7 +506,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             currentInputConnection?.finishComposingText()
         composingText = ""
         lastSpaceMs = 0L
-        sessionContext.clear()
+        sessionContext.clear(); contextMemoryScope = null
         deferredSwipeLearning.discard()
         lastAutoFix = null; view?.revertWord = null
         lastSwipeWord = null; lastSwipeAlternatives = emptyList()
@@ -494,6 +519,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         learned = Prefs.learnedWords(p, lang)
         if (writePrefs) Prefs.setLanguages(p, Prefs.enabledLanguages(p), lang)
         loadDictionary(lang)
+        wordLists.get(lang)?.let { prewarmSwipe(lang, it) }
         shift.onLanguageChange(); autoShift = false
     }
 
@@ -581,8 +607,14 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private data class ClipboardHide(val editor: String?, val helper: Boolean, val explicitBack: Boolean)
     private var clipboardHide: ClipboardHide? = null
+    private data class EmojiHide(val editor: String?, val explicitBack: Boolean)
+    private var emojiHide: EmojiHide? = null
     private var currentInputClass = 1
     private val sessionContext = LocalContextRanker()
+    // RAM-only contextual counts can survive ordinary fields in the same
+    // application/language. Never carry counts into a different app or a
+    // sensitive, non-learning editor. The current text is always reread.
+    private var contextMemoryScope: String? = null
     @Volatile private var corpusContext: CorpusContextModel? = null
     private var contextLearningAllowed = false
 
@@ -634,7 +666,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         visibilityGuard.onInputStarted(sameVisibilityEditor)
         contextLearningAllowed = fieldAllowsSuggestions && !field.chatCompatibility &&
             ((info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0
-        if (editorKey != currentEditorKey || !contextLearningAllowed || !restarting) sessionContext.clear()
+        val contextScope = wordOrderMemoryScope(info.packageName, activeLang.code,
+            contextLearningAllowed, Prefs.learn(Prefs.get(this)), field.password)
+        if (contextScope == null || contextMemoryScope != contextScope) sessionContext.clear()
+        contextMemoryScope = contextScope
         val sameEditorAsHide = editorKey == editorKeyAtHide
         val sameEditor = restarting || sameEditorAsHide ||
             editorKey == currentEditorKey
@@ -655,7 +690,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 (view?.page ?: pendingPage).name)
             else pageForNewInput(cls,
                 (view?.page ?: pendingPage).name))
-        if (passwordField && pendingPage in setOf(Page.CLIPBOARD, Page.VOICE))
+        if (passwordField && pendingPage in setOf(Page.CLIPBOARD, Page.EMOJI, Page.VOICE))
             pendingPage = Page.ALPHA
         view?.page = pendingPage
         // System returned to the field after a transient hide but
@@ -744,6 +779,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         editorKeyAtHide = currentEditorKey
         val now = System.currentTimeMillis()
+        emojiHide = if ((view?.page ?: pendingPage) == Page.EMOJI)
+            EmojiHide(currentEditorKey, visibilityGuard.intentionalDismiss) else null
         clipboardHide = if ((view?.page ?: pendingPage) == Page.CLIPBOARD)
             ClipboardHide(currentEditorKey,pendingHelper != null && helperOrigin == currentEditorKey,visibilityGuard.intentionalDismiss)
             else null
@@ -775,7 +812,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         lastPredictionStamp = null
         deferredSwipeLearning.discard()
         rejectedCorrectionRetry.clear()
-        sessionContext.clear(); contextLearningAllowed = false
+        contextLearningAllowed = false
         voiceResultGeneration++
         stopRecording(discard = true)
         selectedWordCandidates = null
@@ -795,6 +832,13 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val clipboardReturn = clipboardHide
         clipboardHide = null
         val screenshot = visibilityGuard.hasRecentScreenshot(System.currentTimeMillis())
+        val emojiReturn = emojiHide
+        emojiHide = null
+        if (emojiReturn != null && (view?.page ?: pendingPage) == Page.EMOJI) {
+            pendingPage = Page.valueOf(pageAfterEmojiReopen("EMOJI", currentInputClass,
+                emojiReturn.editor == currentEditorKey, screenshot, emojiReturn.explicitBack))
+            view?.page = pendingPage
+        }
         if (clipboardReturn != null && (view?.page ?: pendingPage) == Page.CLIPBOARD) {
             pendingPage = Page.valueOf(pageAfterClipboardReopen("CLIPBOARD", currentInputClass,
                 clipboardReturn.editor == currentEditorKey,clipboardReturn.helper,
@@ -830,10 +874,14 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onUnbindInput() {
+        if ((view?.page ?: pendingPage) == Page.EMOJI) {
+            pendingPage = Page.ALPHA; view?.page = pendingPage
+        }
+        emojiHide = null
         clearGlideActions()
         invalidatePrediction()
         deferredSwipeLearning.discard()
-        sessionContext.clear(); contextLearningAllowed = false
+        sessionContext.clear(); contextMemoryScope = null; contextLearningAllowed = false
         voiceResultGeneration++
         stopRecording(discard = true)
         Diag.log(this, "onUnbindInput")
@@ -915,7 +963,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onDestroy() {
-        clearGlideActions(); swipeWorker.close()
+        clearGlideActions(); swipeWorker.close(); spaceWorker.close()
         invalidatePrediction(); predictionWorker.close()
         imageHistoryEpoch.incrementAndGet()
         voiceResultGeneration++
@@ -2089,7 +2137,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val p = Prefs.get(this)
         refreshLearnedReset(p)
         if (' ' in word || MatureLexicon.containsToken(word)) return // no automatic learning of mature lexicon
-        if (!Prefs.learn(p) || !fieldAllowsSuggestions || !contextLearningAllowed) return
+        if (!Prefs.learn(p) || !fieldAllowsSuggestions || !contextLearningAllowed ||
+            passwordField || credentialField) return
         if (!Profanity.predictionAllowed(word, Prefs.allowOffensive(p),
                 Prefs.racialSlurPredictions(p))) return
         val list = activeWordList()
@@ -2344,11 +2393,47 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         if (deferGlideAction { onSwipe(trace,geometry,unitPx) }) return
         if (!fieldAllowsSuggestions || passwordField || credentialField) return
         guardStaleComposing("swipe")
-        val list=activeWordList() ?: return
         val ic=currentInputConnection ?: return
         val editor=currentEditorKey ?: return
         val activeView=view ?: return
         val snapshot=glideSnapshot(ic)
+        val list=activeWordList()
+        if (list == null) {
+            // A gesture may finish before a cold dictionary load. Keep it in
+            // the ordered gate, checking the original editor before retrying.
+            val requestedLang = activeLang
+            val originalComposition = composingText
+            val deadline = android.os.SystemClock.elapsedRealtime() + 8000L
+            val waiting = glideActions.begin()
+            loadDictionary(requestedLang)
+            val poll = object : Runnable {
+                override fun run() {
+                    if (!glideActions.current(waiting)) return
+                    if (editor != currentEditorKey || currentInputConnection !== ic ||
+                        view !== activeView || !visibilityGuard.inputActive || !visibilityGuard.visible ||
+                        passwordField || credentialField) {
+                        clearGlideActions()
+                        return
+                    }
+                    val stillValid = activeLang == requestedLang && fieldAllowsSuggestions &&
+                        composingText == originalComposition &&
+                        Prefs.swipeTyping(Prefs.get(this@WpKeyboardService)) &&
+                        glideEditorUnchanged(snapshot, glideSnapshot(ic))
+                    if (!stillValid || android.os.SystemClock.elapsedRealtime() >= deadline) {
+                        glideActions.complete(waiting) {
+                            toast("Swipe not entered. Please try again.")
+                            updateSuggestions()
+                        }
+                        return
+                    }
+                    if (activeWordList() != null) {
+                        glideActions.complete(waiting) { onSwipe(trace, geometry, unitPx) }
+                    } else mainHandler.postDelayed(this, 100L)
+                }
+            }
+            mainHandler.post(poll)
+            return
+        }
         val composing=composingText
         val lang=activeLang; val english=lang==KbLanguage.EN
         val shiftAtSwipe=shift.mode
@@ -2378,20 +2463,22 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                     !visibilityGuard.inputActive || !visibilityGuard.visible) clearGlideActions()
                 else {
                     Diag.log(this,"SWIPE","worker deadline; pending glide cancelled")
-                    glideActions.complete(token) { updateSuggestions() }
+                    glideActions.complete(token) {
+                        toast("Swipe timed out. Please try again.")
+                        updateSuggestions()
+                    }
                 }
             }
         }
-        mainHandler.postDelayed(timeout,2000L)
+        // Cold engine preparation receives its own budget; ordinary swipes
+        // retain the responsive short deadline and never silently disappear.
+        mainHandler.postDelayed(timeout, swipeDecodeBudgetMs(swipeEngineList === list))
         swipeWorker.submit {
             val started=System.nanoTime()
             val candidates=try {
                 // Everything computational below is on the worker; its inputs
                 // are immutable snapshots, never an Android InputConnection.
-                if (swipeEngine==null || swipeEngineList!==list) {
-                    swipeEngine=SwipeEngine(list.swipePool,if(english) SwipeRanking.ENGLISH else SwipeRanking())
-                    swipeEngineList=list
-                }
+                val engine = prepareSwipeEngine(list, english)
                 val extras=swipeExtras(learned=learnedSnapshot,cronchMode=cronch,
                     allowOffensive=allowOffensive,allowSlurs=allowSlurs,
                     allowSlang=english&&slang,allowTech=english&&tech,english=english,langCode=lang.code)
@@ -2401,7 +2488,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                     Archaeology.specificContextWords(contextProfile,lang,beforeSwipe,"")) {
                         Profanity.predictionAllowed(it,allowOffensive,allowSlurs) && !MatureLexicon.containsToken(it)
                     } else emptyList()
-                swipeEngine!!.decode(trace,geometry,unitPx,extras=extras,
+                engine.decode(trace,geometry,unitPx,extras=extras,
                     allowed={w->!MatureLexicon.containsToken(w) && Profanity.predictionAllowed(w,allowOffensive,allowSlurs)},
                     limit=9,prevWord=swipePreviousWord(beforeSwipe),contextWords=contextCandidates)
             } catch (_: Exception) { emptyList() }
@@ -2429,8 +2516,14 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 glideActions.complete(token) {
                     if(valid && candidates.isNotEmpty()) {
                         try { commitDecodedGlide(ic,snapshot,candidates,shiftAtSwipe) }
-                        catch (_: RuntimeException) { updateSuggestions() }
-                    } else updateSuggestions()
+                        catch (_: RuntimeException) {
+                            toast("Swipe not entered. Please try again.")
+                            updateSuggestions()
+                        }
+                    } else {
+                        toast("Swipe not entered. Please try again.")
+                        updateSuggestions()
+                    }
                 }
             }
         }
@@ -3984,18 +4077,84 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             if(word.isNotEmpty()) rejectedCorrectionRetry.consume(
                 currentEditorKey,word,lastKnownSelStart-word.length) else false
         } else { rejectedCorrectionRetry.clear(); false }
-        val autoContext = if (!suppressRetry && mode == AutocorrectMode.AUTOFIX &&
-            fieldAllowsSuggestions && english && word.isNotEmpty() &&
-            Archaeology.contextualPrediction(Prefs.uiMode(p), Prefs.style(p)) &&
-            before.endsWith(word)) corpusContext?.strongContinuations(before.dropLast(word.length)).orEmpty()
-        else emptyList()
-        val fix = if (!suppressRetry && mode == AutocorrectMode.AUTOFIX && fieldAllowsSuggestions && word.isNotEmpty())
-            activeWordList()?.confidentCorrection(word, learnedSet,
-                Prefs.allowOffensive(p),
-                english && Prefs.slangDict(p), english && Prefs.techDict(p),
-                Prefs.racialSlurPredictions(p), Prefs.correctionAdjacency(p, activeLang), autoContext)
-        else null
-        if (spaceAction(mode, fix != null) == SpaceAction.APPLY_FIX && fix != null) {
+        val list = activeWordList()
+        val editor = currentEditorKey
+        val activeView = view
+        if (suppressRetry || mode != AutocorrectMode.AUTOFIX || !fieldAllowsSuggestions ||
+            word.isEmpty() || list == null || editor == null || activeView == null) {
+            finishSpace(ic, word, suppressRetry, null)
+            return
+        }
+        val snapshot = glideSnapshot(ic)
+        if (snapshot.before != before) {
+            finishSpace(ic, word, suppressRetry, null)
+            return
+        }
+        val lang = activeLang
+        val composing = composingText
+        val style = Prefs.style(p)
+        val profile = Prefs.uiMode(p)
+        val allowOffensive = Prefs.allowOffensive(p)
+        val allowSlurs = Prefs.racialSlurPredictions(p)
+        val slang = english && Prefs.slangDict(p)
+        val tech = english && Prefs.techDict(p)
+        val learn = Prefs.learn(p)
+        val resetEpoch = Prefs.learnedResetEpoch(p)
+        val adjacent = Prefs.correctionAdjacency(p, lang)
+        val corpus = if (english && Archaeology.contextualPrediction(profile, style) &&
+            before.endsWith(word)) corpusContext else null
+        invalidatePrediction()
+        val token = glideActions.begin()
+        val sameEditor = {
+            editor == currentEditorKey && currentInputConnection === ic && view === activeView &&
+                visibilityGuard.inputActive && visibilityGuard.visible && !passwordField && !credentialField
+        }
+        // Only the unchanged editor may receive the original space.
+        val settle: (String?) -> Unit = { fix ->
+            if (glideActions.current(token)) {
+                if (!sameEditor()) clearGlideActions()
+                else {
+                    val stillHere = activeLang == lang && composingText == composing &&
+                        glideEditorUnchanged(snapshot, glideSnapshot(ic))
+                    val currentPrefs = Prefs.get(this)
+                    val stillEligible = fieldAllowsSuggestions &&
+                        Prefs.autocorrectMode(currentPrefs) == AutocorrectMode.AUTOFIX &&
+                        Prefs.style(currentPrefs) == style && Prefs.uiMode(currentPrefs) == profile &&
+                        Prefs.allowOffensive(currentPrefs) == allowOffensive &&
+                        Prefs.racialSlurPredictions(currentPrefs) == allowSlurs &&
+                        (english && Prefs.slangDict(currentPrefs)) == slang &&
+                        (english && Prefs.techDict(currentPrefs)) == tech &&
+                        Prefs.learn(currentPrefs) == learn &&
+                        Prefs.learnedResetEpoch(currentPrefs) == resetEpoch
+                    glideActions.complete(token) {
+                        if (stillHere) finishSpace(ic, word, suppressRetry, if (stillEligible) fix else null)
+                        else {
+                            toast("Space not entered because the text changed.")
+                            updateSuggestions()
+                        }
+                    }
+                }
+            }
+        }
+        // If correction is slow, commit the literal Space in the original
+        // field rather than freeze typing or lose the user's character.
+        val timeout = Runnable { settle(null) }
+        mainHandler.postDelayed(timeout, SPACE_CORRECTION_BUDGET_MS)
+        spaceWorker.submit {
+            val fix = try {
+                val context = corpus?.strongContinuations(before.dropLast(word.length)).orEmpty()
+                list.confidentCorrection(word, learnedSet, allowOffensive, slang, tech,
+                    allowSlurs, adjacent, context)
+            } catch (_: Exception) { null }
+            mainHandler.post {
+                mainHandler.removeCallbacks(timeout)
+                settle(fix)
+            }
+        }
+    }
+
+    private fun finishSpace(ic: InputConnection, word: String, suppressRetry: Boolean, fix: String?) {
+        if (fix != null) {
             if (composingText.isNotEmpty()) composingText = ""
             else ic.deleteSurroundingText(word.length, 0)
             ic.commitText("$fix ", 1)

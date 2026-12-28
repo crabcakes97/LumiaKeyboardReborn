@@ -4102,9 +4102,11 @@ data class ClipImageEntry(val id: String, val mime: String, val ts: Long, val si
 
 /**
  * Clipboard image history metadata (files live in app-private storage).
- * Newest first, deduped by content id, capped. Pure logic for tests.
+ * Newest first, deduped by content id, capped separately by image category. Pure logic for tests.
  */
 class ImageHistory(private val cap: Int = 12) {
+    init { require(cap >= 0) }
+    private fun isGif(entry: ClipImageEntry) = entry.mime.equals("image/gif", ignoreCase = true)
     // Guarded by this monitor (1.1.11): storeImageCopy and
     // thumbnail warming run on background threads while the UI
     // thread reads ordered()/find(). Every access synchronizes.
@@ -4116,7 +4118,11 @@ class ImageHistory(private val cap: Int = 12) {
         entries.removeAll { it.id == entry.id }
         entries.add(0, entry)
         val evicted = ArrayList<String>()
-        while (entries.size > cap) evicted.add(entries.removeAt(entries.size - 1).id)
+        val gif = isGif(entry)
+        while (entries.count { isGif(it) == gif } > cap) {
+            val oldestSameCategory = entries.indexOfLast { isGif(it) == gif }
+            evicted.add(entries.removeAt(oldestSameCategory).id)
+        }
         return evicted
     }
 
@@ -4144,11 +4150,12 @@ class ImageHistory(private val cap: Int = 12) {
             if (s.isNullOrEmpty()) return h
             for (line in s.split("\n")) {
                 val f = line.split("\t")
-                if (f.size == 4 && f[0].isNotBlank() &&
-                    h.entries.size < h.cap &&
-                    h.entries.none { it.id == f[0] }) {
-                    h.entries.add(ClipImageEntry(f[0], f[1],
-                        f[2].toLongOrNull() ?: 0L, f[3].toLongOrNull() ?: 0L))
+                if (f.size != 4 || f[0].isBlank() || h.entries.any { it.id == f[0] }) continue
+                val entry = ClipImageEntry(f[0], f[1],
+                    f[2].toLongOrNull() ?: 0L, f[3].toLongOrNull() ?: 0L)
+                // Encoding is newest-first; preserve order and each category's cap.
+                if (h.entries.count { h.isGif(it) == h.isGif(entry) } < h.cap) {
+                    h.entries.add(entry)
                 }
             }
             return h
@@ -6581,7 +6588,7 @@ fun pageAfterKey(current: String, code: String): String = when (code) {
  */
 fun pageForNewInput(inputClass: Int, saved: String?): String = when {
     inputClass == 2 || inputClass == 3 || inputClass == 4 -> "NUMBER"
-    saved == "NUMBER" || saved == "CLIPBOARD" -> "ALPHA"
+    saved == "NUMBER" || saved == "CLIPBOARD" || saved == "EMOJI" -> "ALPHA"
     else -> preservedPanelName(saved)
 }
 
@@ -6591,6 +6598,14 @@ fun pageForNewInput(inputClass: Int, saved: String?): String = when {
  * letters chosen from a numeric field's pad or the pad itself.
  */
 fun pageForRestart(saved: String?): String = preservedPanelName(saved)
+
+/** Emoji is a temporary panel. Only a confirmed same-editor screenshot
+ * interruption may preserve it; a manual/ordinary reopen starts typing. */
+fun pageAfterEmojiReopen(saved: String?, inputClass: Int, sameEditor: Boolean,
+    screenshot: Boolean, explicitBack: Boolean): String =
+    if (saved != "EMOJI") preservedPanelName(saved)
+    else if (sameEditor && screenshot && !explicitBack) "EMOJI"
+    else pageForNewInput(inputClass, saved)
 
 /** A normal hide must not resume a clipboard panel. A deliberate helper
  * return or confirmed screenshot can preserve it, only in the same editor. */

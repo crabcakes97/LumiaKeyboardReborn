@@ -101,3 +101,14 @@ fun glideOwnerLifted(ownerId: Int, liftedId: Int, cancelled: Boolean): Boolean =
 fun pageFadeAlpha(elapsedMs: Long, durationMs: Long = 180L, maxAlpha: Int = 65): Int =
     if (elapsedMs < 0L || elapsedMs >= durationMs || durationMs <= 0) 0
     else (maxAlpha.coerceIn(0,255) * (1f - elapsedMs.toFloat()/durationMs)).toInt()
+
+
+// Cold startup includes building the dictionary's decoder index; retain
+// a bounded budget while preserving the short warmed-up deadline.
+fun swipeDecodeBudgetMs(warm: Boolean): Long = if (warm) 2000L else 8000L
+const val SPACE_CORRECTION_BUDGET_MS = 350L
+
+/** Scope in-memory word-order counts to an ordinary, learning-enabled app and language. */
+fun wordOrderMemoryScope(packageName: String?, language: String, eligible: Boolean,
+                         learning: Boolean, secure: Boolean): String? =
+    packageName?.takeIf { it.isNotBlank() && eligible && learning && !secure }?.let { "$it/$language" }
