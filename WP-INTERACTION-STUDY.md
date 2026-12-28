@@ -281,3 +281,25 @@ The maintainer provided the Reddit comment requesting automatic return to letter
 
 ### 1.1.28 implementation and quality-of-life follow-up
 Ordinary candidate ranking was moved to a coalescing background worker, with the newest result validated against the live input scope. Source regression fixtures cover clipboard hide/reopen, established-word capacity and probation persistence, contractions, and latest-only scheduling; this is independent Android engineering, not proof of the vendor implementation. Both release APKs passed signing and package checks and 1,181 host checks passed. Physical device testing remains necessary.
+
+## 1.1.29–1.1.31 sound reference and independent recreation
+
+The original stock WP7.8 Lumia 900 RM-823 / 059P3M7 (build 7.10.8858) was re-read using the exact verified firmware ZIP SHA-256 `a2c67382202f7f4cf4178b5c59a35c9202f3728e58ce41accb865f85fe159ac9` and exact OS image SHA-256 `782ab1c892846c8c9090ad9727cdaa3dea458713583dbbbb253385a7de944812`. In addition to the previously observed distinct candidate-select/add-to-dictionary feedback effects, a logical IMGFS file named `KbdKeyTap.wav` was found at directory-record offset `0x1474e70c`: 2,736 bytes; 44,100 Hz mono 16-bit PCM; 1,346 frames, approximately 30.52 ms; prominent measured register near 668 Hz. This is authentic static filename/content evidence, not a runtime trace. Its SHA-256 is `204b9073343b4495061f69dc7502d941d61473eec6e6c48062bc3e1ff3d9f60d`.
+
+The new Variant A sound is a separate, independent resonator/noise design, 1,367 samples at 44,100 Hz (31.0 ms, prominent ~670 Hz), generated only from original parameters in `tools/regenerate-wp78-warm-click.py`. It exactly matches the auditioned original-design recording, verified SHA-256 `ffe81f2408a9b62901b3fc803c4ec52d82d9e7248350f8432dc23456b4b538d4`. No source waveform, audio samples, or proprietary firmware bytes were used as inputs or included in the project.
+
+Read-only direct checks of the allocated NTFS path `PROGRAMS\CommonFiles\Sounds` in the previously verified firmware then located the actual later-era tap files. These reads verified the prior first-range hash and all fetched embedded FFU security chunks; the static files were decoded as short UI WAVs. The firmware/references form one audible tap family:
+
+| Profile | Specimen | KbdKeyTap.wav PCM and SHA-256 |
+| --- | --- | --- |
+| WP7.8 | Lumia 900 RM-823 | 44.1 kHz, 1,346 frames, 2,736 bytes; `204b9073343b4495061f69dc7502d941d61473eec6e6c48062bc3e1ff3d9f60d` |
+| WP8.0 | Lumia 520 RM-914 | exact same file SHA-256 and sample format |
+| WP8.1 | Lumia 930 RM-1045 | exact same file SHA-256 and sample format |
+| WP8.1 Update 2 | Lumia 640 RM-1073 | exact same file SHA-256 and sample format |
+| W10M 1511 | Lumia 950 RM-1104 | 48 kHz, 1,466 frames, 2,976 bytes; `4c00fc75d7ab2f59a8f20dd0faa389c69499f25866cbf2ad4b6592ffecc6749f` |
+
+The 1511 stock reference has 30.54 ms length, ~665 Hz dominant register, and ~645 Hz spectral centroid, compared with ~668 Hz / ~645 Hz for the older file. For reference-only analysis, sample-rate converting the older stock waveform to 48 kHz produced normalized cross-correlation 0.999897 at zero lag with the 1511 reference; this supports the same audible family, not a claim of bitwise file identity or runtime behavior. No stock audio sample was incorporated into the implementation. The older stock specimens also have distinct named `KbdSpacebar.wav`, `KbdFunction.wav`, and `KbdAccentPicker.wav` references; their hashes are recorded in the research extraction receipts. The existing app plays one chosen pack for all key events; this checkpoint does not claim distinct per-key feedback use without further interaction testing.
+
+Era automatic now shares the single verified independent warm tap design in WP7.8, WP8.0, WP8.1, WP8.1 Update 2 and W10M 1511. All other profiles retain Soft until their reference is verified. All explicitly stored concrete sound packs (including None), old pack waveforms, master mute, and volume remain unchanged. No physical device playback parity is claimed.
+
+1.1.29 role-specific follow-up: the warm pack now also has independently synthesized 24 ms spacebar and function/candidate sounds, plus a 76 ms explicit dictionary-add effect. The older spacebar files match across specimens and the older function/candidate WAVs are identical; 1511 uses the same audible family at a different PCM rate for keyboard files. A single shared throttled SoundPool route plays at most one cue per event; explicit older packs and mute retain their existing waveforms. Accent picker and caret/nub feedback are pending: the generic cursor callbacks do not expose a reliably distinct joystick/flick source, and alternative text uses the same callback as ordinary text. No 1709 stock parity claim. This records the independent implementation included in 1.1.31, not an installed-device result.

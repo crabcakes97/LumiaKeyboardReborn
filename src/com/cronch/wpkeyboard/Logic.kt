@@ -185,6 +185,37 @@ fun replaceBottomEmojiKey(rows: List<List<KeyDef>>, choice: BottomEmojiKey,
     })
 }
 
+/** Dedicated comma preference; AUTO preserves the era's default and old settings. */
+enum class CommaKeyChoice { AUTO, SHOW, HIDE;
+    companion object { fun fromId(id: String?) = values().firstOrNull { it.name == id } ?: AUTO }
+}
+/** Adjust the dedicated bottom-row comma only. Keep the total row width,
+ * email/URL special keys and all symbols; a hidden comma stays on period hold. */
+fun applyCommaChoice(rows: List<List<KeyDef>>, choice: CommaKeyChoice,
+                     lang: KbLanguage, mode: KbUiMode, scopedAddress: Boolean): List<List<KeyDef>> {
+    if (choice == CommaKeyChoice.AUTO || scopedAddress || rows.isEmpty()) return rows
+    val bottom = rows.last().toMutableList()
+    val space = bottom.indexOfFirst { it.code == Layouts.SPACE }
+    val comma = bottom.indexOfFirst { it.code == "," }
+    if (space < 0 || (choice == CommaKeyChoice.SHOW) == (comma >= 0)) return rows
+    if (choice == CommaKeyChoice.SHOW) {
+        val width = .75f
+        if (bottom[space].weight - width < .9f) return rows
+        bottom[space] = bottom[space].copy(weight = bottom[space].weight - width)
+        val index = if (isWp7Era(mode) || isWp8Era(mode)) space + 1 else space
+        bottom.add(index, KeyDef(",", ",", width, longPress = Layouts.commaLongPress(lang)))
+    } else {
+        bottom[space] = bottom[space].copy(weight = bottom[space].weight + bottom[comma].weight)
+        bottom.removeAt(comma)
+        val period = bottom.indexOfFirst { it.code == "." }
+        if (period >= 0) {
+            val options = bottom[period].longPress.orEmpty()
+            if (',' !in options) bottom[period] = bottom[period].copy(longPress = ",$options")
+        }
+    }
+    return rows.dropLast(1) + listOf(bottom)
+}
+
 /** Fit a natural child uniformly in the available host bounds. Do not size the
  * child to the already-scaled height: its Canvas must retain all natural rows. */
 data class KeyboardPreviewFit(val scale: Float, val width: Int, val height: Int)
@@ -230,19 +261,81 @@ fun keySoundAudible(enabled: Boolean, pack: SoundPack,
     enabled && pack != SoundPack.NONE && clampSoundVolume(pct) > 0
 
 /** Synthesized key sound packs (original, no copied sounds). */
-enum class SoundPack(val id: String) {
-    NONE("none"), SOFT("soft"), MECHANICAL("mechanical"),
-    BUBBLE("bubble"), METRO_CLICK("metro_click");
+enum class SoundPack(val id: String, val displayName: String) {
+    NONE("none", "None"), SOFT("soft", "Soft"),
+    MECHANICAL("mechanical", "Mechanical"), BUBBLE("bubble", "Bubble"),
+    METRO_CLICK("metro_click", "Metro click"),
+    WP78_WARM("wp78_warm", "Classic WP warm click (recreated)");
     companion object {
         fun fromId(id: String?): SoundPack =
             values().firstOrNull { it.id == id } ?: SOFT
     }
 }
 
+/** Automatic is a preference policy, not an audio pack. A previously
+ * stored concrete ID always wins, including None. Do not claim the
+ * unverified era sounds match stock; their default remains Soft.
+ */
+const val ERA_AUTO_SOUND_ID = "era_auto"
+fun eraSoundPack(mode: KbUiMode, savedPackId: String?): SoundPack =
+    if (savedPackId == null || savedPackId == ERA_AUTO_SOUND_ID) {
+        when (mode) {
+            // Verified stock 7.8 / 8.0 / 8.1 / Update 2 references have
+            // byte-identical named key taps. 1511 changes the PCM rate
+            // to 48 kHz, with the same measured audible characteristics.
+            KbUiMode.WP78, KbUiMode.WP80, KbUiMode.WP81,
+            KbUiMode.WP81U2, KbUiMode.W10M1511 -> SoundPack.WP78_WARM
+            else -> SoundPack.SOFT
+        }
+    } else SoundPack.fromId(savedPackId)
+
+fun soundPackPreferenceLabels(): List<String> =
+    listOf("Era automatic (default)") + SoundPack.values().map { it.displayName }
+
+fun soundPackPreferenceIndex(savedPackId: String?): Int =
+    if (savedPackId == null || savedPackId == ERA_AUTO_SOUND_ID) 0
+    else 1 + SoundPack.fromId(savedPackId).ordinal
+
+fun soundPackPreferenceId(index: Int): String =
+    if (index <= 0) ERA_AUTO_SOUND_ID
+    else SoundPack.values().getOrNull(index - 1)?.id ?: ERA_AUTO_SOUND_ID
+
+/** Roles are explicit UI events, never inferred from typed word content. */
+enum class KeySoundRole { TAP, SPACE, FUNCTION, CANDIDATE, ADD_WORD }
+
+/** A single preloaded cue per event. Other explicit packs retain their original audio. */
+enum class WarmCue(val id: String) { SPACE("space"), FUNCTION("function"), ADD_WORD("add_word") }
+fun warmCue(pack: SoundPack, role: KeySoundRole): WarmCue? =
+    if (pack != SoundPack.WP78_WARM) null else when (role) {
+        KeySoundRole.SPACE -> WarmCue.SPACE
+        KeySoundRole.FUNCTION, KeySoundRole.CANDIDATE -> WarmCue.FUNCTION
+        KeySoundRole.ADD_WORD -> WarmCue.ADD_WORD
+        KeySoundRole.TAP -> null
+    }
+
+fun keySoundRole(code: String): KeySoundRole = when (code) {
+    Layouts.SPACE -> KeySoundRole.SPACE
+    Layouts.SHIFT, Layouts.BACK, Layouts.ENTER, Layouts.SYM, Layouts.SYM2,
+    Layouts.ABC, Layouts.NUMPAD, Layouts.EMOJI, Layouts.BOTTOM_EMOJI_SLOT,
+    Layouts.ENG, "SHIFT_LONG" -> KeySoundRole.FUNCTION
+    else -> if (code.startsWith("PC_") || code.startsWith("LANG_PICK:") ||
+        code.startsWith("W10_PLACE_")) KeySoundRole.FUNCTION else KeySoundRole.TAP
+}
+
 /** Key sound WAV synthesis, shared by keyboard + settings
  *  preview so both play the identical sound. Original PCM. */
 object KeySoundSynth {
     fun wav(pack: SoundPack): ByteArray {
+        if (pack == SoundPack.WP78_WARM) {
+            // Exact Variant A prototype auditioned in private. Entirely
+            // synthesized offline by tools/regenerate-wp78-warm-click.py.
+            val pcm = ByteArray(WP78_WARM_PCM_HEX.length / 2) { i ->
+                val a = Character.digit(WP78_WARM_PCM_HEX[i * 2], 16)
+                val b = Character.digit(WP78_WARM_PCM_HEX[i * 2 + 1], 16)
+                ((a shl 4) or b).toByte()
+            }
+            return wavPcm16Mono(44100, pcm)
+        }
         val rate = 22050
         val ms = when (pack) {
             SoundPack.MECHANICAL -> 45
@@ -284,6 +377,46 @@ object KeySoundSynth {
             pcm[i * 2] = (smp and 0xFF).toByte()
             pcm[i * 2 + 1] = ((smp shr 8) and 0xFF).toByte()
         }
+        return wavPcm16Mono(rate, pcm)
+    }
+
+    /** Independent procedural short feedback; no samples from stock sound files.
+     * Function and candidate intentionally share one cue because the older
+     * stock files are byte-identical. The dictionary action is a unique
+     * two-impact effect rather than a preview melody.
+     */
+    fun wav(cue: WarmCue): ByteArray {
+        val rate = 44100
+        val n = rate * (if (cue == WarmCue.ADD_WORD) 76 else 24) / 1000
+        val pcm = ByteArray(n * 2)
+        var seed = 78321 + cue.ordinal * 71
+        fun impact(t: Double, f: Double, tau: Double, overtone: Double): Double {
+            if (t < 0) return 0.0
+            val attack = (t / 0.0005).coerceIn(0.0, 1.0)
+            return attack * Math.exp(-t / tau) * (0.91 * Math.sin(2 * Math.PI * f * t) +
+                overtone * Math.sin(2 * Math.PI * (f * 1.74) * t + 0.37))
+        }
+        for (i in 0 until n) {
+            val t = i.toDouble() / rate
+            seed = seed * 1664525 + 1013904223
+            val noise = ((seed ushr 16) and 0xFFFF) / 32768.0 - 1.0
+            val v = when (cue) {
+                WarmCue.SPACE -> impact(t, 728.0, 0.0034, 0.10)
+                WarmCue.FUNCTION -> impact(t, 862.0, 0.0029, 0.12)
+                WarmCue.ADD_WORD -> 0.73 * impact(t, 635.0, 0.0048, 0.19) +
+                    0.48 * impact(t - 0.038, 1260.0, 0.0042, 0.16)
+            }
+            val fade = ((n - 1 - i) / (0.002 * rate)).coerceIn(0.0, 1.0)
+            val sample = ((v + 0.045 * noise * Math.exp(-t / 0.0011) *
+                (t / 0.0004).coerceIn(0.0, 1.0)) * fade * 24000).toInt()
+                .coerceIn(-32767, 32767)
+            pcm[2 * i] = (sample and 255).toByte()
+            pcm[2 * i + 1] = (sample shr 8).toByte()
+        }
+        return wavPcm16Mono(rate, pcm)
+    }
+
+    private fun wavPcm16Mono(rate: Int, pcm: ByteArray): ByteArray {
         val out = java.io.ByteArrayOutputStream()
         fun str(x: String) = out.write(x.toByteArray(Charsets.US_ASCII))
         fun int32(x: Int) { for (k in 0..3) out.write(x shr (8 * k)) }
@@ -294,6 +427,68 @@ object KeySoundSynth {
         str("data"); int32(pcm.size); out.write(pcm)
         return out.toByteArray()
     }
+
+    // The following independent PCM is generated, not firmware-derived.
+    // Reproducibility: regenerate-wp78-warm-click.py (NumPy 2.3.5, SciPy 1.17.0).
+    // WAV SHA-256: ffe81f2408a9b62901b3fc803c4ec52d82d9e7248350f8432dc23456b4b538d4.
+    private const val WP78_WARM_PCM_HEX =
+        "8effaa00090367060e0b5110db146e19be203b2b2c35573c9a42e947cb4a464d7b51655561560a57a556cc4f2d4a6844" +
+        "3e3c6834e42d812a372872202514a8096d0301fea2f499e883dde8d435cf85c9c3c4bec248c0edbc63b984b6bdb36db2" +
+        "93b4d5b6dfb6f7b416b5edb98fbf0cc3d1c7f3cef6d4cfd9e6def9e5d0edacf4d9fae700690818107916171cf9202324" +
+        "c4255926f627f72a8f2ca22ce62b4b2c402ea12f412ffd2e0a30bd304f306f2f372f0e2f222dbb2906267321e51bc016" +
+        "9511710cb5074f03bcff72fbcbf52fefc3e895e4d4e156dfbddcc0d9afd5bad25bd21dd2cdd1ffd0efd083d2f8d241d3" +
+        "3fd5b9d855dc10dfefe178e63aeb74ed80ef5bf25bf56ff996fcb5fe12029a062d0bef0e6e1224169119701cdc1e2e20" +
+        "4221e3229a2451265f271527fd25c724af23ce22e22164200a1e981af61616146911b20e550b3707c9030e00a7fab7f5" +
+        "cdf177ef04edf9e80be52be2f7e009e1f2e02be128e218e33ce497e431e55de6f8e6ace7d7e870ea62edaaf01bf303f5" +
+        "48f66af72ff913fc15ff7d01df036506bb08440a010bab0bc20cb50e8e10f01176134f144e1477145015f9151c160216" +
+        "e014d3123711fe0fb60e7d0d2a0ccc0aa709cf079a051e04200340017afe77fc82fbbffac9f9cef83ff740f67af53af4" +
+        "5bf37af2c1f17af115f1c5f05df1d6f19bf16ef1b3f13ff200f302f425f548f602f7b0f76df834f92cfa69fb6bfcfffc" +
+        "13feeaff530112023403b2040506d306a9070509670a0d0c240d270de80cfd0c4f0d310d210d320de80ca40ca90b9c0a" +
+        "e1092a09ba08eb07a1062905d103cf01ddffb8fe26fe9efdd3fc68fcc1fb82fa0af93bf876f7cff656f640f573f41ff4" +
+        "2bf443f465f458f4c2f348f392f348f47cf5b1f604f86ef9a7faa8fb98fcbdfdeafea1005d028903600441051d063c07" +
+        "2808860880088c083209f3093f0a3f0ad40926096708a60762072c079e06a505bd044604f00387031803ca0231021a01" +
+        "eefffafe65fe17fe8efd10fdeafc66fc1afc06fc7bfb96fae5f9c6f9c2f9d7f9a3f934f914f967f9f3f952fa5bfa59fa" +
+        "d4fa9efb23fc84fc32fdc7fd56fe29ff73ffadff690021017b016801af010d020202ee011e028802e302040307034403" +
+        "58031803110325033d035f037103620332036303c503df03e203c4034a03e6027a022102cf014d01d500390082fff1fe" +
+        "c8fe8bfe0efe95fd34fd08fd22fd2efdd8fc71fc4ffc3bfce8fba8fb6efb5dfbadfbfefb16fc80fc19fd92fdf7fd52fe" +
+        "9dfea6fe18ff87ff92ffd8ff4800d60039018101c401a101a901dd01ec0113023f025002a40207036403b7039c034e03" +
+        "2e03e902a80270023f024e0230020d02d8019f0161011801a50023000e00e1ffbcffb9ff5bffe7feacfe9ffe79fe33fe" +
+        "e2fd8efd3efd04fdf6fcf8fc3cfda0fdcbfdc1fdaafdb0fdc5fdccfde2fd20fe68fe99fe03ff75ffc1ffd8ffe3ff3a00" +
+        "63005c007f00dd00f600e600fa00000138017e017e0186019f0194019d01b701b601e001f601f901ea01c901d801a401" +
+        "59011701fa00ea0085002600e8ffcaffd4ffc8ff71ff33ff2cfffbfeedfed3fe91fe6bfe59feb1feeffebafeaafed6fe" +
+        "25ff1ffff7fe1eff53ff83ff8dff86ff82ff96ffbaffb2ffa3ffa8ffafff83ff49ff39ff64ffbcfff8fff2fffbff1900" +
+        "edffe3ff15005300b100da00c500dc000b0145016b013e011c010701e500f400de00d200dd00dd00cb00a6008b005300" +
+        "29001d002800fbffabff9bff91ff75ff71ff6eff6aff61ff5cff8dffa6ff89ff5fff24ffedfeb7fe9cfea9fedbfe32ff" +
+        "7aff7fff90ffbaffb6ffadffb9ffcafff6ff190019003100530079009f00a1009e00b700ba00ab009f00b300c600aa00" +
+        "af00bb00b200b500bc00b500b500b100aa00b500ca00cc00910057002f002b002700f7ffe0ffe2ffc4ff82ff6aff6eff" +
+        "6dff70ff78ff70ff4eff51ff46ff39ff5dff87ff9dffa0ff91ffa1ffcaffcbffcfffb3ff8fff92ff8cff90ffaaffc5ff" +
+        "cbffd2ffdaffe7ff110011002e004f005a0056004a00460028003200390037002e002e002e001d0021001d0012000800" +
+        "f1ff010029002400130029005c0059005e00750070007b00640031000c00e2ffb8ffb9ffa7ff96ffa7ffaeffc7ffebff" +
+        "f2ffd7ffbfffa9ff7bff66ff8bffc6ffd8ffd8fff3fff5ffd6ffbeffbaffcbffdbfffdff200031002f0032003f006400" +
+        "94007e0073007b006e0063005b00450027002f005000580058005800370020001300fdfffeff0900200044003d001f00" +
+        "150017001400fbffeaffeeffeaffdfffd5ffc4ffc3ffb6ffadffb9ffc5ffb2ff93ff7cff6fff8bff98ffa0ffb1ffb1ff" +
+        "bcffccffcaffcaffe3fff8ff01000b001f0039003a0037003600250022002c002b001400fdfff2ffe0ffe7fff8fffaff" +
+        "efffe5ffefffe5ffe7fffbff0700360043002d0013001100310040003d002a0035003c0038003c003200370035002700" +
+        "210012000300edffcfffd1ffe2fffbff13000d0018001b000d002b0032001b00190027001c000f000c0006000400f7ff" +
+        "e4ffdcffdaffd9ffdaffdeffddffdcffe7fffafff6fffdff1f001600fbffe7ffe6fff3ffecffe9ffdaffe7ff18002900" +
+        "2a002f002c00260023001d000300faffecffd5ffc6ffc7ffe2fff2fff8ffedffe4ffeeff00001c0025001a000e00f6ff" +
+        "dcffe2fffafff6ffe3ffd8ffceffcaffd1ffddffd9ffe3ffeefff6ff08000b000b000400000017001400f8ffebffdeff" +
+        "d9ffe2ffe2ffd6ffd7ffe0fff2fff7fff9ff0e0026002f00220010000b001400250035003200260024001d0012001500" +
+        "140011001c002400240023001100080016001d002c0031001f0015000e000b00fdffeaffeffff1ffe2ffdcffdaffd9ff" +
+        "daffd0ffd8ffe2ffe2ffedfff7fffffffdffeeffeefff7ffffff07000200f2ffeaffe8ffdaffcaffcbffd3ffe6ff0000" +
+        "1d0023002a00330027001b001700140010000b000a000e0019001e00200028001700fcfff5fffcff0000050006000e00" +
+        "0f000000f1ffe7fff0fff7fff4ffe1ffceffd5ffdfffeefff8fff0ffeaffe0ffe6ffeafffaff12001800210023002600" +
+        "3000230016001b000b00feff07000300fafff9fff3fff3ffe6ffdeffeefff1ffecffe8ffeeff04001a000f00fbfff6ff" +
+        "eeffedfff4fff7fff2ffe9fff5fffdfff6fff9ff090018001d00130004000b000000f0fff8ff00000200fdfffcfffbff" +
+        "efffeffff8fffbffecffdfffddffefffffffffff03000b00fbfff8ff11001500170014000a000c000900020004000800" +
+        "0800f8fff2fffdff0d0011000600fcffedffe9fff5fffeff0400120016000f0010001200130011001000140010000100" +
+        "00000100fbff040011000e00ffffedffe2ffe3ffe9fff3ffedffebfff8fffdfffcfffafff7fff9fff6fff7fffcff0400" +
+        "01000000070011001700180018001300080000000200fbffe2ffd9ffdcffdfffddffe2fff1ffffff0c00180021002100" +
+        "200025002300200020001f0011000c00140010000600fdfffbfff3ffe9ffeffffafff8fff0ffedffeaffeefff4fff8ff" +
+        "fdff06000400f6fff4fffdff0c0016001a0018000f000500000003000300fdffffff0500070005000200000000000000" +
+        "020007000500000004000a0007000200fefffdfffbfff8fff4fff1ffedffeffff4fff5fff3fff0ffeefff2fff8fffbff" +
+        "fcfffbfffcff020005000700070004000000feff00000100040004000300010000000200010000000000020001000000" +
+        "ffffffff000002000200020000000000000001000200020002000200010001000100010000000000000000000000"
 }
 
 /**
@@ -1933,17 +2128,56 @@ fun blueMigration(currentThemeId: String?, migrated: Boolean): Triple<String, Bo
     if (!migrated) Triple(KbTheme.BLUE.id, true, true)
     else Triple(KbTheme.fromId(currentThemeId).id, false, true)
 
-/** Enter-key presentation from EditorInfo action ints (no Android import). */
+/** Shared presentation and dispatch policy from the current app's EditorInfo.
+ * A text field can be multiline and still explicitly request Search/Send.
+ * IME_FLAG_NO_ENTER_ACTION, not the multiline flag alone, vetoes the action.
+ * Unspecified/NONE are not editor-action IDs to dispatch.
+ */
 enum class EnterKind { RETURN, SEARCH, SEND, DONE, GO, NEXT, PREV }
-fun enterKind(action: Int, multiline: Boolean): EnterKind = when {
-    multiline -> EnterKind.RETURN
-    action == 3 -> EnterKind.SEARCH   // IME_ACTION_SEARCH
-    action == 4 -> EnterKind.SEND     // IME_ACTION_SEND
-    action == 6 -> EnterKind.DONE     // IME_ACTION_DONE
-    action == 2 -> EnterKind.GO       // IME_ACTION_GO
-    action == 5 -> EnterKind.NEXT     // IME_ACTION_NEXT
-    action == 7 -> EnterKind.PREV     // IME_ACTION_PREVIOUS
-    else -> EnterKind.RETURN
+data class EditorEnterPolicy(
+    val kind: EnterKind,
+    val actionId: Int?,
+    val customLabel: String? = null,
+    val insertNewline: Boolean = false
+)
+
+fun editorEnterPolicy(imeOptions: Int, multiline: Boolean,
+                      actionLabel: String? = null, actionId: Int = 0): EditorEnterPolicy {
+    val allowAction = imeOptions and 0x40000000 == 0 // IME_FLAG_NO_ENTER_ACTION
+    if (allowAction) {
+        val custom = actionLabel?.trim()?.take(64)?.replace('\n', ' ')?.replace('\r', ' ')
+            ?.takeIf { it.isNotBlank() }
+        if (custom != null) return EditorEnterPolicy(EnterKind.GO, actionId, custom)
+        val action = imeOptions and 0xff // IME_MASK_ACTION
+        val kind = when (action) {
+            2 -> EnterKind.GO
+            3 -> EnterKind.SEARCH
+            4 -> EnterKind.SEND
+            5 -> EnterKind.NEXT
+            6 -> EnterKind.DONE
+            7 -> EnterKind.PREV
+            else -> null
+        }
+        if (kind != null) return EditorEnterPolicy(kind, action)
+    }
+    return EditorEnterPolicy(EnterKind.RETURN, null, insertNewline = multiline)
+}
+
+fun enterKind(imeOptions: Int, multiline: Boolean): EnterKind =
+    editorEnterPolicy(imeOptions, multiline).kind
+
+/** Exactly one dispatch per tap. Never guess a submit action from app content
+ * or send a second event if an explicitly requested action has been attempted.
+ * In a traditional single-line or raw editor an actual Return key pair
+ * handles unspecified input actions; multiline text gets a literal newline.
+ */
+fun dispatchEditorEnter(policy: EditorEnterPolicy, action: (Int) -> Unit,
+                        newline: () -> Unit, returnKey: () -> Unit) {
+    when {
+        policy.actionId != null -> action(policy.actionId)
+        policy.insertNewline -> newline()
+        else -> returnKey()
+    }
 }
 
 /**
@@ -2151,7 +2385,7 @@ object KeyOverrides {
 
 /** Row height overrides, percent. Row ids: number/top/home/z/bottom. */
 object RowHeights {
-    val IDS = listOf("number", "top", "home", "z", "bottom")
+    val IDS = listOf("number", "top", "home", "z", "bottom", "function")
     const val MIN = 70; const val MAX = 130
     fun clamp(v: Int) = v.coerceIn(MIN, MAX)
     fun encode(map: Map<String, Int>): String =
@@ -2175,9 +2409,10 @@ object RowHeights {
         return out
     }
     /** Row id for an alpha-page row index (number row shifts ids). */
+    fun pcRowId(index: Int): String = if (index == 0) "function" else alphaRowId(index - 1, true)
     fun alphaRowId(index: Int, numberRowOn: Boolean): String {
         val i = if (numberRowOn) index else index + 1
-        return IDS.getOrElse(i) { "bottom" }
+        return if (i in 0..4) IDS[i] else "bottom"
     }
 }
 
@@ -6635,8 +6870,10 @@ fun galleryReturnDecision(origin: String, current: String?, active: Boolean,
 data class EditorFieldPolicy(val inputClass: Int, val password: Boolean,
                              val uriOrEmail: Boolean, val suggestions: Boolean,
                              val autocap: Boolean, val multiline: Boolean,
-                             val scope: EditorKeyboardScope = EditorKeyboardScope.NORMAL)
-fun classifyEditorInput(type: Int): EditorFieldPolicy {
+                             val scope: EditorKeyboardScope = EditorKeyboardScope.NORMAL,
+                             val chatCompatibility: Boolean = false)
+fun classifyEditorInput(type: Int, chatCompatibility: Boolean = false,
+                        imeOptions: Int = 0): EditorFieldPolicy {
     val cls = type and 0xF
     val variation = type and 0xFF0
     val text = cls == 1
@@ -6645,9 +6882,17 @@ fun classifyEditorInput(type: Int): EditorFieldPolicy {
     val scope = editorKeyboardScope(cls,variation)
     val uri = scope == EditorKeyboardScope.URL || scope == EditorKeyboardScope.EMAIL
     val noSuggestions = text && type and 0x80000 != 0
+    // Some chat editors request no suggestions even for ordinary prose.
+    // Only override that hint in identifiable conversation fields, never
+    // in credentials, addresses, app-owned completion, or private editors.
+    val ordinary = variation in setOf(0x0, 0x30, 0x40, 0xA0)
+    val message = variation in setOf(0x30, 0x40) ||
+        type and 0x60000 != 0 || imeOptions and 0xFF == 4
+    val compatible = chatCompatibility && noSuggestions && text && ordinary && message &&
+        !password && !uri && type and 0x10000 == 0 && imeOptions and 0x1000000 == 0
     return EditorFieldPolicy(cls, password, uri,
-        text && !password && !uri && !noSuggestions,
-        text && !password && !uri, text && type and 0x20000 != 0, scope)
+        text && !password && !uri && (!noSuggestions || compatible),
+        text && !password && !uri, text && type and 0x20000 != 0, scope, compatible)
 }
 
 enum class VoiceStopCause { STOP, CANCEL, LIMIT, SILENCE, READ_ERROR }

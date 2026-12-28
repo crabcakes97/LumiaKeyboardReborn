@@ -613,8 +613,14 @@ class SettingsActivity : Activity() {
         Archaeology.firmwareReference(curMode)?.let { ref ->
             root.addView(bodyText("Reference: " + ref.device + " · " + ref.os))
         }
-        root.addView(settingRow("Classic comma key",
-            "Show comma in WP8 modes when multiple languages are installed. Always available in symbols.",
+        root.addView(labelText("Dedicated comma key"))
+        root.addView(segmented(listOf("Auto", "Show", "Hide"), Prefs.commaChoice(prefs).ordinal, sync = { Prefs.commaChoice(prefs).ordinal }) { i ->
+            Prefs.setCommaChoice(prefs, CommaKeyChoice.values()[i])
+            refreshPreview()
+        })
+        root.addView(bodyText("Saved independently for this mode and style. Auto preserves the original layout. Comma remains available in symbols and on period hold."))
+        root.addView(settingRow("Classic comma default",
+            "In Auto, show comma in WP8 modes when multiple languages are installed.",
             Prefs.ARCHAEOLOGY_COMMA, false) { refreshPreview() })
         root.addView(section("Toolbar"))
         root.addView(labelText("Toolbar style"))
@@ -823,11 +829,15 @@ class SettingsActivity : Activity() {
         root.addView(flatButton("Preview sound") { previewKeySound() })
         root.addView(labelText("Sound pack"))
         root.addView(radioList(
-            listOf("None", "Soft", "Mechanical", "Bubble", "Metro click"),
-            Prefs.soundPack(prefs).ordinal) { i ->
+            soundPackPreferenceLabels(),
+            Prefs.soundPackChoiceIndex(prefs)) { i ->
             prefs.edit().putString(Prefs.SOUND_PACK,
-                SoundPack.values()[i].id).apply()
+                soundPackPreferenceId(i)).apply()
         })
+        root.addView(bodyText(
+            "Era automatic follows independently recreated, evidence-informed sounds " +
+                "when available. Choose another pack or None to override it. " +
+                "The preview uses the selected layout and sound policy."))
         root.addView(settingRow("Vibration", null, Prefs.VIBRATE, true))
         root.addView(labelText("Vibration strength"))
         root.addView(segmented(listOf("Light", "Normal", "Strong"),
@@ -880,6 +890,7 @@ class SettingsActivity : Activity() {
         pv.nubSide = Prefs.nubSide(prefs)
         pv.uiMode = Prefs.uiMode(prefs)
         pv.archaeologyComma = Prefs.archaeologyComma(prefs)
+        pv.commaChoice = Prefs.commaChoice(prefs)
         pv.enabledLanguageChoices = Prefs.enabledLanguages(prefs)
         pv.multipleLanguages = pv.enabledLanguageChoices.size > 1
         pv.spaceLangLabel = if (pv.multipleLanguages) Prefs.activeLanguage(prefs).displayName else null
@@ -1298,7 +1309,7 @@ class SettingsActivity : Activity() {
             refreshKeyEditor(); refreshPreview()
         })
         root.addView(labelText("Row height"))
-        val rowNames = listOf(
+        val rowNames = (if (Prefs.uiMode(prefs) == KbUiMode.PC) listOf("function" to "Function row") else emptyList()) + listOf(
             "number" to "Number row", "top" to "Top row",
             "home" to "Home row", "z" to "Z row", "bottom" to "Bottom row")
         for ((id, name) in rowNames) {
@@ -1431,6 +1442,9 @@ class SettingsActivity : Activity() {
         root.addView(settingRow("Suggestions for app-entered text",
             "Refresh suggestions as the active app enters text, including dictation. Off keeps regular keyboard typing predictions.",
             Prefs.APP_TEXT_SUGGESTIONS, true))
+        root.addView(settingRow("Chat field compatibility",
+            "Allow offline suggestions and swipe in ordinary message fields that request no suggestions. Never override passwords, addresses, private learning or app-owned completion.",
+            Prefs.CHAT_COMPATIBILITY, true))
         root.addView(settingRow("Auto-capitalize", null, Prefs.AUTOCAP, true))
         root.addView(settingRow("Double-space period", null, Prefs.DOUBLE_SPACE, true))
         root.addView(settingRow("Return to letters after punctuation", null, Prefs.RETURN_AFTER_PUNCT, false))

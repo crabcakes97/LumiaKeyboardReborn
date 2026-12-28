@@ -23,6 +23,7 @@ object Prefs {
     const val VIBRATE = "vibrate"
     const val SUGGESTIONS = "suggestions"
     const val APP_TEXT_SUGGESTIONS = "app_text_suggestions"
+    const val CHAT_COMPATIBILITY = "chat_compatibility"
     const val AUTOCAP = "autocap"
     const val AUTOCORRECT = "autocorrect" // legacy boolean, superseded by mode
     const val AUTOCORRECT_MODE = "autocorrect_mode"
@@ -99,7 +100,7 @@ object Prefs {
     const val TOOLBAR_HIDDEN = "toolbar_hidden"
     const val BOTTOM_EMOJI_KEY = "bottom_emoji_key"
     const val METRO_ANIM = "metro_animations"
-    const val SOUND_PACK = "sound_pack" // none | soft | mechanical | bubble
+    const val SOUND_PACK = "sound_pack" // era_auto or concrete SoundPack.id
     const val TTS_READBACK = "tts_readback"
     const val LIVE_TRANSCRIPTION = "live_transcription"
     const val UNICODE_PANEL = "unicode_panel"
@@ -518,6 +519,13 @@ object Prefs {
 
     fun uiMode(p: SharedPreferences): KbUiMode =
         KbUiMode.fromId(p.getString(UI_MODE, KbUiMode.LUMIA.id))
+    fun commaChoiceKey(mode: KbUiMode, style: KbStyle) = LayoutProfiles.key(mode, "dedicated_comma_" + style.id)
+    fun commaChoice(p: SharedPreferences): CommaKeyChoice =
+        CommaKeyChoice.fromId(p.getString(commaChoiceKey(uiMode(p), style(p)), null))
+    fun setCommaChoice(p: SharedPreferences, value: CommaKeyChoice) {
+        p.edit().putString(commaChoiceKey(uiMode(p), style(p)), value.name).apply()
+    }
+    fun chatCompatibility(p: SharedPreferences) = p.getBoolean(CHAT_COMPATIBILITY, true)
     fun archaeologyComma(p: SharedPreferences) = p.getBoolean(layoutReadKey(p, ARCHAEOLOGY_COMMA), false)
     fun spacebarMode(p: SharedPreferences): SpacebarMode =
         SpacebarMode.fromId(p.getString(layoutReadKey(p, SPACEBAR_MODE),
@@ -543,7 +551,9 @@ object Prefs {
             ToolbarStyle.AUTO.id))
     fun metroAnim(p: SharedPreferences) = p.getBoolean(METRO_ANIM, true)
     fun soundPack(p: SharedPreferences): SoundPack =
-        SoundPack.fromId(p.getString(SOUND_PACK, SoundPack.SOFT.id))
+        eraSoundPack(uiMode(p), p.getString(SOUND_PACK, null))
+    fun soundPackChoiceIndex(p: SharedPreferences): Int =
+        soundPackPreferenceIndex(p.getString(SOUND_PACK, null))
     fun ttsReadback(p: SharedPreferences) =
         p.getBoolean(TTS_READBACK, false)
     fun liveTranscription(p: SharedPreferences) =
@@ -648,6 +658,7 @@ object Prefs {
         val mode = uiMode(p)
         val e = p.edit()
         preserveActiveLayout(p, e, mode)?.let { return it }
+        for (style in KbStyle.values()) e.remove(commaChoiceKey(mode, style))
         defaultAdjustments(p, e)
             .putBoolean(layoutWriteKey(p, NUMBER_ROW), true)
             .putBoolean(layoutWriteKey(p, ARCHAEOLOGY_COMMA), false)
@@ -681,7 +692,7 @@ object Prefs {
      */
     private val resetGlobalSettings = setOf(
         DARK, THEME, ACCENT, ACCENT_CUSTOM, LAST_NORMAL_THEME, STYLE, UI_MODE,
-        SOUND, SOUND_VOLUME, SOUND_PACK, VIBRATE, VIBRATE_STRENGTH, SUGGESTIONS, APP_TEXT_SUGGESTIONS,
+        SOUND, SOUND_VOLUME, SOUND_PACK, VIBRATE, VIBRATE_STRENGTH, SUGGESTIONS, APP_TEXT_SUGGESTIONS, CHAT_COMPATIBILITY,
         AUTOCAP, AUTOCORRECT, AUTOCORRECT_MODE, LEARN, LONG_PRESS, SPACE_DRAG,
         DOUBLE_SPACE, RETURN_AFTER_PUNCT, CLIP_HISTORY_ON, CLIP_PHOTO_GRID,
         ALLOW_OFFENSIVE, RACIAL_SLUR_PREDICTIONS, UNFILTERED_DICTIONARY,
@@ -705,6 +716,7 @@ object Prefs {
             e.remove(k)
             for (mode in KbUiMode.values()) e.remove(LayoutProfiles.key(mode, k))
         }
+        for (mode in KbUiMode.values()) for (style in KbStyle.values()) e.remove(commaChoiceKey(mode, style))
         for (k in resetGlobalSettings) e.remove(k)
         for (lang in KbLanguage.values()) e.remove(languageSuggestionKey(lang))
         // Mark migrations as completed so legacy values never reappear later.

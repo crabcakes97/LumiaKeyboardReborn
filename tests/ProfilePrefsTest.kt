@@ -43,6 +43,19 @@ fun main() {
     kotlin.check(Prefs.suggestionsForLanguage(p,KbLanguage.EN) && !Prefs.suggestionsForLanguage(p,KbLanguage.FR))
     p.edit().remove(Prefs.languageSuggestionKey(KbLanguage.FR)).remove(Prefs.SUGGESTIONS).apply()
     println("PASS: per-writing-language suggestion choice safely inherits global master")
+    // Independent dedicated-comma settings for every mode and each style.
+    for (mode in KbUiMode.values()) for (style in KbStyle.values()) {
+        p.edit().putString(Prefs.UI_MODE,mode.id).putString(Prefs.STYLE,style.id).apply()
+        kotlin.check(Prefs.commaChoice(p)==CommaKeyChoice.AUTO)
+        Prefs.setCommaChoice(p,if (style==KbStyle.MODERN) CommaKeyChoice.HIDE else CommaKeyChoice.SHOW)
+    }
+    for (mode in KbUiMode.values()) for (style in KbStyle.values()) {
+        p.edit().putString(Prefs.UI_MODE,mode.id).putString(Prefs.STYLE,style.id).apply()
+        kotlin.check(Prefs.commaChoice(p)==if (style==KbStyle.MODERN) CommaKeyChoice.HIDE else CommaKeyChoice.SHOW)
+    }
+    p.edit().remove(Prefs.STYLE).remove(Prefs.UI_MODE).apply()
+    println("PASS: 33 independent mode/style dedicated comma choices")
+
     p.edit().putString(Prefs.UI_MODE,KbUiMode.W10M1511.id).putString(Prefs.STYLE,KbStyle.WP.id).apply()
     kotlin.check(Prefs.emoticonSwitchBack(p))
     p.edit().putBoolean(Prefs.EMOTICON_SWITCH_BACK,false).apply()
@@ -51,6 +64,25 @@ fun main() {
     kotlin.check(!Prefs.emoticonSwitchBack(p))
     p.edit().remove(Prefs.UI_MODE).remove(Prefs.STYLE).apply()
     println("PASS: documented 1511 vs later emoticon default, explicit user choice wins")
+
+    // Existing sound preference IDs must continue to win after a mode change.
+    p.edit().putString(Prefs.UI_MODE, KbUiMode.WP78.id).apply()
+    kotlin.check(!p.contains(Prefs.SOUND_PACK) && Prefs.soundPack(p)==SoundPack.WP78_WARM &&
+        Prefs.soundPackChoiceIndex(p)==0)
+    p.edit().putString(Prefs.SOUND_PACK, SoundPack.SOFT.id).apply()
+    kotlin.check(Prefs.soundPack(p)==SoundPack.SOFT &&
+        soundPackPreferenceId(Prefs.soundPackChoiceIndex(p))==SoundPack.SOFT.id)
+    p.edit().putString(Prefs.SOUND_PACK, SoundPack.NONE.id)
+        .putString(Prefs.UI_MODE, KbUiMode.WP81.id).apply()
+    kotlin.check(Prefs.soundPack(p)==SoundPack.NONE && !keySoundAudible(true, Prefs.soundPack(p), 100))
+    p.edit().putString(Prefs.SOUND_PACK, ERA_AUTO_SOUND_ID).apply()
+    kotlin.check(Prefs.soundPack(p)==SoundPack.WP78_WARM && Prefs.soundPackChoiceIndex(p)==0)
+    p.edit().putString(Prefs.UI_MODE, KbUiMode.WIN8.id).apply()
+    kotlin.check(Prefs.soundPack(p)==SoundPack.SOFT)
+    p.edit().putString(Prefs.UI_MODE, KbUiMode.WP78.id).apply()
+    kotlin.check(Prefs.soundPack(p)==SoundPack.WP78_WARM)
+    p.edit().remove(Prefs.UI_MODE).remove(Prefs.SOUND_PACK).apply()
+    println("PASS: era automatic warm sound routing and preserved explicit Soft/None preferences")
 
     kotlin.check(Prefs.clipPhotoGrid(p))
     p.edit().putBoolean(Prefs.CLIP_PHOTO_GRID,false).apply()

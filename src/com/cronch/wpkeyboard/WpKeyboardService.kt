@@ -91,7 +91,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private var fieldAllowsSuggestions = true
     private var fieldAllowsAutocap = true
     @Volatile private var passwordField = false
-    private var enterAction = EditorInfo.IME_ACTION_NONE
+    private var enterPolicy = editorEnterPolicy(0, false)
     private var multiline = false
     private var editorMimeTypes: Array<String>? = null
     private var lastSpaceMs = 0L
@@ -279,7 +279,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         if (key == Prefs.SETTINGS_RESET_EPOCH || Prefs.isLanguageSuggestionKey(key) || LayoutProfiles.scoped(key) || key in setOf(Prefs.THEME, Prefs.STYLE, Prefs.UI_MODE, Prefs.ACCENT,
             Prefs.ACCENT_CUSTOM, Prefs.GRADIENT_ACCENT, Prefs.GRADIENT_PAIR, Prefs.GRADIENT_CUSTOM,
-            Prefs.CRONCH_MODE, Prefs.ONE_HAND, Prefs.SWIPE_TYPING,
+            Prefs.CRONCH_MODE, Prefs.ONE_HAND, Prefs.SWIPE_TYPING, Prefs.CHAT_COMPATIBILITY,
             Prefs.TOOLBAR_EMOJI, Prefs.TOOLBAR_STYLE, Prefs.TOOLBAR_MASTER,
             Prefs.TOOLBAR_ORDER, Prefs.TOOLBAR_HIDDEN,
             Prefs.LANGUAGE_ACTIVE, Prefs.LANGUAGES_ENABLED, Prefs.SUGGESTIONS,
@@ -503,6 +503,24 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val p = Prefs.get(this)
         transitionLanguage(Prefs.activeLanguage(p), writePrefs = false, finishExistingComposition = true)
         refreshClipReset()
+        // When a retained input view is shown or a compatibility preference
+        // changes, re-read the current editor's flags rather than using a
+        // cached eligibility decision. Do not read a different editor here.
+        currentInputEditorInfo?.let { info ->
+            val key = (info.packageName ?: "?") + "/" + info.fieldId + "/" + info.inputType
+            if (key == currentEditorKey && currentInputConnection != null) {
+                val field = classifyEditorInput(info.inputType, Prefs.chatCompatibility(p), info.imeOptions)
+                if (fieldAllowsSuggestions != field.suggestions) {
+                    invalidatePrediction()
+                    lastPredictionStamp = null
+                    deferredSwipeLearning.discard()
+                    sessionContext.clear()
+                }
+                fieldAllowsSuggestions = field.suggestions
+                contextLearningAllowed = field.suggestions && !field.chatCompatibility &&
+                    info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
+            }
+        }
         view?.let { v ->
             v.theme = Prefs.theme(p)
             v.style = Prefs.style(p)
@@ -526,10 +544,12 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             v.clipPhotoGrid = Prefs.clipPhotoGrid(p)
             v.recentEmojis = recentEmojis
             v.shiftMode = shift.mode
-            v.enterKind = enterKind(enterAction, multiline)
+            v.enterKind = enterPolicy.kind
+            v.enterActionLabel = enterPolicy.customLabel
             v.language = activeLang
             v.uiMode = Prefs.uiMode(p)
             v.archaeologyComma = Prefs.archaeologyComma(p)
+            v.commaChoice = Prefs.commaChoice(p)
             v.enabledLanguageChoices = Prefs.enabledLanguages(p)
             v.multipleLanguages = v.enabledLanguageChoices.size > 1
             v.spacebarMode = if (historical) Archaeology.spaceMode(v.uiMode, v.multipleLanguages, Prefs.spacebarMode(p))
@@ -566,13 +586,14 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         selectedWordCandidates = null
         screenshotEpoch.incrementAndGet()
         if (info == null || currentInputConnection == null) {
+            enterPolicy = editorEnterPolicy(0, false)
             visibilityGuard.onInputFinished()
             minimizeIfStillInactive()
             return
         }
         if (!restarting || !cursorDragActive) verticalDragGate.reset()
         val inputType = info?.inputType ?: InputType.TYPE_CLASS_TEXT
-        val field = classifyEditorInput(inputType)
+        val field = classifyEditorInput(inputType, Prefs.chatCompatibility(Prefs.get(this)), info.imeOptions)
         val cls = field.inputClass
         currentInputClass = cls
         passwordField = field.password
@@ -582,11 +603,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         multiline = field.multiline
         editorMimeTypes = if (Build.VERSION.SDK_INT >= 25) info?.contentMimeTypes else null
 
-        val imeOptions = info?.imeOptions ?: 0
-        enterAction = imeOptions and EditorInfo.IME_MASK_ACTION
-        if ((imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) {
-            enterAction = EditorInfo.IME_ACTION_NONE
-        }
+        enterPolicy = editorEnterPolicy(info.imeOptions, multiline,
+            info.actionLabel?.toString(), info.actionId)
         editorScope = field.scope
         view?.editorScope = editorScope
         if (cursorDragActive) restartsDuringDrag++
@@ -594,6 +612,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             " cursorDrag=$cursorDragActive" +
             " restartsDuringDrag=$restartsDuringDrag" +
             if (uriOrEmail) " (email/url)" else "")
+        Diag.log(this, "EDITOR", "type=0x" + inputType.toString(16) + " ime=0x" + info.imeOptions.toString(16) +
+            " suggestions=" + field.suggestions + " chatCompatibility=" + field.chatCompatibility)
         val editorKey = (info?.packageName ?: "?") + "/" +
             (info?.fieldId ?: -1) + "/" + inputType
         val sameVisibilityEditor = editorKey == currentEditorKey
@@ -603,7 +623,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         if (!sameVisibilityEditor || !visibilityGuard.inputActive) editorStartedAtMs = System.currentTimeMillis()
         visibilityGuard.onInputStarted(sameVisibilityEditor)
-        contextLearningAllowed = fieldAllowsSuggestions &&
+        contextLearningAllowed = fieldAllowsSuggestions && !field.chatCompatibility &&
             ((info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0
         if (editorKey != currentEditorKey || !contextLearningAllowed || !restarting) sessionContext.clear()
         val sameEditorAsHide = editorKey == editorKeyAtHide
@@ -738,6 +758,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onFinishInput() {
+        enterPolicy = editorEnterPolicy(0, false)
         invalidatePrediction()
         lastPredictionStamp = null
         deferredSwipeLearning.discard()
@@ -1740,7 +1761,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
      * taps double-fired haptics and superseded each other
      * (CANCELLED_SUPERSEDED in Kyle's logcat, ~134ms sequences).
      */
-    private fun feedback(code: String) {
+    private fun feedback(role: KeySoundRole = KeySoundRole.TAP) {
         val p = Prefs.get(this)
         val now = System.currentTimeMillis()
         val pack = Prefs.soundPack(p)
@@ -1748,7 +1769,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         if (keySoundAudible(Prefs.sound(p), pack, volume) &&
             feedbackDue(now, lastSoundMs, 35L)) {
             lastSoundMs = now
-            playSoundPack(pack, volume)
+            playSoundPack(pack, volume, role)
         }
     }
 
@@ -2086,7 +2107,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun onTextInner(text: String) {
         if (text.isNotEmpty()) acceptPendingSwipe()
-        feedback(text)
+        feedback()
         if (clipChip.onTyping()) updateClipChipUi()
         lastSwipeWord = null; lastSwipeAlternatives = emptyList()
         lastAutoFix = null; view?.revertWord = null
@@ -2107,7 +2128,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun onEmojiInner(text: String) {
         acceptPendingSwipe()
-        feedback(text)
+        feedback()
         lastAutoFix = null; view?.revertWord = null
         val isFace = text in EmojiData.asciiFaces
         finishComposing("emoji")
@@ -2147,16 +2168,16 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 selectedWordCandidates=null; view?.hasSelection=false
                 lastSwipeWord=null; lastSwipeAlternatives=emptyList()
                 lastAutoFix=null; view?.revertWord=null
-                feedback(word); speakReadback(word); afterEdit()
+                feedback(KeySoundRole.CANDIDATE); speakReadback(word); afterEdit()
             }
             return
         }
-        feedback(word)
-        if (!word.startsWith("+")) speakReadback(word)
         if (word.startsWith("+") && word.length > 1) {
             onLearnWord(word.removePrefix("+"))
             return
         }
+        feedback(KeySoundRole.CANDIDATE)
+        if (!word.startsWith("+")) speakReadback(word)
         val ic = currentInputConnection ?: return
         guardStaleComposing("choose suggestion")
         // Swipe alternative: replace the whole glide word.
@@ -2200,6 +2221,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         refreshLearnedReset(p)
         if (!fieldAllowsSuggestions || !contextLearningAllowed || !Prefs.learn(p)) return
         if (learned.addNow(word)) {
+            feedback(KeySoundRole.ADD_WORD)
             saveLearned()
             toast("Learned \"$word\".")
             updateSuggestions()
@@ -2233,7 +2255,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     override fun onEmojiSuggestion(emoji: String) {
         if (passwordField || credentialField) return
-        feedback(emoji)
+        feedback(KeySoundRole.CANDIDATE)
         val ic = currentInputConnection ?: return
         guardStaleComposing("choose emoji suggestion")
         val phrase = emojiMatch?.takeIf { it.emoji == emoji && it.replaceText.any(Char::isWhitespace) }?.replaceText
@@ -2320,7 +2342,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             ShiftMode.OFF -> w
         }
         val best = cased(candidates[0])
-        feedback(best)
+        feedback()
         if (clipChip.onTyping()) updateClipChipUi()
         // Exactly one trailing space (1.1.13): none added when a
         // space already follows the cursor mid-text.
@@ -2606,7 +2628,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         if ((passwordField || credentialField) && action in setOf(
                 KeyboardView.TB_CLIPBOARD, KeyboardView.TB_GALLERY, KeyboardView.TB_COPY,
                 KeyboardView.TB_CUT, KeyboardView.TB_VOICE)) return
-        feedback(action)
+        if (action != KeyboardView.TB_LANGUAGE) feedback(KeySoundRole.FUNCTION)
         when (action) {
             KeyboardView.TB_CLIPBOARD -> {
                 val t0 = System.currentTimeMillis()
@@ -2696,6 +2718,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private var ttsReady = false
     private var soundPool: SoundPool? = null
     private val soundIds = HashMap<SoundPack, Int>()
+    private val warmCueIds = HashMap<WarmCue, Int>()
     @Volatile private var soundsReady = false
 
     private var selectionRefreshEpoch = -1L
@@ -2832,17 +2855,24 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                         file.writeBytes(KeySoundSynth.wav(pack))
                     soundIds[pack] = pool.load(file.absolutePath, 1)
                 }
+                for (cue in WarmCue.values()) {
+                    val file = java.io.File(cacheDir, "keysound-warm-role-v1-" + cue.id + ".wav")
+                    if (!file.exists() || file.length() == 0L)
+                        file.writeBytes(KeySoundSynth.wav(cue))
+                    warmCueIds[cue] = pool.load(file.absolutePath, 1)
+                }
                 soundPool = pool
                 soundsReady = true
             } catch (_: Exception) { /* sounds never break typing */ }
         }.start()
     }
 
-    private fun playSoundPack(pack: SoundPack, volumePct: Int) {
+    private fun playSoundPack(pack: SoundPack, volumePct: Int, role: KeySoundRole) {
         if (pack == SoundPack.NONE || !soundsReady) return
         val vol = soundVolumeFraction(volumePct)
         if (vol <= 0f) return
-        val id = soundIds[pack] ?: return
+        val cue = warmCue(pack, role)
+        val id = (if (cue != null) warmCueIds[cue] else null) ?: soundIds[pack] ?: return
         try { soundPool?.play(id, vol, vol, 1, 0, 1f) }
         catch (_: Exception) { }
     }
@@ -3442,7 +3472,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     override fun onEditAction(action: String) {
         rejectedCorrectionRetry.clear()
         val ic = currentInputConnection ?: return
-        feedback(action)
+        feedback(KeySoundRole.FUNCTION)
         val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
         when (action) {
             "LEFT" -> moveCursorBy(-1, 0, "edit")
@@ -3554,7 +3584,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 BottomEmojiKey.EDIT -> onToolbarInner(KeyboardView.TB_EDIT)
                 BottomEmojiKey.COMMA -> onKeyInner(",")
                 BottomEmojiKey.LANGUAGE -> {
-                    feedback(code)
+                    feedback(keySoundRole(code))
                     val enabled = Prefs.enabledLanguages(Prefs.get(this))
                     if (enabled.size > 1) setLanguage(KbLanguage.cycle(enabled, activeLang))
                     else toast("Add another language in Typing settings. Hold for Emoji.")
@@ -3562,7 +3592,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             }
             return
         }
-        feedback(code)
+        feedback(keySoundRole(code))
         if (code != Layouts.SHIFT) selectionCaseAnchor = null
         if (code.startsWith("LANG_PICK:")) {
             val lang = KbLanguage.values().firstOrNull { it.code == code.removePrefix("LANG_PICK:") }
@@ -3692,9 +3722,28 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 finishComposing("enter")
                 lastSwipeWord = null; lastSwipeAlternatives = emptyList()
                 lastAutoFix = null; view?.revertWord = null
-                if (!multiline && enterAction != EditorInfo.IME_ACTION_NONE) {
-                    ic.performEditorAction(enterAction)
-                } else commit("\n")
+                // Resolve against the active editor at tap time as an app
+                // can update its keyboard action without changing the layout.
+                if (currentInputConnection !== ic) return
+                val info = currentInputEditorInfo ?: return
+                val policy = editorEnterPolicy(info.imeOptions,
+                    classifyEditorInput(info.inputType).multiline,
+                    info.actionLabel?.toString(), info.actionId)
+                enterPolicy = policy
+                view?.enterKind = policy.kind
+                view?.enterActionLabel = policy.customLabel
+                dispatchEditorEnter(policy, action = { ic.performEditorAction(it) },
+                    newline = { ic.commitText("\n", 1) },
+                    returnKey = {
+                        val now = android.os.SystemClock.uptimeMillis()
+                        val flags = KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE
+                        ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                            KeyEvent.KEYCODE_ENTER, 0, 0,
+                            android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags))
+                        ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP,
+                            KeyEvent.KEYCODE_ENTER, 0, 0,
+                            android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags))
+                    })
                 afterEdit()
             }
             else -> {

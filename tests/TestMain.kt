@@ -515,6 +515,145 @@ private fun maintenance28Regression() {
     check("pending literal candidates only", pendingLiteralSuggestions(listOf("change","nice","check"),"ch",true,true)==listOf("change","check"))
 }
 
+private fun sound29Regression() {
+    val verifiedTapProfiles = setOf(KbUiMode.WP78, KbUiMode.WP80,
+        KbUiMode.WP81, KbUiMode.WP81U2, KbUiMode.W10M1511)
+    check("era auto shares original warm variant for verified tap family only",
+        KbUiMode.values().all { mode ->
+            eraSoundPack(mode, null) ==
+                if (mode in verifiedTapProfiles) SoundPack.WP78_WARM else SoundPack.SOFT
+        } && KbUiMode.values().all { eraSoundPack(it, ERA_AUTO_SOUND_ID) == eraSoundPack(it, null) })
+    check("era auto never replaces explicitly chosen concrete pack",
+        KbUiMode.values().all { mode ->
+            SoundPack.values().all { pack -> eraSoundPack(mode, pack.id) == pack }
+        } && eraSoundPack(KbUiMode.WP78, "legacy_invalid") == SoundPack.SOFT)
+    check("sound policy settings index and ID roundtrip including Auto and None",
+        soundPackPreferenceIndex(null) == 0 &&
+        soundPackPreferenceIndex(ERA_AUTO_SOUND_ID) == 0 &&
+        soundPackPreferenceId(0) == ERA_AUTO_SOUND_ID &&
+        soundPackPreferenceLabels().size == SoundPack.values().size + 1 &&
+        SoundPack.values().all { pack ->
+            soundPackPreferenceId(soundPackPreferenceIndex(pack.id)) == pack.id &&
+                soundPackPreferenceLabels()[soundPackPreferenceIndex(pack.id)] == pack.displayName
+        })
+    check("automatic warm sound still respects master off and zero volume",
+        keySoundAudible(true, eraSoundPack(KbUiMode.WP78, null), 50) &&
+        !keySoundAudible(false, eraSoundPack(KbUiMode.WP78, null), 50) &&
+        !keySoundAudible(true, eraSoundPack(KbUiMode.WP78, null), 0) &&
+        !keySoundAudible(true, eraSoundPack(KbUiMode.WP78, SoundPack.NONE.id), 100))
+    check("role routing keeps literal keys distinct from function and space",
+        keySoundRole(Layouts.SPACE) == KeySoundRole.SPACE &&
+        listOf(Layouts.ENTER, Layouts.BACK, Layouts.SHIFT, Layouts.ENG, "PC_CTRL", "LANG_PICK:en")
+            .all { keySoundRole(it) == KeySoundRole.FUNCTION } &&
+        listOf("a", ".", "é", "1").all { keySoundRole(it) == KeySoundRole.TAP })
+    check("explicit old packs preserve the same cue for every role, including None",
+        SoundPack.values().filter { it != SoundPack.WP78_WARM }.all { pack ->
+            KeySoundRole.values().all { warmCue(pack,it) == null } })
+    check("warm role routing uses one shared candidate/function cue and separate space and learn cues",
+        warmCue(SoundPack.WP78_WARM, KeySoundRole.TAP) == null &&
+        warmCue(SoundPack.WP78_WARM, KeySoundRole.SPACE) == WarmCue.SPACE &&
+        warmCue(SoundPack.WP78_WARM, KeySoundRole.FUNCTION) == WarmCue.FUNCTION &&
+        warmCue(SoundPack.WP78_WARM, KeySoundRole.CANDIDATE) == WarmCue.FUNCTION &&
+        warmCue(SoundPack.WP78_WARM, KeySoundRole.ADD_WORD) == WarmCue.ADD_WORD)
+    check("original role cues are bounded, deterministic and different",
+        WarmCue.values().all { cue ->
+            val a = KeySoundSynth.wav(cue)
+            a.size == 44 + 2 * (44100 * (if (cue == WarmCue.ADD_WORD) 76 else 24) / 1000) &&
+                a.contentEquals(KeySoundSynth.wav(cue)) && a.last() == 0.toByte()
+        } && WarmCue.values().map { KeySoundSynth.wav(it).contentHashCode() }.toSet().size == 3)
+    val warm = KeySoundSynth.wav(SoundPack.WP78_WARM)
+    fun le32Wave(b: ByteArray, i: Int): Int =
+        (b[i].toInt() and 255) or ((b[i+1].toInt() and 255) shl 8) or
+        ((b[i+2].toInt() and 255) shl 16) or ((b[i+3].toInt() and 255) shl 24)
+    fun soundHash(b: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+    check("new warm WAV is precisely the independently synthesized auditioned Variant A",
+        warm.size == 2778 && le32Wave(warm,24) == 44100 &&
+        le32Wave(warm,40) == 2734 &&
+        soundHash(warm) == "ffe81f2408a9b62901b3fc803c4ec52d82d9e7248350f8432dc23456b4b538d4")
+    val priorSoundHashes = mapOf(
+        SoundPack.SOFT to "080ab87fbadbf785b40adc092112f69770f3579f43f6916c6f8a244d295121b2",
+        SoundPack.MECHANICAL to "5f010a72bf3df0b1d7951f91a7908fe9d2f7e1ed49f18ef22bce95f1f16565ea",
+        SoundPack.BUBBLE to "9c3b8a7c65ccf53cce28d5fa5519ec6b8512ffdefaa71721b339faba54f18b06",
+        SoundPack.METRO_CLICK to "f449544de3d1cbd6c177513793513448c213dd29c17ac3dd5a3e9597c6416b08")
+    check("all existing concrete non-muted synthesized sound packs are byte-identical to 1.1.28",
+        priorSoundHashes.all { (pack, sha) -> soundHash(KeySoundSynth.wav(pack)) == sha })
+}
+
+private fun chatCompatibilityRegression() {
+    val prose = 0xA0001
+    check("ordinary multiline chat override", classifyEditorInput(prose,true).suggestions)
+    check("compatibility flagged separately for no learning", classifyEditorInput(prose,true).chatCompatibility)
+    check("disabled honors editor hint", !classifyEditorInput(prose,false).suggestions)
+    check("short message variation", classifyEditorInput(0x80031,true).chatCompatibility)
+    check("long message variation", classifyEditorInput(0x80041,true).chatCompatibility)
+    check("single line send action", classifyEditorInput(0x80001,true,4).chatCompatibility)
+    check("IME multiline normal field", classifyEditorInput(0xC0001,true).chatCompatibility)
+    check("normal non-chat no-suggest remains", !classifyEditorInput(0x80001,true).suggestions)
+    check("privacy hint respected", !classifyEditorInput(prose,true,0x1000000).suggestions)
+    check("app-owned completion respected", !classifyEditorInput(prose or 0x10000,true).suggestions)
+    for (type in listOf(0x81,0x91,0xe1,0x11,0x21,0xd1,0x12,2,3,4,0xB1)) {
+        check("sensitive or non-chat scope remains disabled: $type",
+            !classifyEditorInput(type or 0xA0000,true,4).suggestions)
+    }
+    for (mode in KbUiMode.values()) for (style in KbStyle.values()) {
+        val rows = if (mode == KbUiMode.PC) Layouts.pcRows(KbLanguage.EN)
+            else if (Archaeology.active(mode,style)) Archaeology.alpha(KbLanguage.EN,mode,false,false,false)
+            else Layouts.alphaFor(KbLanguage.EN,style==KbStyle.WP)
+        val show = applyCommaChoice(rows,CommaKeyChoice.SHOW,KbLanguage.EN,mode,false)
+        val hide = applyCommaChoice(rows,CommaKeyChoice.HIDE,KbLanguage.EN,mode,false)
+        check("comma show $mode/$style",show.last().count { it.code=="," }==1)
+        check("comma hide $mode/$style",hide.last().none { it.code=="," })
+        check("non-bottom row geometry $mode/$style",show.dropLast(1)==rows.dropLast(1) && hide.dropLast(1)==rows.dropLast(1))
+        check("preserved width $mode/$style",kotlin.math.abs(show.last().sumOf{it.weight.toDouble()}-hide.last().sumOf{it.weight.toDouble()})<0.001)
+        check("comma auto $mode/$style",applyCommaChoice(rows,CommaKeyChoice.AUTO,KbLanguage.EN,mode,false)==rows)
+        check("address keys protected $mode/$style",applyCommaChoice(rows,CommaKeyChoice.HIDE,KbLanguage.EN,mode,true)==rows)
+    }
+    check("PC function/number/letter/bottom heights separate", (0..5).map { RowHeights.pcRowId(it) }==listOf("function","number","top","home","z","bottom"))
+    check("PC row height serialization", RowHeights.decode(RowHeights.encode(mapOf("function" to 115,"bottom" to 83)))==mapOf("function" to 115,"bottom" to 83))
+}
+
+private fun editorEnterRegression() {
+    // ---- Enter kind ----
+    check("enter search", enterKind(3, false) == EnterKind.SEARCH)
+    check("enter send", enterKind(4, false) == EnterKind.SEND)
+    check("enter done", enterKind(6, false) == EnterKind.DONE)
+    check("enter go", enterKind(2, false) == EnterKind.GO)
+    check("enter next", enterKind(5, false) == EnterKind.NEXT)
+    check("enter multiline explicit search is search", enterKind(3, true) == EnterKind.SEARCH)
+    check("enter none is return", enterKind(0, false) == EnterKind.RETURN)
+    check("enter previous", enterKind(7, false) == EnterKind.PREV)
+    check("enter advertised send on multiline", editorEnterPolicy(4, true).actionId == 4)
+    check("enter explicitly suppressed search is newline",
+        editorEnterPolicy(0x40000000 or 3, true) ==
+            EditorEnterPolicy(EnterKind.RETURN, null, insertNewline = true))
+    check("enter custom app action and label", editorEnterPolicy(0, true, "Post", 123) ==
+        EditorEnterPolicy(EnterKind.GO, 123, "Post"))
+    check("no-enter-action suppresses custom label", editorEnterPolicy(0x40000000, true, "Post", 123).actionId == null)
+    check("enter ignores unrelated option flags", editorEnterPolicy(0x2000000 or 3, true).actionId == 3)
+    check("enter unspecified single-line uses hardware return", editorEnterPolicy(0, false) ==
+        EditorEnterPolicy(EnterKind.RETURN, null))
+    check("enter none multiline uses literal newline", editorEnterPolicy(1, true).insertNewline)
+    check("enter unknown action not sent", editorEnterPolicy(99, false).actionId == null)
+    check("custom empty label not treated as action", editorEnterPolicy(4, true, "   ", 123).actionId == 4)
+    fun dispatchTrace(policy: EditorEnterPolicy): List<String> {
+        val calls = mutableListOf<String>()
+        dispatchEditorEnter(policy, { calls.add("action:$it") },
+            { calls.add("newline") }, { calls.add("return-key") })
+        return calls
+    }
+    for (action in 2..7) for (multi in listOf(false, true)) {
+        check("one requested action $action, multiline=$multi",
+            dispatchTrace(editorEnterPolicy(action, multi)) == listOf("action:$action"))
+        check("no-enter-action $action, multiline=$multi", dispatchTrace(
+            editorEnterPolicy(0x40000000 or action, multi)) ==
+            listOf(if (multi) "newline" else "return-key"))
+    }
+    check("one literal multiline newline", dispatchTrace(editorEnterPolicy(0, true)) == listOf("newline"))
+    check("one native return event fallback", dispatchTrace(editorEnterPolicy(0, false)) == listOf("return-key"))
+    check("one custom action", dispatchTrace(editorEnterPolicy(3, true, "Post", 99)) == listOf("action:99"))
+}
+
 fun main(args: Array<String>) {
     maintenance28Regression()
     screenshotGradientRegression()
@@ -765,6 +904,7 @@ fun main(args: Array<String>) {
     check("key sound synth wav header",
         KeySoundSynth.wav(SoundPack.SOFT).let {
             it.size > 44 && String(it, 0, 4, Charsets.US_ASCII) == "RIFF" })
+    sound29Regression()
     check("suggest can skip duplicate corrections",
         wl.suggest("fuc", emptySet(), emptyList(), 10,
             allowOffensive = true, includeCorrections = false)
@@ -853,14 +993,8 @@ fun main(args: Array<String>) {
         "indigo","violet","magenta","crimson","orange","amber","brown","olive",
         "steel","mauve","taupe","purple").all { n -> Accents.all.any { it.first == n } })
 
-    // ---- Enter kind ----
-    check("enter search", enterKind(3, false) == EnterKind.SEARCH)
-    check("enter send", enterKind(4, false) == EnterKind.SEND)
-    check("enter done", enterKind(6, false) == EnterKind.DONE)
-    check("enter go", enterKind(2, false) == EnterKind.GO)
-    check("enter next", enterKind(5, false) == EnterKind.NEXT)
-    check("enter multiline is return", enterKind(3, true) == EnterKind.RETURN)
-    check("enter none is return", enterKind(0, false) == EnterKind.RETURN)
+    editorEnterRegression()
+    chatCompatibilityRegression()
 
     // ---- Learned words ----
     val lw = LearnedWords()

@@ -108,6 +108,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
         set(v) { field = v; invalidate() }
     var enterKind: EnterKind = EnterKind.RETURN
         set(v) { field = v; invalidate() }
+    var enterActionLabel: String? = null
+        set(v) { field = v; invalidate() }
     var theme: KbTheme = KbTheme.BLUE
         set(v) { field = v; invalidate() }
     var style: KbStyle = KbStyle.WP
@@ -149,6 +151,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
             requestLayout(); invalidate()
         }
     var archaeologyComma: Boolean = false
+    var commaChoice = CommaKeyChoice.AUTO
         set(v) { field = v; requestLayout(); invalidate() }
     var enabledLanguageChoices: List<KbLanguage> = listOf(KbLanguage.EN)
     var multipleLanguages: Boolean = false
@@ -962,12 +965,12 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private val isPanel get() = page == Page.EMOJI || page == Page.CLIPBOARD || page == Page.EDIT || page == Page.VOICE || page == Page.UNICODE
 
     private fun alphaRows(): List<List<KeyDef>> {
-        if (uiMode == KbUiMode.PC) return Layouts.pcRows(language)
+        if (uiMode == KbUiMode.PC) return applyCommaChoice(Layouts.pcRows(language), commaChoice, language, uiMode, emailField)
         if (archaeologyActive) {
             val base = Archaeology.alpha(language, uiMode, multipleLanguages, emailField, archaeologyComma)
             val custom = if (language == KbLanguage.EN) customLetters?.apply(base) ?: base else base
             val scoped = if(emailAddressField) custom.dropLast(1)+listOf(emailAddressRow(custom.last())) else custom
-            return replaceBottomEmojiKey(scoped, bottomEmojiKey, language.keyLabel)
+            return replaceBottomEmojiKey(applyCommaChoice(scoped, commaChoice, language, uiMode, emailField), bottomEmojiKey, language.keyLabel)
         }
         // WP7 era: emoticon key on bottom row (non-flat layout),
         // no ENG slot, no mic. Other modes keep WP flat replica.
@@ -975,7 +978,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         val nativeBase = Layouts.alphaFor(language, flat, emailField)
         val custom = if (language == KbLanguage.EN) customLetters?.apply(nativeBase) ?: nativeBase else nativeBase
         val scoped = if(emailAddressField)custom.dropLast(1)+listOf(emailAddressRow(custom.last())) else custom
-        val base = replaceBottomEmojiKey(scoped, bottomEmojiKey, language.keyLabel)
+        val base = replaceBottomEmojiKey(applyCommaChoice(scoped, commaChoice, language, uiMode, emailField), bottomEmojiKey, language.keyLabel)
         return if (effectiveNumberRow)
             listOf(Layouts.numberRowFor(language)) + base else base
     }
@@ -1023,7 +1026,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private fun letterRowH(): Float =
         dp(baseRowDp()) * modeRowScale(uiMode) *
             if (uiMode == KbUiMode.PC) 0.82f
-            else if (effectiveNumberRow) 0.90f else 1f
+            else if (effectiveNumberRow) (if (style == KbStyle.MODERN) .96f else .90f) else 1f
     private fun numRowH(): Float = dp(baseRowDp()) * 0.60f
     private fun nubRowH(): Float =
         if (page == Page.ALPHA) letterRowH() else dp(baseRowDp())
@@ -1038,8 +1041,9 @@ class KeyboardView(ctx: Context) : View(ctx) {
             page == Page.ALPHA -> letterRowH()
             else -> dp(baseRowDp())
         }
-        if (page != Page.ALPHA || uiMode == KbUiMode.PC) return base
-        val pct = rowHeightPcts[RowHeights.alphaRowId(index, effectiveNumberRow)]
+        if (page != Page.ALPHA) return base
+        val rowId = if (uiMode == KbUiMode.PC) RowHeights.pcRowId(index) else RowHeights.alphaRowId(index, effectiveNumberRow)
+        val pct = rowHeightPcts[rowId]
             ?: 100
         return base * RowHeights.clamp(pct) / 100f
     }
@@ -1068,7 +1072,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         // covers size, page, mode, style, adjustments, overrides.
         val sig = "$width|$height|$page|$uiMode|$style|$oneHand|" +
             "$effectiveNumberRow|$language|$editorScope|$keyHeightDp|" +
-            "$archaeologyActive|$archaeologyComma|$multipleLanguages|" +
+            "$archaeologyActive|$archaeologyComma|$commaChoice|$multipleLanguages|" +
             "$adjHeightPct|$adjGapDp|$adjGapExact|$w10ReferenceSize|$adjBottomDp|$adjStripDp|${landscapeProfile()}|" +
             "$adjSpaceWide|$nubSide|$stripHeight|" +
             "${keyOverrides.hashCode()}|${rowHeightPcts.hashCode()}|${customLetters?.encoded}|$bottomEmojiKey"
@@ -3026,12 +3030,14 @@ class KeyboardView(ctx: Context) : View(ctx) {
         if (enterKind != EnterKind.RETURN) {
             textPaint.color = color; textPaint.textSize = dp(10f)
             textPaint.typeface = Typeface.SANS_SERIF
-            canvas.drawText(when (enterKind) {
+            val actionCaption = enterActionLabel ?: when (enterKind) {
                 EnterKind.SEARCH -> "search"; EnterKind.SEND -> "send"
                 EnterKind.DONE -> "done"; EnterKind.GO -> "go"
                 EnterKind.NEXT -> "next"; EnterKind.PREV -> "prev"
                 else -> ""
-            }, cx, rect.bottom - dp(6f), textPaint)
+            }
+            canvas.drawText(ellipsize(actionCaption, (rect.width() - dp(4f)).coerceAtLeast(1f)),
+                cx, rect.bottom - dp(6f), textPaint)
             textPaint.typeface = lightTypeface
         }
     }
