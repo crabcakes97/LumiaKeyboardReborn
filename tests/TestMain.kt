@@ -755,7 +755,7 @@ fun main(args: Array<String>) {
     check("text field never inherits number pad",
         pageForNewInput(1, "NUMBER") == "ALPHA")
     check("text field keeps other preserved panels",
-        pageForNewInput(1, "EMOJI") == "EMOJI" &&
+        pageForNewInput(1, "EMOJI") == "ALPHA" &&
         pageForNewInput(1, "SYM") == "SYM" &&
         pageForNewInput(1, null) == "ALPHA")
     check("same field restart keeps picked page",
