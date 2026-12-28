@@ -73,19 +73,20 @@ object EmojiData {
         "¯\\_(ツ)_/¯", "(╯°□°)╯︵ ┻━┻", "┬─┬ノ( º _ ºノ)", "(ง'̀-'́)ง", "ᕕ( ᐛ )ᕗ", "( ͡° ͜ʖ ͡°)", "(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧", "ᶘ ᵒᴥᵒᶅ"
     ).distinct()
 
+    val standaloneHearts: List<String> = "💘 💝 💖 💗 💓 💞 💕 💟 ❣️ 💔 ❤️‍🔥 ❤️‍🩹 ❤️ 🩷 🧡 💛 💚 💙 🩵 💜 🤎 🖤 🩶 🤍".split(' ')
     /**
      * Anniversary-inspired order, with Animals and Nature split out.
      * The view prepends Favorites and retains the bottom ABC return key.
      */
     val categories: List<Category> by lazy { listOf(
-        Category("smileys", "Smileys", smileys),
+        Category("smileys", "Smileys", smileys.filterNot { it in standaloneHearts }),
         Category("animals_nature", "Animals and Nature", animals),
         Category("people", "People", people),
         Category("celebrations_objects", "Celebrations and Objects",
             celebrations),
         Category("food_plants", "Food and Plants", food),
         Category("transport_places", "Transportation and Places", travel),
-        Category("symbols", "Symbols", symbols),
+        Category("symbols", "Hearts and Symbols", standaloneHearts + symbols.filterNot { it in standaloneHearts }),
         Category("ascii", "ASCII emoticons", asciiFaces)
     ) }
 

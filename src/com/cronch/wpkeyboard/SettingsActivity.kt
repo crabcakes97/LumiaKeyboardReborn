@@ -692,6 +692,8 @@ class SettingsActivity : Activity() {
         root.addView(bodyText(
             "Auto follows the selected keyboard mode."))
         root.addView(settingRow("Toolbar enabled", "Show or hide the toolbar in every mode.", Prefs.TOOLBAR_MASTER, true) { refreshPreview() })
+        root.addView(settingRow("Collapse toolbar", "Show only the three-dot menu. Tap it to open the same tools menu.", Prefs.TOOLBAR_COLLAPSED, false) { refreshPreview() })
+        root.addView(settingRow("Menu button on left", "Move the collapsed three-dot button to the other side.", Prefs.TOOLBAR_MENU_LEFT, false) { refreshPreview() })
         root.addView(bodyText("Reorder or hide shortcuts. Hold the bottom-row Emoji key for all tools."))
         root.addView(toolbarShortcutEditor())
         root.addView(settingRow("Metro animations",
@@ -957,6 +959,8 @@ class SettingsActivity : Activity() {
         pv.toolbarStyle = Prefs.toolbarStyle(prefs)
         pv.toolbarEmojiVisible = Prefs.toolbarEmoji(prefs)
         pv.toolbarMaster = Prefs.toolbarMaster(prefs)
+        pv.toolbarCollapsed = Prefs.toolbarCollapsed(prefs)
+        pv.toolbarMenuLeft = Prefs.toolbarMenuLeft(prefs)
         pv.toolbarConfig = Prefs.toolbarConfig(prefs)
         pv.bottomEmojiKey = Prefs.bottomEmojiKey(prefs)
         pv.spacebarMode = if (Archaeology.active(pv.uiMode, pv.style))
@@ -1505,9 +1509,11 @@ class SettingsActivity : Activity() {
         root.addView(settingRow("Chat field compatibility",
             "Allow offline suggestions and swipe in ordinary message fields that request no suggestions. Never override passwords, addresses, private learning or app-owned completion.",
             Prefs.CHAT_COMPATIBILITY, true))
-        root.addView(settingRow("Auto-capitalize", null, Prefs.AUTOCAP, true))
+        root.addView(settingRow("Auto-capitalize", "Sentence starts and standalone English I, including contractions.", Prefs.AUTOCAP, true))
         root.addView(settingRow("Double-space period", null, Prefs.DOUBLE_SPACE, true))
         root.addView(settingRow("Return to letters after punctuation", null, Prefs.RETURN_AFTER_PUNCT, false))
+        root.addView(settingRow("Return to ABC after a number", "Only in number/symbol layouts. Each digit restarts the delay; numeric-only fields stay numeric.", Prefs.RETURN_AFTER_NUMBER, false))
+        root.addView(sliderRow("Number return delay", Prefs.NUMBER_RETURN_DELAY, 0, NUMBER_RETURN_MAX_MS, 0, " ms"))
         root.addView(settingRow("Swipe typing",
             "Glide across letters to type a word",
             Prefs.SWIPE_TYPING, true))

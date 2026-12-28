@@ -284,9 +284,14 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private val livePrefsRefresh = Runnable {
         applyPrefs(); view?.invalidate(); updateSuggestions(); updateClipChipUi()
-        if (visibilityGuard.visible) startScreenshotPolling()
     }
     private val livePrefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key in setOf(Prefs.SCREENSHOT_CHIP, Prefs.CLIP_HISTORY_ON, Prefs.SETTINGS_RESET_EPOCH)) {
+            mainHandler.post { if (visibilityGuard.visible) startScreenshotPolling() }
+        }
+        if (key in setOf(Prefs.RETURN_AFTER_NUMBER, Prefs.NUMBER_RETURN_DELAY, Prefs.SETTINGS_RESET_EPOCH,
+                Prefs.THEME, Prefs.STYLE, Prefs.UI_MODE, Prefs.LANGUAGE_ACTIVE))
+            mainHandler.post { cancelNumberReturn() }
         if (key == Prefs.APP_TEXT_SUGGESTIONS) {
             mainHandler.post {
                 lastPredictionStamp = null
@@ -309,7 +314,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             Prefs.ACCENT_CUSTOM, Prefs.GRADIENT_ACCENT, Prefs.GRADIENT_PAIR, Prefs.GRADIENT_CUSTOM,
             Prefs.CRONCH_MODE, Prefs.ONE_HAND, Prefs.SWIPE_TYPING, Prefs.CHAT_COMPATIBILITY, Prefs.ADAPTIVE_TAP, Prefs.AUTOCORRECT_MODE,
             Prefs.TOOLBAR_EMOJI, Prefs.TOOLBAR_STYLE, Prefs.TOOLBAR_MASTER,
-            Prefs.TOOLBAR_ORDER, Prefs.TOOLBAR_HIDDEN,
+            Prefs.TOOLBAR_ORDER, Prefs.TOOLBAR_HIDDEN, Prefs.TOOLBAR_COLLAPSED, Prefs.TOOLBAR_MENU_LEFT,
             Prefs.LANGUAGE_ACTIVE, Prefs.LANGUAGES_ENABLED, Prefs.SUGGESTIONS,
             Prefs.CLIP_SUGGESTIONS, Prefs.SCREENSHOT_CHIP, Prefs.CLIP_HISTORY_ON, Prefs.CLIP_PHOTO_GRID)) {
             mainHandler.removeCallbacks(livePrefsRefresh)
@@ -367,6 +372,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onCreateInputView(): View {
+        cancelNumberReturn()
         val v = KeyboardView(this)
         v.listener = this
         view = v
@@ -590,6 +596,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             v.toolbarStyle = Prefs.toolbarStyle(p)
             v.toolbarEmojiVisible = Prefs.toolbarEmoji(p)
             v.toolbarMaster = Prefs.toolbarMaster(p)
+            v.toolbarCollapsed = Prefs.toolbarCollapsed(p)
+            v.toolbarMenuLeft = Prefs.toolbarMenuLeft(p)
             v.toolbarConfig = Prefs.toolbarConfig(p)
             v.bottomEmojiKey = Prefs.bottomEmojiKey(p)
             v.metroAnim = Prefs.metroAnim(p)
@@ -619,6 +627,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private var contextLearningAllowed = false
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        cancelNumberReturn()
         val nextKey = info?.let { (it.packageName ?: "?") + "/" + it.fieldId + "/" + it.inputType }
         if (nextKey == null || nextKey != currentEditorKey || !restarting) clearGlideActions()
         invalidatePrediction()
@@ -738,6 +747,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        cancelNumberReturn()
         clearGlideActions()
         invalidatePrediction()
         Diag.log(this, "onFinishInputView finishing=$finishingInput" +
@@ -765,6 +775,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onWindowHidden() {
+        cancelNumberReturn()
         clearGlideActions()
         invalidatePrediction()
         applyScreenshotMark()
@@ -806,6 +817,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onFinishInput() {
+        cancelNumberReturn()
         clearGlideActions()
         enterPolicy = editorEnterPolicy(0, false)
         invalidatePrediction()
@@ -963,6 +975,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onDestroy() {
+        cancelNumberReturn()
         clearGlideActions(); swipeWorker.close(); spaceWorker.close()
         invalidatePrediction(); predictionWorker.close()
         imageHistoryEpoch.incrementAndGet()
@@ -1920,12 +1933,51 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
      * composing + char together. Password/URL/email and
      * no-suggestion fields commit directly, no composing.
      */
-    private fun typeChar(out: String) {
-        val ic = currentInputConnection ?: return
+    /** Boundary capitalization is deliberately independent of the prediction engine.
+     * Only replace the exact current token, after rechecking surrounding text. */
+    private fun commitEnglishPronounBoundary(ic: InputConnection, boundary: String,
+                                             knownBefore: String? = null): Boolean {
+        if (activeLang != KbLanguage.EN || !fieldAllowsAutocap || !Prefs.autocap(Prefs.get(this)) ||
+            editorScope != EditorKeyboardScope.NORMAL || passwordField || credentialField ||
+            view?.hasSelection == true) return false
+        if (boundary.length > 1 || (boundary.isNotEmpty() && boundary[0].isLetterOrDigit()) ||
+            (composingText.isNotEmpty() && !composingText.startsWith("i") && composingText.length > 2)) return false
+        val before = knownBefore ?: textBefore(160)
+        // Fast path avoids additional editor IPC for ordinary words.
+        if (englishPronounAtBoundary(before, "", boundary) == null) return false
+        val after = ic.getTextAfterCursor(2, 0)?.toString() ?: return false
+        val capitalized = englishPronounAtBoundary(before, after, boundary) ?: return false
+        val old = before.takeLast(capitalized.length)
+        if (currentInputConnection !== ic || textBefore(160) != before ||
+            !ic.getSelectedText(0).isNullOrEmpty()) return false
+        ic.beginBatchEdit()
+        try {
+            if (composingText == old) {
+                if (!ic.commitText(capitalized + boundary, 1)) return false
+                composingText = ""
+            } else {
+                // Non-composing editors (and U+2019 contractions): commit
+                // only this verified suffix, not the surrounding sentence.
+                if (composingText.isNotEmpty()) {
+                    if (!ic.finishComposingText()) return false
+                    composingText = ""
+                }
+                if (!ic.deleteSurroundingText(old.length, 0)) return false
+                if (!ic.commitText(capitalized + boundary, 1)) {
+                    ic.commitText(old, 1)
+                    return false
+                }
+            }
+            observeTypedWord(capitalized, beforeForContext = before)
+            return true
+        } finally { ic.endBatchEdit() }
+    }
+
+    private fun typeChar(out: String): Boolean {
+        val ic = currentInputConnection ?: return false
         if (passwordField || credentialField) {
             guardStaleComposing("secure type")
-            ic.commitText(out, 1)
-            return
+            return ic.commitText(out, 1)
         }
         guardStaleComposing("type")
         val wordChar = out.length == 1 &&
@@ -1937,19 +1989,22 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             // let typedWord()/replacement read the complete lexical prefix.
             if (!composeFreshWordChar(composingText,
                     if (composingText.isEmpty()) textBefore(160) else "")) {
-                ic.commitText(out, 1)
+                val ok = ic.commitText(out, 1)
                 Diag.log(this, "COMPOSE", "committed word continuation")
-                return
+                return ok
             }
             composingText += out
             if (!ic.setComposingText(composingText, 1)) {
                 // Editor rejects composing: visible commit fallback.
                 val w = composingText; composingText = ""
-                ic.commitText(w, 1)
+                val ok = ic.commitText(w, 1)
                 Diag.log(this, "COMPOSE",
                     "editor rejected composing, commit fallback len=${w.length}")
+                return ok
             }
+            return true
         } else {
+            if (commitEnglishPronounBoundary(ic, out)) return true
             // Punctuation right after a swipe word: drop the
             // auto-space so it reads "word." not "word ." (1.1.13).
             if (composingText.isEmpty() &&
@@ -1960,11 +2015,13 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             val w = composingText
             val beforeForContext = if (w.isNotEmpty()) textBefore(160) else ""
             composingText = ""
-            if (ic.commitText(w + out, 1) && w.isNotEmpty() &&
+            val committed = ic.commitText(w + out, 1)
+            if (committed && w.isNotEmpty() &&
                 out.any { !it.isLetterOrDigit() && it != '\'' && it != '’' })
                 observeTypedWord(w, beforeForContext = beforeForContext)
             if (w.isNotEmpty()) Diag.log(this, "COMPOSE",
                 "commit punct len=${w.length} shift=${shift.mode}")
+            return committed
         }
     }
 
@@ -2011,7 +2068,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private val predictionWorker = LatestPredictionWorker()
     private var predictionGeneration = 0L
-    private fun invalidatePrediction() { predictionGeneration++; predictionWorker.clear() }
+    private fun invalidatePrediction() {
+        predictionGeneration++; predictionWorker.clear()
+        view?.predictionPending = false
+    }
     private var lastPredictionStamp: Long? = null
 
     private fun clearAppTextSuggestions() {
@@ -2034,6 +2094,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         refreshLearnedReset(p)
         val v = view ?: return
         v.nextTapHints = emptySet()
+        val sourceBefore = editorBefore ?: if (v.screenshotAccessHint != null) textBefore(160) else null
+        v.screenshotHintWordActive = v.screenshotAccessHint != null && typedWord(sourceBefore ?: "").isNotEmpty()
         if (v.hasSelection) { refreshSelectedWordSuggestions(p,v); return }
         selectedWordCandidates = null
         if (!fieldAllowsSuggestions || !Prefs.suggestionsForLanguage(p, activeLang)) {
@@ -2055,9 +2117,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             v.emojiSuggestions = emptyList()
             return
         }
-        val before = editorBefore ?: textBefore(160)
+        val before = sourceBefore ?: textBefore(160)
         lastPredictionStamp = editorPredictionStamp(before)
         val word = typedWord(before)
+        v.screenshotHintWordActive = word.isNotEmpty()
         val profile = v.uiMode
         val style = Prefs.style(p)
         val contextEnabled = Archaeology.contextualPrediction(profile, style)
@@ -2078,6 +2141,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val generation = predictionGeneration
         val editor = currentEditorKey
         val expectedPage = v.page
+        v.predictionPending = true
         v.suggestions = pendingLiteralSuggestions(v.suggestions,word,input.allowOffensive,input.allowSlurs)
         v.emojiSuggestions = emptyList()
         predictionWorker.submit {
@@ -2101,6 +2165,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                     Prefs.cronchMode(current) != input.cronch ||
                     Prefs.emojiSuggestions(current) != input.emoji) return@post
                 emojiMatch = result.emojiMatch
+                v.predictionPending = false
                 v.suggestions = result.suggestions
                 v.emojiSuggestions = result.emojis
                 v.nextTapHints = result.hints
@@ -2165,6 +2230,46 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         onTextInner(text)
     }
 
+    private var numberReturnTask: Runnable? = null
+    private fun cancelNumberReturn() {
+        numberReturnTask?.let { mainHandler.removeCallbacks(it) }
+        numberReturnTask = null
+    }
+
+    private fun maybeReturnAfterDigit(text: String, committed: Boolean) {
+        cancelNumberReturn()
+        if (!committed || text.length != 1 || text[0] !in '0'..'9') return
+        val v = view ?: return
+        val ic = currentInputConnection ?: return
+        val editor = currentEditorKey ?: return
+        val p = Prefs.get(this)
+        val originPage = v.page
+        if (!committed || !digitReturnEligible(Prefs.returnAfterNumber(p), originPage.name,
+                editorScope, passwordField || credentialField, text)) return
+        fun returnToLetters() { v.page = Page.ALPHA; pendingPage = Page.ALPHA }
+        val delay = Prefs.numberReturnDelay(p)
+        if (delay == 0) { returnToLetters(); return }
+        val task = object : Runnable {
+            override fun run() {
+                if (numberReturnTask !== this) return
+                if (currentEditorKey != editor || currentInputConnection !== ic || view !== v ||
+                    !visibilityGuard.inputActive || !visibilityGuard.visible ||
+                    v.page != originPage || !digitReturnEligible(Prefs.returnAfterNumber(Prefs.get(this@WpKeyboardService)),
+                        v.page.name, editorScope, passwordField || credentialField, text)) {
+                    numberReturnTask = null; return
+                }
+                if (v.numberReturnGestureInProgress()) {
+                    mainHandler.postDelayed(this, 30L); return
+                }
+                numberReturnTask = null
+                returnToLetters()
+                updateSuggestions()
+            }
+        }
+        numberReturnTask = task
+        mainHandler.postDelayed(task, delay.toLong())
+    }
+
     private fun maybeReturnAfterPunctuation(text: String) {
         val v = view ?: return
         if (currentInputConnection != null && returnAfterPunctuation(
@@ -2173,6 +2278,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun onTextInner(text: String) {
+        if (text.length != 1 || text[0] !in '0'..'9') cancelNumberReturn()
         if (text.isNotEmpty()) acceptPendingSwipe()
         feedback()
         if (clipChip.onTyping()) updateClipChipUi()
@@ -2180,7 +2286,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         lastAutoFix = null; view?.revertWord = null
         val out = if (text.length == 1 && text[0].isLetter() && shift.isShifted &&
             text == text.lowercase()) text.uppercase() else text
-        typeChar(out)
+        val committed = typeChar(out)
+        maybeReturnAfterDigit(out, committed)
         maybeReturnAfterPunctuation(out)
         if (out.length == 1 && out[0].isLetter()) {
             shift.consumeLetter(); autoShift = false
@@ -2829,6 +2936,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun onToolbarInner(action: String) {
+        cancelNumberReturn()
         if ((passwordField || credentialField) && action in setOf(
                 KeyboardView.TB_CLIPBOARD, KeyboardView.TB_GALLERY, KeyboardView.TB_COPY,
                 KeyboardView.TB_CUT, KeyboardView.TB_VOICE)) return
@@ -3792,6 +3900,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun onKeyInner(code: String) {
+        if (code.length != 1 || code[0] !in '0'..'9') cancelNumberReturn()
         val ic = currentInputConnection ?: return
         if (code == Layouts.BOTTOM_EMOJI_SLOT) {
             selectionCaseAnchor = null
@@ -3936,7 +4045,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             Layouts.SPACE -> onSpace()
             Layouts.ENTER -> {
                 acceptPendingSwipe()
-                finishComposing("enter")
+                if (!commitEnglishPronounBoundary(ic, "")) finishComposing("enter")
                 lastSwipeWord = null; lastSwipeAlternatives = emptyList()
                 lastAutoFix = null; view?.revertWord = null
                 // Resolve against the active editor at tap time as an app
@@ -3973,7 +4082,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                     if (activeLang == KbLanguage.TR) turkishUpper(code)
                     else code.uppercase()
                 else code
-                typeChar(out)
+                val committed = typeChar(out)
+                maybeReturnAfterDigit(out, committed)
                 maybeReturnAfterPunctuation(out)
                 if (out.length == 1 && out[0].isLetter()) {
                     shift.consumeLetter(); autoShift = false
@@ -4067,6 +4177,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         lastSpaceMs = now
 
+        if (commitEnglishPronounBoundary(ic, " ", before)) {
+            lastAutoFix = null; view?.revertWord = null
+            afterEdit(); return
+        }
         // Manual choose is the default: space keeps the word as typed.
         // Auto-fix is opt-in and only for confident corrections, with
         // an undo chip + backspace revert.
