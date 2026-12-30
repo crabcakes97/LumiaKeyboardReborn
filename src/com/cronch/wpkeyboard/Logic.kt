@@ -1037,6 +1037,32 @@ fun currentWord(textBefore: String?): String {
     return textBefore.substring(i)
 }
 
+/**
+ * Replace exactly the verified suffix, for editors that silently end the composing
+ * region. Never trust commitText replacement semantics or append after failed deletion.
+ * The callbacks are also used by host tests modeling strict and non-composing editors.
+ */
+fun replaceVerifiedSuffix(original: String, replacement: String,
+                          readBefore: () -> String?, ready: () -> Boolean,
+                          finish: () -> Boolean, delete: (Int) -> Boolean,
+                          commit: (String) -> Boolean): Boolean {
+    if (original.isEmpty() || !ready()) return false
+    val before = readBefore() ?: return false
+    if (!before.endsWith(original) || !finish() || !ready() || readBefore() != before)
+        return false
+    if (!delete(original.length)) return false
+    val prefix = before.dropLast(original.length)
+    val after = readBefore() ?: return false
+    // A longer captured window can expose earlier context after deletion.
+    if (after == before || (if (prefix.isEmpty()) after.isNotEmpty() else !after.endsWith(prefix)))
+        return false
+    if (!ready()) return false
+    if (commit(replacement)) return true
+    // Restore only when deletion is confirmed and the same editor has not moved.
+    if (ready() && readBefore() == after) commit(original)
+    return false
+}
+
 /** Long-press spacebar cursor drag: whole steps in an accumulated pixel drag. */
 fun dragSteps(accumulatedPx: Float, stepPx: Float): Int {
     if (stepPx <= 0f) return 0
@@ -1425,10 +1451,17 @@ class SupplementalLexicon private constructor(
     }
 }
 
+/** Ordinary English dictionary entries, independent of the optional tech bank. */
+object RegularEnglishNames {
+    val canonical = listOf("ChatGPT", "Gemini", "Claude", "Grok", "DeepSeek", "Copilot")
+        .associateBy { it.lowercase() }
+}
+
 class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
                swipeHeadCap: Int = FREQ_TIER,
                prebuiltExtended: ExtendedLexicon? = null,
-               private val supplemental: SupplementalLexicon? = null) {
+               private val supplemental: SupplementalLexicon? = null,
+               private val regularNames: Map<String, String> = emptyMap()) {
     /**
      * Frequency tier: the first [FREQ_TIER] entries are common words
      * and rank highest, kept as plain strings. Everything past the
@@ -1455,6 +1488,7 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
      *  obscure exact prefixes (hel) do not crowd out completions. */
     private val topSet: Set<String>
     private val freqByFirst: Map<Char, List<Pair<Int, String>>>
+    private val freqByPrefix2: Map<String, List<String>>
 
     init {
         val cleaned = words.map { it.trim() }.filter { it.isNotEmpty() }
@@ -1465,13 +1499,15 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
             val l = w.lowercase()
             if (seenFreq.add(l)) freq.add(l)
         }
+        for (name in regularNames.keys) if (seenFreq.add(name)) freq.add(name)
         freqWords = freq
         freqSet = seenFreq
         topSet = freq.take(3000).toHashSet()
         freqByFirst = freq.withIndex()
             .groupBy({ it.value.first() }, { it.index to it.value })
+        freqByPrefix2 = freq.filter { it.length >= 2 }.groupBy { it.take(2) }
         val seenSwipe = HashSet<String>()
-        swipeHead = cleaned.take(swipeHeadCap).map { it.lowercase() }
+        swipeHead = (cleaned.take(swipeHeadCap).map { it.lowercase() } + regularNames.keys)
             .filter { seenSwipe.add(it) }
         extended = prebuiltExtended ?: ExtendedLexicon.build(
             cleaned.drop(freqTier).filter { it.lowercase() !in seenFreq })
@@ -1491,6 +1527,7 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
     }
 
     fun isFrequentWord(word: String): Boolean = word.lowercase() in freqSet
+    fun regularCanonical(word: String): String? = regularNames[word.lowercase()]
     fun explicitCorrection(word: String): Boolean {
         val lower = word.lowercase()
         return lower in standardTypos || lower in contractions || lower == "crunch" || lower == "cronc"
@@ -1513,7 +1550,7 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         // ~49k), and decode buckets by first/last letter so
         // 60k stays fast.
         swipeHead.mapIndexed { i, w ->
-            w to if (i <= FREQ_TIER) i
+            (regularNames[w] ?: w) to if (i <= FREQ_TIER) i
                 else FREQ_TIER + (i - FREQ_TIER) / 3
         }
     }
@@ -1610,13 +1647,13 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
                 }
                 val freqBonus = 0.3 * (1.0 - effIdx.toDouble() / maxOf(1, freqTier))
                 // Canonical-case tech terms keep their case.
-                val shown = if (allowTech) TechDict.canonical(wl) ?: w else w
+                val shown = regularNames[wl] ?: if (allowTech) TechDict.canonical(wl) ?: w else w
                 scored.add((dist - freqBonus) to shown)
             }
         }
         scored.sortBy { it.first }
         for ((_, w) in scored) {
-            val cased = if (TechDict.isTech(w) && w != w.lowercase()) w
+            val cased = if (regularNames.containsKey(w.lowercase()) || (TechDict.isTech(w) && w != w.lowercase())) w
                 else applyCase(wordRaw, w)
             if (cased !in out && cased.lowercase() != word) out.add(cased)
             if (out.size >= limit) break
@@ -1739,7 +1776,8 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         if (prefix.isEmpty() || limit <= 0) return emptyList()
         val out = ArrayList<String>(limit)
         val deliberateTail = ArrayList<String>(2)
-        fun add(w: String) {
+        fun add(raw: String) {
+            val w = regularNames[raw.lowercase()] ?: raw
             // Offensive toggle off filters profanity from every source.
             if (!Profanity.predictionAllowed(w, allowOffensive, allowSlurs, prefix) ||
                 !MatureLexicon.manualAllowed(w,prefix,allowOffensive)) return
@@ -1760,6 +1798,12 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
             if (w.length > prefix.length && w.startsWith(prefix)) add(w)
         }
         // Exact canonical forms first: twrp -> TWRP, hyperos -> HyperOS.
+        regularNames[prefix]?.let { add(it) }
+        // Only suggest the six proper names after at least three typed letters;
+        // ordinary short prefixes keep their existing frequency ranking.
+        if (prefix.length >= 3) for ((name, canonical) in regularNames) {
+            if (name.startsWith(prefix) && name.length > prefix.length) add(canonical)
+        }
         if (allowTech) TechDict.canonical(prefix)?.let { add(it) }
         if (allowTech) TechDict.aliases[prefix]?.let { add(it) }
         if (prefix in topSet && prefix.length >= 2) add(prefix)
@@ -1777,7 +1821,10 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         }
         if (prefix.startsWith("crun") || prefix == "cronc") add("CRONCH")
         // Frequency-tier completions (common words rank highest).
-        for ((_, w) in freqByFirst[prefix.first()].orEmpty()) {
+        val frequentCompletions = if (prefix.length >= 2)
+            freqByPrefix2[prefix.take(2)].orEmpty().asSequence()
+        else freqByFirst[prefix.first()].orEmpty().asSequence().map { it.second }
+        for (w in frequentCompletions) {
             if (out.size >= limit) break
             if (w.length > prefix.length && w.startsWith(prefix)) add(w)
         }

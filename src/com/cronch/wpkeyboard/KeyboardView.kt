@@ -94,6 +94,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     var listener: Listener? = null
     var page: Page = Page.ALPHA
         set(v) {
+            if (v == field) return
             if (v != field) {
                 pageChangedAtMs = System.currentTimeMillis()
                 if (v == Page.CLIPBOARD) clipFirstDrawPending = true
@@ -108,7 +109,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
             field = v; requestLayout(); updateVoiceAnim(); invalidate()
         }
     var shiftMode: ShiftMode = ShiftMode.OFF
-        set(v) { field = v; invalidate() }
+        set(v) { if (field != v) { field = v; invalidate() } }
     var enterKind: EnterKind = EnterKind.RETURN
         set(v) { field = v; invalidate() }
     var enterActionLabel: String? = null

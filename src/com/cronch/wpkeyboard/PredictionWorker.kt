@@ -122,7 +122,10 @@ fun computePrediction(input: PredictionInput): PredictionResult {
             list.isFrequentWord(word) || word.lowercase() in learnedSet, list.explicitCorrection(word)) {
             list.isFrequentWord(it) || it.lowercase() in learnedSet
         }
-        val merged = (cronchText + contextWords + normal + phrases + completions.filter(Profanity::deliberateOnly))
+        // The generic strip excludes case-insensitive echoes. Keep the exact
+        // ordinary proper-name spelling as an explicit manual candidate.
+        val regularExact = listOfNotNull(list?.regularCanonical(word)?.takeIf { it != word })
+        val merged = (regularExact + cronchText + contextWords + normal + phrases + completions.filter(Profanity::deliberateOnly))
             .distinctBy { it.lowercase() }.toMutableList()
         // +word add-to-dictionary entry when the word is unknown.
         val known = list?.contains(word) == true ||
@@ -139,7 +142,7 @@ fun computePrediction(input: PredictionInput): PredictionResult {
         }
         val tail = eligible.filter(Profanity::deliberateOnly).take(2)
         val suggestions = (eligible.filterNot(Profanity::deliberateOnly).take(MAX_STRIP_SUGGESTIONS-tail.size) + tail)
-            .map { predictionCase(word,it,input.shift,suggestionLocale) }
+            .map { predictionCase(word,list?.regularCanonical(it) ?: it,input.shift,suggestionLocale) }
             .distinctBy { it.lowercase() }.take(MAX_STRIP_SUGGESTIONS)
         return PredictionResult(suggestions, emojis, emojiMatch,
             if (contextEnabled && (input.style != KbStyle.WP || !isWp7Era(input.profile)))
