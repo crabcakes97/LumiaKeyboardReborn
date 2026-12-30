@@ -62,7 +62,7 @@ object Archaeology {
         if (w10CompactReference) activeWidth to activeX else gridWidth to gridX
 
     /** Original two-stroke space cue, measured on the 2015 Lumia 950 URL
-     * screenshot across all three sizes: ~.39 pitch wide, ~.035 pitch per
+     * screenshot across all three sizes: ~.39 pitch wide, ~.025 pitch per
      * stroke, center ~.125 face height from the top. No graphic copied. */
     data class W10SpaceMark(val width: Float, val centerY: Float,
                             val stroke: Float, val halfSpacing: Float)
@@ -70,7 +70,7 @@ object Archaeology {
         val p = pitch.takeIf(Float::isFinite)?.coerceAtLeast(0f) ?: 0f
         val w = faceWidth.takeIf(Float::isFinite)?.coerceAtLeast(0f) ?: 0f
         val h = faceHeight.takeIf(Float::isFinite)?.coerceAtLeast(0f) ?: 0f
-        val stroke = minOf(p * 0.035f, h * 0.05f)
+        val stroke = minOf(p * 0.025f, h * 0.04f)
         return W10SpaceMark(minOf(p * 0.39f, w * 0.70f), h * 0.125f,
             stroke, stroke)
     }
@@ -79,6 +79,11 @@ object Archaeology {
      * size (not the full-width strip). Only the W10 flat reference uses this. */
     fun w10KeyScale(w10Reference: Boolean, size: Int): Float =
         if (w10Reference) w10SizeFraction(size) else 1f
+
+    /** Kyle's Windroid comparison: compact modifier glyphs, not smaller touch targets.
+     * Preserve all other modes and the user's reference-grid size selection. */
+    fun w10ModifierIconScale(reference: Boolean, scaleWithSize: Boolean, size: Int): Float =
+        if (reference) 0.76f * w10KeyScale(scaleWithSize, size) else 1f
 
     /** Constrain original glyph graphics to the key face, with a small margin. */
     fun keyIconFit(preferred: Float, faceWidth: Float, faceHeight: Float,
@@ -217,7 +222,7 @@ object Archaeology {
         val emoji = KeyDef("", Layouts.EMOJI, 1f)
         val language = KeyDef(lang.keyLabel, Layouts.ENG, 1f)
         val wp80SingleAlpha = mode == KbUiMode.WP80 && !multi && !email && !symbols
-        val comma = KeyDef(",", ",", if (wp80SingleAlpha) 1f else .75f,
+        val comma = KeyDef(",", ",", if (modern || wp80SingleAlpha) 1f else .75f,
             longPress = Layouts.commaLongPress(lang))
         val period = KeyDef(".", ".", if (wp80SingleAlpha) 1.5f else 1f,
             longPress = "," + eraPeriodAlternates(lang,mode))

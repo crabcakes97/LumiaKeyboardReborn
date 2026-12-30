@@ -990,7 +990,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         KeyboardFontRole.SYSTEM_EMOJI -> Typeface.DEFAULT
     }
     private fun setKeyTypography() {
-        keyLabelPaint.typeface = typographyFace(keyLabelFontRole(uiMode))
+        keyLabelPaint.typeface = typographyFace(keyLabelFontRole(uiMode, style))
         keyLabelPaint.textAlign = Paint.Align.CENTER
     }
 
@@ -1916,7 +1916,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 (spaceCursorMode && def.code == Layouts.SPACE)) Color.WHITE
                 else if (shiftOnce) effectiveAccent() else pal.text
             if (w10ReferenceActive && def.code == Layouts.SYM2) {
-                drawFittedW10Icon(canvas, kr.rect, 24f, 24f) { drawMoreSymbolsIcon(canvas, kr.rect, fg) }
+                drawFittedW10Icon(canvas, kr.rect, 24f, 24f, compactModifier = false) { drawMoreSymbolsIcon(canvas, kr.rect, fg) }
                 continue
             }
             when (def.code) {
@@ -1924,7 +1924,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 Layouts.BACK -> drawFittedW10Icon(canvas, kr.rect, 32f, 24f) { drawBackspaceIcon(canvas, kr.rect, fg) }
                 Layouts.EMOJI -> drawFittedW10Icon(canvas, kr.rect, 28f, 28f, scaleWithSize = false) { drawSmileyIcon(canvas, kr.rect.centerX(),
                     kr.rect.centerY(), dp(12f), fg) }
-                Layouts.ENTER -> drawFittedW10Icon(canvas, kr.rect, 31f, 33f) { drawEnterIcon(canvas, kr.rect, fg) }
+                Layouts.ENTER -> drawFittedW10Icon(canvas, kr.rect, 31f, 33f, compactModifier = enterKind == EnterKind.RETURN) { drawEnterIcon(canvas, kr.rect, fg) }
                 Layouts.BOTTOM_EMOJI_SLOT -> {
                     val r = minOf(dp(12f) * adjLabelPct / 100f *
                         (keyOverrides[def.code]?.labelPct ?: 100) / 100f,
@@ -1933,7 +1933,13 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     when (bottomEmojiKey) {
                         BottomEmojiKey.CLIPBOARD -> drawToolbarIcon(canvas, TB_CLIPBOARD, cx, cy, r, fg)
                         BottomEmojiKey.EDIT -> drawToolbarIcon(canvas, TB_EDIT, cx, cy, r, fg)
-                        BottomEmojiKey.EMOJI -> drawSmileyIcon(canvas, cx, cy, r, fg)
+                        BottomEmojiKey.EMOJI -> {
+                            val scale = Archaeology.w10ModifierIconScale(w10ReferenceActive, false, w10ReferenceSize)
+                            canvas.save()
+                            canvas.scale(scale, scale, cx, cy)
+                            drawSmileyIcon(canvas, cx, cy, r, fg)
+                            canvas.restore()
+                        }
                         else -> {
                             keyLabelPaint.color = fg
                             keyLabelPaint.textSize = minOf(dp(Adjust.scaledLabelDp(
@@ -1951,6 +1957,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         def.code == Layouts.SPACE ->
                             spaceLabelTextDp(displayLabel(def),
                                 kr.rect.width() / density)
+                        w10ReferenceActive && def.code == "," -> 15f
                         def.label.length > 2 -> 15f
                         def.code.length == 1 && def.code[0].isLetterOrDigit() -> earlyLetterDp
                         else -> 19f
@@ -1982,6 +1989,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         if (w10ReferenceActive) {
                             // In the 2015 Edge captures the tiny two-stroke
                             // cue is near the TOP of the otherwise blank face.
+                            paint.alpha = (Color.alpha(pal.sub) * 0.78f).toInt()
                             val mark = Archaeology.w10SpaceMark(contentW / GRID_UNITS,
                                 kr.rect.width(), kr.rect.height())
                             val cx = kr.rect.centerX(); val cyMark = kr.rect.top + mark.centerY
@@ -1990,6 +1998,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                                 canvas.drawRect(cx - mark.width / 2, yy - mark.stroke / 2,
                                     cx + mark.width / 2, yy + mark.stroke / 2, paint)
                             }
+                            paint.color = pal.sub
                         } else {
                             canvas.drawRect(kr.rect.centerX() - dp(6f),
                                 kr.rect.centerY() - dp(3f), kr.rect.centerX() + dp(6f),
@@ -2008,10 +2017,14 @@ class KeyboardView(ctx: Context) : View(ctx) {
      * the face center. A narrow custom key never overflows neighboring faces. */
     private inline fun drawFittedW10Icon(canvas: Canvas, rect: RectF,
                                          widthDp: Float, heightDp: Float, scaleWithSize: Boolean = true,
+                                         compactModifier: Boolean = true,
                                          draw: () -> Unit) {
         if (!w10ReferenceActive) { draw(); return }
-        // Keep the Emoji icon's normal size unless the face itself requires fitting.
-        val scale = Archaeology.keyIconFit(Archaeology.w10KeyScale(scaleWithSize, w10ReferenceSize),
+        // Only glyphs scale; face rectangles, hit tests and cursor nub remain unchanged.
+        val requestedScale = if (compactModifier)
+            Archaeology.w10ModifierIconScale(true, scaleWithSize, w10ReferenceSize)
+        else Archaeology.w10KeyScale(scaleWithSize, w10ReferenceSize)
+        val scale = Archaeology.keyIconFit(requestedScale,
             rect.width(), rect.height(), dp(widthDp), dp(heightDp), dp(1f))
         if (scale <= 0f) return
         canvas.save()
