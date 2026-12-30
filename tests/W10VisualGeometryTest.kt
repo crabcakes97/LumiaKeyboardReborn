@@ -30,8 +30,22 @@ fun main() {
         }
         verify(Archaeology.w10KeyScale(true,size) == expected[size])
         verify(Archaeology.w10KeyScale(false,size) == 1f)
+        verify(abs(Archaeology.w10ModifierIconScale(true,true,size) - 0.76f * expected[size]) < 0.0001f)
+        verify(Archaeology.w10ModifierIconScale(true,false,size) == 0.76f)
+        verify(Archaeology.w10ModifierIconScale(false,true,size) == 1f)
+        val compactIcon = Archaeology.keyIconFit(Archaeology.w10ModifierIconScale(true,true,size),
+            gridW/10f*1.5f, 38f,32f,24f,1f)
+        verify(compactIcon <= 0.76f * expected[size])
+        verify(compactIcon * 32f <= gridW/10f*1.5f - 2f + 0.001f)
         val icon = Archaeology.keyIconFit(expected[size], gridW/10f*1.5f, 38f,32f,24f,1f)
         verify(icon <= expected[size] && icon * 32f <= gridW/10f*1.5f - 2f + 0.001f)
+    }
+    // Kyle’s comparison: 1-unit comma and 4-unit space, preserving total row width.
+    for (mode in listOf(KbUiMode.W10M1511, KbUiMode.LUMIA)) for (lang in KbLanguage.values()) for (multi in listOf(false,true)) for (symbols in listOf(false,true)) {
+        val row = Archaeology.bottom(lang,mode,multi,false,true,symbols)
+        verify(row.single { it.code == "," }.weight == 1f)
+        verify(row.single { it.code == Layouts.SPACE }.weight == 4f)
+        verify(abs(row.sumOf { it.weight.toDouble() } - 10.0) < 0.001)
     }
     // Known 2015 glyph dimensions: width approximately 0.39 top-row pitch;
     // midline near 12.5% of each face height, not centered.
@@ -39,6 +53,7 @@ fun main() {
         Triple(61.4f, 86f,176f), Triple(67.7f, 95f,196f))) {
         val m = Archaeology.w10SpaceMark(pitch, faceWidth, faceHeight)
         verify(abs(m.width / pitch - 0.39f) < 0.001f)
+        verify(abs(m.stroke / pitch - 0.025f) < 0.001f)
         verify(abs(m.centerY / faceHeight - 0.125f) < 0.001f)
         verify(m.centerY < faceHeight/4)
     }
