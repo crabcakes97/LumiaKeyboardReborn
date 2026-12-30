@@ -11,7 +11,13 @@ It brings back the clean, flat, fast typing feel people loved, then adds the too
 
 No account. No cloud typing. Neither edition requests INTERNET. Automatic cloud backup is disabled. Your words stay on your phone.
 
-**Latest release — 1.1.39:** [Release notes and checksums](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.39) · [Modern APK (Android 8.0+)](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/download/v1.1.39/LumiaKeyboardReborn-Modern-1.1.39.apk) · [Legacy APK (Android 4.0+)](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/download/v1.1.39/LumiaKeyboardReborn-Legacy-1.1.39.apk)
+**Latest release — 1.1.40:** [Release notes and checksums](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.40) · [Modern APK (Android 8.0+)](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/download/v1.1.40/LumiaKeyboardReborn-Modern-1.1.40.apk) · [Legacy APK (Android 4.0+)](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/download/v1.1.40/LumiaKeyboardReborn-Legacy-1.1.40.apk)
+
+## 1.1.40 — Typing reliability and dictionary polish
+
+Autocorrect, suggestion taps, glide replacements and undo now use a verified editor-suffix replacement rather than assuming a composing region still exists. ASCII emoticon return preserves the selected preference and synchronizes the visible and pending keyboard page. ChatGPT, Gemini, Claude, Grok, DeepSeek and Copilot are ordinary English dictionary entries in both editions without an extra toggle. Two-letter frequency indexing limits completion scans while preserving rank; redundant page and shift redraws are avoided. Both original offline payloads and the existing signing certificate remain unchanged.
+
+**Verification:** 226 new host repair checks and prior regression suites passed. Both release APKs were compiled, signed and independently verified. Physical duplicate-word replacement and emoticon return retesting is still welcome; no end-to-end typing-speed improvement is claimed. [Full release changelog and checksums](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.40).
 
 ## 1.1.39 — Windows 10 Mobile polish and context quality
 
@@ -102,7 +108,7 @@ See the [1.1.31 release notes](https://github.com/crabcakes97/LumiaKeyboardRebor
 
 **1.1.22 baseline (previously tested):** W10M's three reference-scaled sizes and measured URL layout, per-era layout settings, custom English letters/Colemak, swipe-to-symbol, W10M placement menu and space movement, cursor edge-repeat exclusivity, permission-aware screenshot picker hints, and a compact offline English context model (129,864 contexts; 553,750 continuation pairs) plus six-word field-local context. Normal synthetic top-1 swipe exceeded 90% on independent QWERTY and Colemak holdout traces; faster/rougher gestures remain below that target. WP7/8.1 appearance defaults unchanged. The original .22 build was signed and tested by the maintainer; behavior parity remains under review.
 
-Latest release: [v1.1.36](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.36)
+Latest release: [v1.1.40](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.40)
 
 **1.1.21 — Major Firmware-Informed Overhaul 🌷🌹🥀🪾:** Read-only keyboard component inspection covers six Lumia stock packages and a separate 1709 emulator reference; evidence and limitations are tracked in the research notes. WP8.1 visual reference proportions and symbol layout inform the original Flat implementation, with Update 2 sharing the family approximation. Windows 10 Mobile 1511 and 1709 have distinct research profiles and retain the same independently drawn W10M layout pending verified visual differences. The existing offline context uses up to four prior words and local field-scoped learning; the supplemental lexicon does not change the swipe or autocorrect ranking. Screenshot pickup and wrapped-line cursor navigation have targeted source fixes requiring physical-device QA. Both editions omit INTERNET, runtime model downloads and unrestricted voice recognizers. The supplemental tier leaves the original frequency, swipe and correction pools unchanged. Both signed APKs passed package integrity checks and 987 host regression tests passed. Known issue: screenshot pasting is not working yet on the maintainer's device; Windows 10 key spacing remains under review. See docs/SUPPLEMENTAL-LEXICON-AUDIT.json and the source attribution notices for the exact entry types and integrity checks.
 
