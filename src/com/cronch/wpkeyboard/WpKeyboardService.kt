@@ -504,7 +504,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 } catch (_: Exception) { null } else null
                 val list = WordList(words, WordList.FREQ_TIER,
                     if (lang == KbLanguage.EN) WordList.FREQ_TIER
-                    else 60_000, prebuilt, supplemental)
+                    else 60_000, prebuilt, supplemental,
+                    if (lang == KbLanguage.EN) RegularEnglishNames.canonical else emptyMap())
                 Diag.log(this, "DICT", "loaded lang=" + lang.name +
                     " words=" + list.size + " prebuilt=" +
                     (prebuilt != null) + " supplemental=" + list.supplementalSize + " ms=" +
@@ -1963,7 +1964,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         if (composingText.isEmpty()) return
         val w = composingText; composingText = ""
         val beforeForContext = if (reason == "enter") textBefore(160) else ""
-        if (currentInputConnection?.commitText(w, 1) == true && reason == "enter")
+        if (currentInputConnection?.finishComposingText() == true && reason == "enter")
             observeTypedWord(w, beforeForContext = beforeForContext)
         Diag.log(this, "COMPOSE",
             "finish reason=$reason len=${w.length} shift=${shift.mode}")
@@ -2015,27 +2016,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val old = before.takeLast(capitalized.length)
         if (currentInputConnection !== ic || textBefore(160) != before ||
             !ic.getSelectedText(0).isNullOrEmpty()) return false
-        ic.beginBatchEdit()
-        try {
-            if (composingText == old) {
-                if (!ic.commitText(capitalized + boundary, 1)) return false
-                composingText = ""
-            } else {
-                // Non-composing editors (and U+2019 contractions): commit
-                // only this verified suffix, not the surrounding sentence.
-                if (composingText.isNotEmpty()) {
-                    if (!ic.finishComposingText()) return false
-                    composingText = ""
-                }
-                if (!ic.deleteSurroundingText(old.length, 0)) return false
-                if (!ic.commitText(capitalized + boundary, 1)) {
-                    ic.commitText(old, 1)
-                    return false
-                }
-            }
-            observeTypedWord(capitalized, beforeForContext = before)
-            return true
-        } finally { ic.endBatchEdit() }
+        if (!replaceEditorSuffix(ic, old, capitalized + boundary)) return false
+        observeTypedWord(capitalized, beforeForContext = before)
+        return true
     }
 
     private fun typeChar(out: String): Boolean {
@@ -2058,13 +2041,23 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 Diag.log(this, "COMPOSE", "committed word continuation")
                 return ok
             }
+            val prior = composingText
             composingText += out
             if (!ic.setComposingText(composingText, 1)) {
-                // Editor rejects composing: visible commit fallback.
-                val w = composingText; composingText = ""
-                val ok = ic.commitText(w, 1)
+                val w = composingText
+                composingText = ""
+                // Some editors reject the composing request with the prefix
+                // already committed. Never append the whole typed word again.
+                if (!ic.finishComposingText()) return false
+                val before = textBefore(maxOf(160,w.length+1))
+                val visible = currentWord(before)
+                val ok = when {
+                    visible == w -> true
+                    visible == prior -> ic.commitText(out,1)
+                    else -> false
+                }
                 Diag.log(this, "COMPOSE",
-                    "editor rejected composing, commit fallback len=${w.length}")
+                    "editor rejected composing, literal fallback len=${w.length}")
                 return ok
             }
             return true
@@ -2079,8 +2072,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             }
             val w = composingText
             val beforeForContext = if (w.isNotEmpty()) textBefore(160) else ""
+            if (w.isNotEmpty() && !ic.finishComposingText()) return false
             composingText = ""
-            val committed = ic.commitText(w + out, 1)
+            val committed = ic.commitText(out, 1)
             if (committed && w.isNotEmpty() &&
                 out.any { !it.isLetterOrDigit() && it != '\'' && it != '’' })
                 observeTypedWord(w, beforeForContext = beforeForContext)
@@ -2370,9 +2364,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         acceptPendingSwipe()
         feedback()
         lastAutoFix = null; view?.revertWord = null
-        val isFace = text in EmojiData.asciiFaces
+        val isFace = EmojiData.isAsciiFace(text)
         finishComposing("emoji")
-        commit(if (isFace) emoticonInsert(text) else text)
+        val ic = currentInputConnection ?: return
+        if (!ic.commitText(if (isFace) emoticonInsert(text) else text, 1)) return
         recentEmojis = pushRecentEmoji(recentEmojis, text)
         Prefs.get(this).edit()
             .putString(Prefs.RECENT_EMOJI, recentEmojis.joinToString("\u0001"))
@@ -2380,7 +2375,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         view?.recentEmojis = recentEmojis
         if (isFace && emoticonSwitchBack(
                 Prefs.emoticonSwitchBack(Prefs.get(this)))) {
+            pendingPage = Page.ALPHA
             view?.page = Page.ALPHA
+            emojiHide = null
         }
         afterEdit()
     }
@@ -2388,6 +2385,24 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     override fun onSuggestion(word: String): Unit = timedAction("onSuggestion") {
         if (deferGlideAction { onSuggestion(word) }) return@timedAction
         onSuggestionInner(word)
+    }
+
+    /** End the composing region in-place, then replace an exact editor suffix.
+     * Some apps accept setComposingText but subsequently drop the composing span. */
+    private fun replaceEditorSuffix(ic: InputConnection, original: String, out: String): Boolean {
+        val editor = currentEditorKey
+        val window = maxOf(160, original.length + 1)
+        fun ready() = currentInputConnection === ic && editor == currentEditorKey &&
+            !passwordField && !credentialField && view?.hasSelection != true &&
+            ic.getSelectedText(0).isNullOrEmpty()
+        ic.beginBatchEdit()
+        return try {
+            replaceVerifiedSuffix(original, out,
+                { ic.getTextBeforeCursor(window, 0)?.toString() }, { ready() },
+                { val ok = ic.finishComposingText(); if (ok) composingText = ""; ok },
+                { count -> ic.deleteSurroundingText(count, 0) },
+                { text -> ic.commitText(text, 1) })
+        } finally { ic.endBatchEdit() }
     }
 
     private fun onSuggestionInner(word: String) {
@@ -2428,8 +2443,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         if (swipeWord != null && (swipeTrail == 1 ||
                 (textBefore(swipeWord.length).endsWith(swipeWord) &&
                     textAfter(1).startsWith(" ")))) {
-            ic.deleteSurroundingText(swipeWord.length + swipeTrail, 0)
-            ic.commitText(word + autoSpaceAfterWord(textAfter()), 1)
+            if (!replaceEditorSuffix(ic, swipeWord + if (swipeTrail == 1) " " else "",
+                    word + autoSpaceAfterWord(textAfter()))) { afterEdit(); return }
             lastSwipeAlternatives = (listOf(swipeWord) +
                 lastSwipeAlternatives).filter { it != word }
             lastSwipeWord = word
@@ -2441,16 +2456,11 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         deferredSwipeLearning.discard()
         lastSwipeWord = null; lastSwipeAlternatives = emptyList()
-        // Tapping a suggestion replaces the composing word
-        // (commitText replaces composing region), adds space.
-        if (composingText.isNotEmpty()) {
-            composingText = ""
-            ic.commitText("$word ", 1)
-        } else {
-            val cur = currentWord(textBefore(160))
-            if (cur.isNotEmpty()) ic.deleteSurroundingText(cur.length, 0)
-            ic.commitText("$word ", 1)
-        }
+        // Replace the visible token, even if the app silently dropped composing.
+        val cur = currentWord(textBefore(160))
+        val inserted = if (cur.isNotEmpty()) replaceEditorSuffix(ic, cur, "$word ")
+            else ic.commitText("$word ", 1)
+        if (!inserted) { afterEdit(); return }
         observeTypedWord(word, deliberate = true)
         shift.consumeLetter(); autoShift = false
         lastAutoFix = null; view?.revertWord = null
@@ -2488,8 +2498,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 rejectedCorrectionRetry.record(currentEditorKey,fix.first,
                     lastKnownSelStart-fix.second.length-1)
             } else rejectedCorrectionRetry.clear()
-            ic.deleteSurroundingText(fix.second.length + 1, 0)
-            ic.commitText(fix.first + " ", 1)
+            if (!replaceEditorSuffix(ic, fix.second + " ", fix.first + " "))
+                rejectedCorrectionRetry.clear()
         } else rejectedCorrectionRetry.clear()
         lastAutoFix = null
         view?.revertWord = null
@@ -2503,18 +2513,12 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val ic = currentInputConnection ?: return
         guardStaleComposing("choose emoji suggestion")
         val phrase = emojiMatch?.takeIf { it.emoji == emoji && it.replaceText.any(Char::isWhitespace) }?.replaceText
-        if (phrase != null) {
-            finishComposing("emoji phrase")
-            // Recheck live suffix after finishing composing; never delete a stale phrase.
-            if (textBefore(phrase.length) != phrase) return
-            ic.deleteSurroundingText(phrase.length, 0)
-            ic.commitText("$emoji ", 1)
-        } else if (composingText.isNotEmpty()) {
-            composingText = ""; ic.commitText("$emoji ", 1)
-        } else {
-            val cur = currentWord(textBefore(160))
-            if (cur.isNotEmpty()) ic.deleteSurroundingText(cur.length, 0)
-            ic.commitText("$emoji ", 1)
+        val original = phrase ?: currentWord(textBefore(160))
+        val inserted = if (original.isNotEmpty()) replaceEditorSuffix(ic, original, "$emoji ")
+            else ic.commitText("$emoji ", 1)
+        if (!inserted) { afterEdit(); return }
+        if (EmojiData.isAsciiFace(emoji) && Prefs.emoticonSwitchBack(Prefs.get(this))) {
+            pendingPage = Page.ALPHA; view?.page = pendingPage; emojiHide = null
         }
         recentEmojis = pushRecentEmoji(recentEmojis, emoji)
         Prefs.get(this).edit()
@@ -2713,17 +2717,12 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val trail=autoSpaceAfterWord(snapshot.after.orEmpty())
         // Replace an explicit selection directly; otherwise follow the same partial
         // word replacement policy. No speculative second commit after a failure.
-        val committed=if(composingText.isNotEmpty()) {
-            if(ic.commitText(best+trail,1)) { composingText=""; true } else false
-        } else if(!snapshot.selected.isNullOrEmpty()) {
+        val committed=if(!snapshot.selected.isNullOrEmpty()) {
             ic.commitText(best+trail,1)
         } else {
             val cur=currentWord(snapshot.before.orEmpty())
-            ic.beginBatchEdit()
-            try {
-                if(cur.isNotEmpty() && !ic.deleteSurroundingText(cur.length,0)) false
-                else ic.commitText(best+trail,1)
-            } finally { ic.endBatchEdit() }
+            if(cur.isNotEmpty()) replaceEditorSuffix(ic,cur,best+trail)
+            else ic.commitText(best+trail,1)
         }
         if(!committed) { updateSuggestions(); return }
         feedback()
@@ -3026,8 +3025,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             KeyboardView.TB_PASTE -> pasteCurrent()
             KeyboardView.TB_VOICE -> startVoice()
             KeyboardView.TB_EDIT -> view?.page = Page.EDIT
-            KeyboardView.TB_EMOJI -> view?.page =
-                if (view?.page == Page.EMOJI) Page.ALPHA else Page.EMOJI
+            KeyboardView.TB_EMOJI -> {
+                pendingPage = if ((view?.page ?: pendingPage) == Page.EMOJI) Page.ALPHA else Page.EMOJI
+                view?.page = pendingPage
+            }
             KeyboardView.TB_COPY -> currentInputConnection
                 ?.performContextMenuAction(android.R.id.copy)
             KeyboardView.TB_CUT -> {
@@ -4096,8 +4097,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                     (view?.page ?: pendingPage).name, code))
                 view?.page = next; pendingPage = next
             }
-            Layouts.EMOJI -> view?.page =
-                if (view?.page == Page.EMOJI) Page.ALPHA else Page.EMOJI
+            Layouts.EMOJI -> {
+                pendingPage = if ((view?.page ?: pendingPage) == Page.EMOJI) Page.ALPHA else Page.EMOJI
+                view?.page = pendingPage
+            }
             Layouts.ENG -> {
                 // A tap only cycles languages inside Reborn, never switches IME.
                 // Long press still opens the language settings. The explicit
@@ -4334,22 +4337,25 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun finishSpace(ic: InputConnection, word: String, suppressRetry: Boolean, fix: String?) {
         if (fix != null) {
-            if (composingText.isNotEmpty()) composingText = ""
-            else ic.deleteSurroundingText(word.length, 0)
-            ic.commitText("$fix ", 1)
-            lastAutoFix = word to fix
-            view?.revertWord = word
-            view?.suggestions = emptyList()
+            if (currentWord(textBefore(160)) == word && replaceEditorSuffix(ic, word, "$fix ")) {
+                lastAutoFix = word to fix
+                view?.revertWord = word
+                view?.suggestions = emptyList()
                 updateAutoCap()
-            return
+                return
+            }
+            // If the editor changed/rejected replacement, only the original
+            // verified token may receive the pending space. Never append fix.
+            if (currentInputConnection !== ic || currentWord(textBefore(160)) != word) {
+                afterEdit(); return
+            }
         }
         if (word.isNotEmpty() && !suppressRetry) observeTypedWord(word)
         if (composingText.isNotEmpty()) {
-            val w = composingText; composingText = ""
-            ic.commitText("$w ", 1)
-            Diag.log(this, "COMPOSE",
-                "commit space len=${w.length} shift=${shift.mode}")
-        } else ic.commitText(" ", 1)
+            if (!ic.finishComposingText()) { afterEdit(); return }
+            composingText = ""
+        }
+        ic.commitText(" ", 1)
         lastAutoFix = null; view?.revertWord = null
         afterEdit()
     }

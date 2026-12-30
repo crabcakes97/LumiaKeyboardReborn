@@ -30,12 +30,12 @@ build_edition() {
     local ed="$1" pkg label minsdk outfile
     if [ "$ed" = modern ]; then
         pkg="com.cronch.wpkeyboard"; label="Lumia Keyboard Reborn"
-        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.39.apk"
+        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.40.apk"
 
     else
         pkg="com.cronch.wpkeyboard.legacy"
         label="Lumia Keyboard Reborn Legacy"
-        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.39.apk"
+        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.40.apk"
     fi
     echo "== $ed edition ($pkg, minSdk $minsdk) =="
     local B="build/$ed"
@@ -398,7 +398,7 @@ case "${1:-all}" in
     legacy) build_edition legacy ;;
     all) build_edition modern; build_edition legacy
          if [ "${LUMIA_UNSIGNED_ONLY:-0}" != 1 ]; then
-             cp -f LumiaKeyboardReborn-Modern-1.1.39.apk LumiaKeyboardReborn-1.1.39.apk
+             cp -f LumiaKeyboardReborn-Modern-1.1.40.apk LumiaKeyboardReborn-1.1.40.apk
          fi ;;
     *) echo "usage: $0 [modern|legacy|all]"; exit 1 ;;
 esac
