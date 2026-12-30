@@ -273,12 +273,13 @@ enum class SoundPack(val id: String, val displayName: String) {
 }
 
 /** Automatic is a preference policy, not an audio pack. A previously
- * stored concrete ID always wins, including None. Do not claim the
- * unverified era sounds match stock; their default remains Soft.
+ * stored concrete ID always wins, including None. New/unset preferences
+ * use Warm; explicit Era automatic still selects the reference family.
  */
 const val ERA_AUTO_SOUND_ID = "era_auto"
 fun eraSoundPack(mode: KbUiMode, savedPackId: String?): SoundPack =
-    if (savedPackId == null || savedPackId == ERA_AUTO_SOUND_ID) {
+    if (savedPackId == null) SoundPack.WP78_WARM
+    else if (savedPackId == ERA_AUTO_SOUND_ID) {
         when (mode) {
             // Verified stock 7.8 / 8.0 / 8.1 / Update 2 references have
             // byte-identical named key taps. 1511 changes the PCM rate
@@ -290,11 +291,11 @@ fun eraSoundPack(mode: KbUiMode, savedPackId: String?): SoundPack =
     } else SoundPack.fromId(savedPackId)
 
 fun soundPackPreferenceLabels(): List<String> =
-    listOf("Era automatic (default)") + SoundPack.values().map { it.displayName }
+    listOf("Era automatic") + SoundPack.values().map { it.displayName }
 
 fun soundPackPreferenceIndex(savedPackId: String?): Int =
-    if (savedPackId == null || savedPackId == ERA_AUTO_SOUND_ID) 0
-    else 1 + SoundPack.fromId(savedPackId).ordinal
+    if (savedPackId == ERA_AUTO_SOUND_ID) 0
+    else 1 + (if (savedPackId == null) SoundPack.WP78_WARM else SoundPack.fromId(savedPackId)).ordinal
 
 fun soundPackPreferenceId(index: Int): String =
     if (index <= 0) ERA_AUTO_SOUND_ID
@@ -6881,6 +6882,19 @@ fun quickSymbolEligible(code: String?): Boolean =
 fun spaceMoveOffsetDp(startBottom: Int, downRawY: Float, rawY: Float, density: Float): Int =
     if (!density.isFinite() || density <= 0f || !rawY.isFinite() || !downRawY.isFinite()) Adjust.clampBottom(startBottom)
     else Adjust.clampBottom(startBottom - ((rawY-downRawY)/density).toInt())
+
+/** Floating position is separate from the normal 0–48dp keyboard padding.
+ * Coordinates are screen-relative while the IME window itself moves. */
+fun w10FloatingMaxDp(usableScreenDp: Int, keyboardDp: Int): Int =
+    (usableScreenDp.toLong() - keyboardDp.coerceAtLeast(0) - 24L).coerceIn(0L, 4096L).toInt()
+
+fun w10FloatingOffsetDp(startDp: Int, downRawY: Float, rawY: Float, density: Float, maxDp: Int): Int {
+    val limit = maxDp.coerceIn(0, 4096)
+    if (!density.isFinite() || density <= 0f || !rawY.isFinite() || !downRawY.isFinite())
+        return startDp.coerceIn(0, limit)
+    val delta = (rawY.toDouble() - downRawY.toDouble()) / density.toDouble()
+    return (startDp.toDouble() - delta).coerceIn(0.0, limit.toDouble()).toInt()
+}
 
 /** AUTO prefers verified offline Android speech; otherwise resolve local Whisper. */
 fun preferOnDeviceAndroidVoice(pref: VoiceEnginePref, available: Boolean): Boolean =

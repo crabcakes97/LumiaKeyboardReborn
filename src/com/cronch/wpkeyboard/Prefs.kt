@@ -61,6 +61,7 @@ object Prefs {
     const val ADJ_GAP_EXACT = "adj_gap_exact"
     const val ADJ_LABEL = "adj_label_pct"
     const val ADJ_BOTTOM = "adj_bottom_dp"
+    const val W10_FLOAT_LIFT = "w10_float_lift_dp"
     const val ADJ_STRIP = "adj_strip_dp"
     const val ADJ_TOOLBAR = "adj_show_toolbar"
     const val ADJ_POPUP_ON = "adj_popup_on"
@@ -336,7 +337,7 @@ object Prefs {
     fun style(p: SharedPreferences): KbStyle =
         KbStyle.fromId(p.getString(STYLE, KbStyle.WP.id))
 
-    private val profileKeys = setOf(ADJ_HEIGHT, ADJ_GAP, ADJ_GAP_EXACT, ADJ_LABEL, ADJ_BOTTOM, ADJ_STRIP, ADJ_TOOLBAR, ADJ_POPUP_ON, ADJ_POPUP, ADJ_BORDERS, ADJ_NUB_SIZE, ADJ_NUB_ALPHA, ADJ_SPACE_WIDE, ADJ_CURSOR_SPEED, KEY_OVERRIDES, ROW_HEIGHTS, KEY_HEIGHT, NUMBER_ROW, CURSOR_NUB, NUB_SIDE, ARCHAEOLOGY_COMMA, ONE_HAND, SPACEBAR_MODE)
+    private val profileKeys = setOf(ADJ_HEIGHT, ADJ_GAP, ADJ_GAP_EXACT, ADJ_LABEL, ADJ_BOTTOM, W10_FLOAT_LIFT, ADJ_STRIP, ADJ_TOOLBAR, ADJ_POPUP_ON, ADJ_POPUP, ADJ_BORDERS, ADJ_NUB_SIZE, ADJ_NUB_ALPHA, ADJ_SPACE_WIDE, ADJ_CURSOR_SPEED, KEY_OVERRIDES, ROW_HEIGHTS, KEY_HEIGHT, NUMBER_ROW, CURSOR_NUB, NUB_SIDE, ARCHAEOLOGY_COMMA, ONE_HAND, SPACEBAR_MODE)
     const val CUSTOM_LETTERS = "custom_letters"
     const val CUSTOM_LAYOUT_CATALOG = "custom_layout_catalog"
     const val W10_REFERENCE_SIZE = "w10_reference_size"
@@ -446,6 +447,7 @@ object Prefs {
         Adjust.clampLabel(p.getInt(layoutReadKey(p, ADJ_LABEL), Adjust.LABEL_DEF))
     fun adjBottom(p: SharedPreferences) =
         Adjust.clampBottom(p.getInt(layoutReadKey(p, ADJ_BOTTOM), Adjust.BOTTOM_DEF))
+    fun w10FloatLift(p: SharedPreferences) = p.getInt(layoutWriteKey(p, W10_FLOAT_LIFT), 0).coerceIn(0, 4096)
     fun adjStrip(p: SharedPreferences) =
         Adjust.clampStrip(p.getInt(layoutReadKey(p, ADJ_STRIP), Adjust.STRIP_DEF))
     fun adjToolbar(p: SharedPreferences) = p.getBoolean(layoutReadKey(p, ADJ_TOOLBAR), true)
@@ -649,6 +651,7 @@ object Prefs {
             .putBoolean(layoutWriteKey(p, CURSOR_NUB), true)
             .putInt(layoutWriteKey(p, ADJ_HEIGHT), Adjust.HEIGHT_DEF).putInt(layoutWriteKey(p, ADJ_GAP), Adjust.GAP_DEF).putBoolean(layoutWriteKey(p, ADJ_GAP_EXACT), false)
             .putInt(layoutWriteKey(p, ADJ_LABEL), Adjust.LABEL_DEF).putInt(layoutWriteKey(p, ADJ_BOTTOM), Adjust.BOTTOM_DEF)
+            .putInt(layoutWriteKey(p, W10_FLOAT_LIFT), 0)
             .putInt(layoutWriteKey(p, ADJ_STRIP), Adjust.STRIP_DEF).putBoolean(layoutWriteKey(p, ADJ_TOOLBAR), true)
             .putBoolean(layoutWriteKey(p, ADJ_POPUP_ON), true).putInt(layoutWriteKey(p, ADJ_POPUP), Adjust.POPUP_DEF)
             .putBoolean(layoutWriteKey(p, ADJ_BORDERS), false).putInt(layoutWriteKey(p, ADJ_NUB_SIZE), Adjust.NUB_DEF)

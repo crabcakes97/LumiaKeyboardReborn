@@ -50,6 +50,56 @@ import java.security.MessageDigest
 class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private var view: KeyboardView? = null
+    private var floatingRoot: FrameLayout? = null
+    private var floatingRequestedDp = 0
+
+    private fun supportsW10Float(v: KeyboardView): Boolean =
+        isW10Mobile(v.uiMode) && v.style == KbStyle.WP
+
+    /** The root grows a transparent spacer, but the keyboard child stays
+     * at its natural height and moves as one unit. Never resize individual keys. */
+    private fun applyFloatingPlacement(requested: Int, persist: Boolean = false): Int {
+        val v = view ?: return 0
+        val root = floatingRoot ?: return 0
+        val density = resources.displayMetrics.density.coerceAtLeast(0.1f)
+        val supported = supportsW10Float(v)
+        val usableDp = resources.configuration.screenHeightDp.takeIf { it > 0 }
+            ?: (resources.displayMetrics.heightPixels / density).toInt()
+        val maximum = if (supported && v.measuredHeight > 0)
+            w10FloatingMaxDp(usableDp, kotlin.math.ceil(v.measuredHeight / density).toInt()) else 0
+        floatingRequestedDp = if (supported) requested.coerceIn(0, 4096) else 0
+        val lift = floatingRequestedDp.coerceIn(0, maximum)
+        val px = (lift * density).toInt()
+        if (root.paddingBottom != px) root.setPadding(0, 0, 0, px)
+        v.floatingPlacementAvailable = supported
+        v.floatingLiftDp = lift
+        if (persist && supported) {
+            val p = Prefs.get(this)
+            floatingRequestedDp = lift
+            p.edit().putInt(Prefs.layoutWriteKey(p, Prefs.W10_FLOAT_LIFT), lift).apply()
+        }
+        return lift
+    }
+
+    override fun onComputeInsets(outInsets: InputMethodService.Insets) {
+        super.onComputeInsets(outInsets)
+        val v = view ?: return
+        val root = floatingRoot ?: return
+        if (!supportsW10Float(v) || root.paddingBottom <= 0 || v.height <= 0) return
+        // Do not reserve the transparent spacer (or the floating board)
+        // in the target application's layout. Only the board takes touches.
+        val location = IntArray(2)
+        v.getLocationInWindow(location)
+        val contentBottom = location[1] + v.height + root.paddingBottom
+        outInsets.contentTopInsets = contentBottom
+        outInsets.visibleTopInsets = contentBottom
+        outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION
+        outInsets.touchableRegion.set(location[0], location[1],
+            location[0] + v.width, location[1] + v.height)
+    }
+
+    override fun onW10FloatingMove(liftDp: Int, persist: Boolean): Int =
+        applyFloatingPlacement(liftDp, persist)
     private val shift = ShiftState()
     private var autoShift = false
     // Composing word (1.1.8): tracked here and sent with
@@ -373,6 +423,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     override fun onCreateInputView(): View {
         cancelNumberReturn()
+        floatingRoot = null
         val v = KeyboardView(this)
         v.listener = this
         view = v
@@ -392,12 +443,21 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         inlineScroll = scroll
         val root = FrameLayout(this)
+        floatingRoot = root
+        root.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        window?.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
         root.addView(v, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.WRAP_CONTENT))
         val density = resources.displayMetrics.density
         root.addView(scroll, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, (52 * density).toInt()))
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (root === floatingRoot && v === view && !v.floatingMoveInProgress)
+                applyFloatingPlacement(floatingRequestedDp)
+        }
+        floatingRequestedDp = if (supportsW10Float(v)) Prefs.w10FloatLift(Prefs.get(this)) else 0
+        applyFloatingPlacement(floatingRequestedDp)
         return root
     }
 
@@ -610,6 +670,8 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             v.spaceLangLabel = if (Prefs.enabledLanguages(p).size > 1 ||
                 activeLang != KbLanguage.EN) activeLang.displayName else null
             v.applyAdjustments(p)
+            if (!v.floatingMoveInProgress && floatingRoot != null)
+                applyFloatingPlacement(if (supportsW10Float(v)) Prefs.w10FloatLift(p) else 0)
         }
     }
 
@@ -747,6 +809,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        view?.cancelSpacePlacement()
         cancelNumberReturn()
         clearGlideActions()
         invalidatePrediction()
@@ -775,6 +838,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onWindowHidden() {
+        view?.cancelSpacePlacement()
         cancelNumberReturn()
         clearGlideActions()
         invalidatePrediction()
@@ -908,6 +972,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
+        view?.cancelSpacePlacement()
         Diag.log(this, "config change orientation=${newConfig.orientation}" +
             " densityDpi=${newConfig.densityDpi}" +
             " uiMode=${newConfig.uiMode}" +
