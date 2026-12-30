@@ -64,11 +64,30 @@ fun main() {
     kotlin.check(!Prefs.emoticonSwitchBack(p))
     p.edit().remove(Prefs.UI_MODE).remove(Prefs.STYLE).apply()
     println("PASS: documented 1511 vs later emoticon default, explicit user choice wins")
+    // Independent persisted W10 lift never changes the standard padding or another era.
+    val q = MemoryPreferences().prefs
+    q.edit().putString(Prefs.UI_MODE, KbUiMode.LUMIA.id).apply()
+    q.edit().putInt(Prefs.layoutWriteKey(q, Prefs.W10_FLOAT_LIFT), 350)
+        .putInt(Prefs.layoutWriteKey(q, Prefs.ADJ_BOTTOM), 12).apply()
+    kotlin.check(Prefs.w10FloatLift(q)==350 && Prefs.adjBottom(q)==12)
+    q.edit().putString(Prefs.UI_MODE, KbUiMode.W10M1511.id).apply()
+    kotlin.check(Prefs.w10FloatLift(q)==0)
+    q.edit().putInt(Prefs.layoutWriteKey(q, Prefs.W10_FLOAT_LIFT), 200).apply()
+    Prefs.resetAdjustments(q)
+    kotlin.check(Prefs.w10FloatLift(q)==0)
+    q.edit().putString(Prefs.UI_MODE, KbUiMode.LUMIA.id).apply()
+    kotlin.check(Prefs.w10FloatLift(q)==350)
+    Prefs.resetAdjustments(q)
+    q.edit().remove(Prefs.UI_MODE).apply()
+    println("PASS: W10 float placement is independently saved and reset")
+
 
     // Existing sound preference IDs must continue to win after a mode change.
     p.edit().putString(Prefs.UI_MODE, KbUiMode.WP78.id).apply()
     kotlin.check(!p.contains(Prefs.SOUND_PACK) && Prefs.soundPack(p)==SoundPack.WP78_WARM &&
-        Prefs.soundPackChoiceIndex(p)==0)
+        soundPackPreferenceId(Prefs.soundPackChoiceIndex(p)) == SoundPack.WP78_WARM.id)
+    p.edit().putString(Prefs.UI_MODE, KbUiMode.LUMIA.id).apply()
+    kotlin.check(Prefs.soundPack(p)==SoundPack.WP78_WARM)
     p.edit().putString(Prefs.SOUND_PACK, SoundPack.SOFT.id).apply()
     kotlin.check(Prefs.soundPack(p)==SoundPack.SOFT &&
         soundPackPreferenceId(Prefs.soundPackChoiceIndex(p))==SoundPack.SOFT.id)

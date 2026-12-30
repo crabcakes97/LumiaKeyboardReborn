@@ -63,6 +63,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
         fun onDiag(event: String)
         /** Spacebar Move mode: persist new bottom padding dp. */
         fun onKeyboardMove(bottomDp: Int)
+        /** Move the entire IME; service clamps to current available height. */
+        fun onW10FloatingMove(liftDp: Int, persist: Boolean): Int
         fun onUnicodeRecent(glyph: String)
         fun onClipChip(action: String) // PASTE | DISMISS
         /** Glide finished: path + letter centers + key unit, px. */
@@ -187,6 +189,33 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var spaceMoveStartBottom: Int = 0
     private var spaceDownRawY = 0f
     private var spaceMoveActive = false
+    private var floatingSpaceMove = false
+    var floatingPlacementAvailable = false
+    var floatingLiftDp = 0
+    val floatingMoveInProgress get() = spaceMoveActive && floatingSpaceMove
+    private val canFloatWithSpace get() = floatingPlacementAvailable && w10ReferenceActive &&
+        (spacebarMode == SpacebarMode.MOVE || spacebarMode == SpacebarMode.LANGUAGE)
+    private fun setFloatingLift(dp: Int, persist: Boolean = false) {
+        floatingLiftDp = listener?.onW10FloatingMove(dp, persist) ?: floatingLiftDp
+    }
+    private fun updateSpacePosition(rawY: Float) {
+        if (floatingSpaceMove)
+            setFloatingLift(w10FloatingOffsetDp(spaceMoveStartBottom, spaceDownRawY, rawY, density, 4096))
+        else adjBottomDp = spaceMoveOffsetDp(spaceMoveStartBottom, spaceDownRawY, rawY, density)
+    }
+    fun cancelSpacePlacement() {
+        if (spaceMoveActive) {
+            if (floatingSpaceMove) setFloatingLift(spaceMoveStartBottom)
+            else adjBottomDp = spaceMoveStartBottom
+        }
+        if (spaceMoveActive || spaceCandidate && floatingSpaceMove) {
+            pressed = null
+            handler.removeCallbacks(longPressRunnable)
+            releaseTouch()
+            invalidate()
+        }
+        spaceMoveActive = false; floatingSpaceMove = false; spaceCandidate = false; spaceHeld = false
+    }
     private var spaceHeld = false
     private var spaceLangFired: Boolean = false
     var unicodeEnabled: Boolean = true
@@ -753,7 +782,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         pressed = null; pressedToolbar = null; pressedPanelBtn = null
         alternates = emptyList(); baseAlternateGesture=null; explicitAlternateGeometry=null; languageMenuOptions = emptyList(); stripDownEntry = null; stripLongAction = null
         resetSwipe()
-        spaceCandidate = false; spaceMoveActive = false; spaceHeld = false
+        cancelSpacePlacement()
         stopEdgeRepeat("layout-change")
         handler.removeCallbacks(nubEngageRunnable)
         cursor.reset()
@@ -990,7 +1019,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         KeyboardFontRole.SYSTEM_EMOJI -> Typeface.DEFAULT
     }
     private fun setKeyTypography() {
-        keyLabelPaint.typeface = typographyFace(keyLabelFontRole(uiMode))
+        keyLabelPaint.typeface = typographyFace(keyLabelFontRole(uiMode, style))
         keyLabelPaint.textAlign = Paint.Align.CENTER
     }
 
@@ -1317,6 +1346,14 @@ class KeyboardView(ctx: Context) : View(ctx) {
         }
         drawPopups(canvas, pal)
         if (oneHand != 0) drawOneHandSide(canvas, pal)
+        if (floatingMoveInProgress) {
+            // Accent outline marks the moving board; it disappears on release.
+            strokePaint.color = effectiveAccent()
+            strokePaint.strokeWidth = dp(2f)
+            strokePaint.style = Paint.Style.STROKE
+            canvas.drawRect(contentX + dp(1f), dp(1f),
+                contentX + contentW - dp(1f), height - dp(1f), strokePaint)
+        }
     }
 
     /** WP flat + WP theme = replica mode (Material style/theme opt out). */
@@ -1871,7 +1908,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
             val enterPrimary = def.code == Layouts.ENTER && enterKind != EnterKind.RETURN
             paint.color = when {
                 isPressed -> effectiveAccent()
-                spaceCursorMode && def.code == Layouts.SPACE -> effectiveAccent()
+                (spaceCursorMode || floatingMoveInProgress) && def.code == Layouts.SPACE -> effectiveAccent()
                 shiftActive -> effectiveAccent()
                 enterPrimary -> effectiveAccent()
                 isFunc(def.code) -> pal.func
@@ -1886,7 +1923,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 kr.rect.bottom - kr.rect.height() * 0.04f)
             else kr.rect
             if (gradientKeyFace(gradientAccent, isPressed, shiftActive,
-                    spaceCursorMode && def.code == Layouts.SPACE, enterPrimary)) {
+                    (spaceCursorMode || floatingMoveInProgress) && def.code == Layouts.SPACE, enterPrimary)) {
                 paint.shader = android.graphics.LinearGradient(
                     face.left, face.top, face.right, face.bottom,
                     gradientPair.first, gradientPair.second,
@@ -1913,10 +1950,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 else canvas.drawRect(kr.rect, strokePaint)
             }
             val fg = if (isPressed || shiftActive || enterPrimary ||
-                (spaceCursorMode && def.code == Layouts.SPACE)) Color.WHITE
+                ((spaceCursorMode || floatingMoveInProgress) && def.code == Layouts.SPACE)) Color.WHITE
                 else if (shiftOnce) effectiveAccent() else pal.text
             if (w10ReferenceActive && def.code == Layouts.SYM2) {
-                drawFittedW10Icon(canvas, kr.rect, 24f, 24f) { drawMoreSymbolsIcon(canvas, kr.rect, fg) }
+                drawFittedW10Icon(canvas, kr.rect, 24f, 24f, compactModifier = false) { drawMoreSymbolsIcon(canvas, kr.rect, fg) }
                 continue
             }
             when (def.code) {
@@ -1924,7 +1961,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 Layouts.BACK -> drawFittedW10Icon(canvas, kr.rect, 32f, 24f) { drawBackspaceIcon(canvas, kr.rect, fg) }
                 Layouts.EMOJI -> drawFittedW10Icon(canvas, kr.rect, 28f, 28f, scaleWithSize = false) { drawSmileyIcon(canvas, kr.rect.centerX(),
                     kr.rect.centerY(), dp(12f), fg) }
-                Layouts.ENTER -> drawFittedW10Icon(canvas, kr.rect, 31f, 33f) { drawEnterIcon(canvas, kr.rect, fg) }
+                Layouts.ENTER -> drawFittedW10Icon(canvas, kr.rect, 31f, 33f, compactModifier = enterKind == EnterKind.RETURN) { drawEnterIcon(canvas, kr.rect, fg) }
                 Layouts.BOTTOM_EMOJI_SLOT -> {
                     val r = minOf(dp(12f) * adjLabelPct / 100f *
                         (keyOverrides[def.code]?.labelPct ?: 100) / 100f,
@@ -1933,7 +1970,13 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     when (bottomEmojiKey) {
                         BottomEmojiKey.CLIPBOARD -> drawToolbarIcon(canvas, TB_CLIPBOARD, cx, cy, r, fg)
                         BottomEmojiKey.EDIT -> drawToolbarIcon(canvas, TB_EDIT, cx, cy, r, fg)
-                        BottomEmojiKey.EMOJI -> drawSmileyIcon(canvas, cx, cy, r, fg)
+                        BottomEmojiKey.EMOJI -> {
+                            val scale = Archaeology.w10ModifierIconScale(w10ReferenceActive, false, w10ReferenceSize)
+                            canvas.save()
+                            canvas.scale(scale, scale, cx, cy)
+                            drawSmileyIcon(canvas, cx, cy, r, fg)
+                            canvas.restore()
+                        }
                         else -> {
                             keyLabelPaint.color = fg
                             keyLabelPaint.textSize = minOf(dp(Adjust.scaledLabelDp(
@@ -1951,6 +1994,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         def.code == Layouts.SPACE ->
                             spaceLabelTextDp(displayLabel(def),
                                 kr.rect.width() / density)
+                        w10ReferenceActive && def.code == "," -> 15f
                         def.label.length > 2 -> 15f
                         def.code.length == 1 && def.code[0].isLetterOrDigit() -> earlyLetterDp
                         else -> 19f
@@ -1982,6 +2026,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                         if (w10ReferenceActive) {
                             // In the 2015 Edge captures the tiny two-stroke
                             // cue is near the TOP of the otherwise blank face.
+                            paint.alpha = (Color.alpha(pal.sub) * 0.78f).toInt()
                             val mark = Archaeology.w10SpaceMark(contentW / GRID_UNITS,
                                 kr.rect.width(), kr.rect.height())
                             val cx = kr.rect.centerX(); val cyMark = kr.rect.top + mark.centerY
@@ -1990,6 +2035,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                                 canvas.drawRect(cx - mark.width / 2, yy - mark.stroke / 2,
                                     cx + mark.width / 2, yy + mark.stroke / 2, paint)
                             }
+                            paint.color = pal.sub
                         } else {
                             canvas.drawRect(kr.rect.centerX() - dp(6f),
                                 kr.rect.centerY() - dp(3f), kr.rect.centerX() + dp(6f),
@@ -2008,10 +2054,14 @@ class KeyboardView(ctx: Context) : View(ctx) {
      * the face center. A narrow custom key never overflows neighboring faces. */
     private inline fun drawFittedW10Icon(canvas: Canvas, rect: RectF,
                                          widthDp: Float, heightDp: Float, scaleWithSize: Boolean = true,
+                                         compactModifier: Boolean = true,
                                          draw: () -> Unit) {
         if (!w10ReferenceActive) { draw(); return }
-        // Keep the Emoji icon's normal size unless the face itself requires fitting.
-        val scale = Archaeology.keyIconFit(Archaeology.w10KeyScale(scaleWithSize, w10ReferenceSize),
+        // Only glyphs scale; face rectangles, hit tests and cursor nub remain unchanged.
+        val requestedScale = if (compactModifier)
+            Archaeology.w10ModifierIconScale(true, scaleWithSize, w10ReferenceSize)
+        else Archaeology.w10KeyScale(scaleWithSize, w10ReferenceSize)
+        val scale = Archaeology.keyIconFit(requestedScale,
             rect.width(), rect.height(), dp(widthDp), dp(heightDp), dp(1f))
         if (scale <= 0f) return
         canvas.save()
@@ -3406,7 +3456,13 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 }
             }
             p.def.code == Layouts.SPACE -> {
-                if (spaceDragEnabled && spacebarMode == SpacebarMode.CURSOR)
+                if (spaceDragEnabled && floatingSpaceMove && spaceCandidate) {
+                    // Holding on the space key owns the entire move, on either
+                    // alpha or symbol pages. Movement uses raw screen Y.
+                    spaceHeld = true; spaceMoveActive = true
+                    pressed = null
+                    claimTouch(); buzz(); invalidate()
+                } else if (spaceDragEnabled && spacebarMode == SpacebarMode.CURSOR)
                     engageSpaceCursor(lastTouchX, lastTouchY)
                 else if (spaceDragEnabled) spaceHeld = true
             }
@@ -3492,7 +3548,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     }
 
     /** Return timer never flips the page during a key touch. */
-    fun numberReturnGestureInProgress(): Boolean = pressed != null || nubPotential || spaceCursorMode
+    fun numberReturnGestureInProgress(): Boolean = pressed != null || nubPotential || spaceCursorMode || spaceMoveActive
     private fun nubGrabHit(x: Float, y: Float): Boolean {
         val base = if (isW10Mobile(uiMode)) Archaeology.nubGeometry(contentW / GRID_UNITS, adjNubSizePct).grab
             else dp(Adjust.nubGrabRadiusDp(adjNubSizePct))
@@ -3525,8 +3581,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
             event.actionMasked == MotionEvent.ACTION_POINTER_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_UP)) {
             // A move transaction never leaks into rollover typing. Cancel
             // the position and ignore remaining touch events until a new down.
-            adjBottomDp = spaceMoveStartBottom
-            spaceMoveActive = false; spaceCandidate = false; spaceHeld = false
+            cancelSpacePlacement()
             pressed = null; longPressFired = true
             handler.removeCallbacks(longPressRunnable)
             releaseTouch(); invalidate(); return true
@@ -3619,7 +3674,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 nubDownMsForSpace = System.currentTimeMillis()
                 longPressFired = false
                 w10SymbolMenu = false; languageMenuOptions = emptyList(); quickSymbolCandidate = false
-                spaceMoveActive = false; spaceHeld = false
+                cancelSpacePlacement()
                 alternates = emptyList(); baseAlternateGesture=null; explicitAlternateGeometry=null
                 resetSwipe()
                 spaceCandidate = false
@@ -3797,9 +3852,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     // Nub zone already returned above; spacebar is
                     // not a letter, so cursor routes keep priority.
                     if (p.def.code == Layouts.SPACE && spaceDragEnabled &&
-                        page == Page.ALPHA) {
+                        (page == Page.ALPHA || (canFloatWithSpace && (page == Page.SYM || page == Page.SYM2)))) {
                         spaceCandidate = true
-                        spaceMoveStartBottom = adjBottomDp
+                        floatingSpaceMove = canFloatWithSpace
+                        spaceMoveStartBottom = if (floatingSpaceMove) floatingLiftDp else adjBottomDp
                         spaceDownRawY = event.rawY
                         spaceMoveActive = false; spaceHeld = false
                         spaceLangFired = false
@@ -3844,7 +3900,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     downX = nx; downY = ny
                     lastTouchX = nx; lastTouchY = ny
                     spaceCandidate = pressed?.def?.code == Layouts.SPACE &&
-                        spaceDragEnabled
+                        spaceDragEnabled && !canFloatWithSpace
+                    floatingSpaceMove = false
+                    spaceMoveStartBottom = adjBottomDp
+                    spaceDownRawY = event.rawY + (ny - event.y)
                     if (swipeEnabled &&
                         pressed?.def?.code?.length == 1 &&
                         pressed!!.def.code[0].isLetter()) {
@@ -3989,7 +4048,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     }
                     spaceMoveActive -> {
                         claimTouch()
-                        adjBottomDp = spaceMoveOffsetDp(spaceMoveStartBottom, spaceDownRawY, event.rawY, density)
+                        updateSpacePosition(event.rawY)
                         invalidate()
                     }
                     spaceCandidate && (!longPressFired || spaceHeld) &&
@@ -4011,14 +4070,14 @@ class KeyboardView(ctx: Context) : View(ctx) {
                             (w10ReferenceActive && spacebarMode == SpacebarMode.LANGUAGE)) &&
                             (!w10ReferenceActive || spaceHeld || elapsed >= longPressDelayMs) &&
                             abs(dy) >= dp(10f) && abs(dy) > abs(dx)) {
-                            // WP hold-space vertical move: drag up
-                            // lifts keyboard (bottom padding grows).
+                            // Move is absolute rather than accumulating local
+                            // coordinates as the keyboard changes position.
                             longPressFired = true // no space commit
                             spaceMoveActive = true
                             pressed = null
                             handler.removeCallbacks(longPressRunnable)
                             claimTouch()
-                            adjBottomDp = spaceMoveOffsetDp(spaceMoveStartBottom, spaceDownRawY, event.rawY, density)
+                            updateSpacePosition(event.rawY)
                             invalidate()
                         } else if (spacebarMode == SpacebarMode.CURSOR &&
                             elapsed >= 35L && abs(dx) >= dp(18f) &&
@@ -4313,10 +4372,13 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     }
                 }
                 if (spaceMoveActive) {
-                    if (cancelled) adjBottomDp = spaceMoveStartBottom
-                    else if (adjBottomDp != spaceMoveStartBottom) listener?.onKeyboardMove(adjBottomDp)
+                    if (cancelled) cancelSpacePlacement()
+                    else if (floatingSpaceMove) {
+                        updateSpacePosition(event.rawY)
+                        setFloatingLift(floatingLiftDp, persist = true)
+                    } else if (adjBottomDp != spaceMoveStartBottom) listener?.onKeyboardMove(adjBottomDp)
                 }
-                spaceMoveActive = false; spaceHeld = false
+                spaceMoveActive = false; floatingSpaceMove = false; spaceHeld = false
                 pressed = null; pressedToolbar = null; pressedPanelBtn = null
                 toolbarFiredOnDown = false
                 spaceCandidate = false
@@ -4523,6 +4585,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     }
 
     override fun onDetachedFromWindow() {
+        if (spaceMoveActive) cancelSpacePlacement()
         stopEdgeRepeat("detached")
         voiceAnimRunning = false
         handler.removeCallbacks(voiceAnimRunnable)
