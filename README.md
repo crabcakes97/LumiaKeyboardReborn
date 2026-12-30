@@ -11,7 +11,13 @@ It brings back the clean, flat, fast typing feel people loved, then adds the too
 
 No account. No cloud typing. Neither edition requests INTERNET. Automatic cloud backup is disabled. Your words stay on your phone.
 
-**Latest release — 1.1.36:** [Release notes and checksums](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.36) · [Modern APK (Android 8.0+)](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/download/v1.1.36/LumiaKeyboardReborn-Modern-1.1.36.apk) · [Legacy APK (Android 4.0+)](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/download/v1.1.36/LumiaKeyboardReborn-Legacy-1.1.36.apk)
+**Latest release — 1.1.39:** [Release notes and checksums](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.39) · [Modern APK (Android 8.0+)](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/download/v1.1.39/LumiaKeyboardReborn-Modern-1.1.39.apk) · [Legacy APK (Android 4.0+)](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/download/v1.1.39/LumiaKeyboardReborn-Legacy-1.1.39.apk)
+
+## 1.1.39 — Windows 10 Mobile polish and context quality
+
+Smaller action glyphs with the same touch targets, regular key lettering, wider comma, narrower spacebar, and subtler space marks across Windows 10 Mobile layouts. Hold Space in Move/Language mode to move the keyboard vertically; Warm is the default sound for new preferences. English contextual predictions better recover missing initial letters and respect sentence boundaries. Opt-in autocorrect protects known and learned words and abstains on conflicting evidence. Both editions retain offline assets and the existing signing certificate. Both signed APKs passed build and host checks; real-device validation remains pending. See the [release notes and measured synthetic cases](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.39).
+
+## 1.1.36 — Toolbar and number return timer
 
 This update adds the optional collapsible toolbar with a left/right three-dot menu, correct standalone English “i” capitalization, and an adjustable 0–3 second return-to-ABC timer after number entry. It corrects the standalone heart emoji category, improves cursor nub drag ownership and nearby-key forgiveness, and fixes the screenshot clipboard chip. Existing offline typing, five-million-entry English dictionary, Modern local GIF clipboard/picker and prior interaction features are preserved.
 
