@@ -62,9 +62,9 @@ class CorpusContextModel private constructor(private val data: ByteBuffer,
     /** Longest available context first, then shorter contexts with distinct candidates. */
     fun suggestions(before: String, prefix: String, limit: Int = 5): List<String> {
         if (limit <= 0 || prefix.length > 32) return emptyList()
-        val p = prefix.lowercase(Locale.ROOT)
+        val p = contextCanonical(prefix)
         val prior = if (p.isEmpty()) before
-            else if (before.endsWith(prefix, ignoreCase = true)) before.dropLast(prefix.length)
+            else if (contextCanonical(before).endsWith(p)) before.dropLast(prefix.length)
             else return emptyList()
         val history = corpusContextTail(prior, 5)
         val out = LinkedHashSet<String>()
@@ -135,12 +135,20 @@ private fun trustedContextToken(word: String): Boolean =
     word.length in 1..32 && word.first() in 'a'..'z' && word.last() in 'a'..'z' &&
         word.all { it in 'a'..'z' || it == '\'' }
 
+/** Normalize both straight and typographic apostrophes for matching only. */
+fun contextCanonical(text: String) = text.lowercase(Locale.ROOT).replace('’', '\'')
+
+fun contextHasWordBoundary(prior: String): Boolean {
+    if (prior.lastOrNull()?.isWhitespace() != true) return false
+    // Whitespace after an Enter must not resurrect a previous sentence.
+    return prior.takeLastWhile(Char::isWhitespace).none { it == '\n' || it == '\r' }
+}
+
 /** No crossing names, punctuation, invalid tokens or editor/sentence boundaries. */
 fun corpusContextTail(prior: String, maxWords: Int): List<String> {
-    if (prior.lastOrNull()?.isWhitespace() != true ||
-        prior.lastOrNull() == '\n' || prior.lastOrNull() == '\r') return emptyList()
+    if (!contextHasWordBoundary(prior)) return emptyList()
     val sentence = prior.trimEnd().takeLastWhile { it !in ".!?;,:\n\r" }
-    return sentence.lowercase(Locale.ROOT).replace('’','\'').split(Regex("\\s+"))
+    return contextCanonical(sentence).split(Regex("\\s+"))
         .takeLast(maxWords.coerceIn(1,6)).takeLastWhile(::trustedContextToken)
 }
 
@@ -150,9 +158,10 @@ fun mergeContextSuggestions(learned: List<String>, corpus: List<String>,
                             specificCurated: List<String> = emptyList(),
                             allowed: (String) -> Boolean): List<String> {
     val cap = limit.coerceIn(0,12)
-    fun eligible(word: String) = word.startsWith(prefix, true) && !word.equals(prefix,true) && allowed(word)
+    val canonicalPrefix = contextCanonical(prefix)
+    fun eligible(word: String) = contextCanonical(word).let { it.startsWith(canonicalPrefix) && it != canonicalPrefix } && allowed(word)
     val candidates = (learned + corpus + curated).asSequence().filter(::eligible)
-        .distinctBy { it.lowercase(Locale.ROOT) }.toMutableList()
+        .distinctBy(::contextCanonical).toMutableList()
     // Retain both leading candidates; only a specific phrase may reserve
     // third position. Never evict a deliberate locally learned choice.
     if (cap >= 3 && candidates.size >= 3 &&

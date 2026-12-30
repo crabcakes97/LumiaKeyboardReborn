@@ -420,9 +420,8 @@ object Archaeology {
 /** Bound to the current sentence; no punctuation/newline crossing. */
 private val contextWhitespace = Regex("\\s+")
 private fun contextTail(prior: String, maxWords: Int): List<String> {
-    if (prior.lastOrNull()?.isWhitespace() != true ||
-        prior.lastOrNull() == '\n' || prior.lastOrNull() == '\r') return emptyList()
-    val sentence = prior.trimEnd().takeLastWhile { it !in ".!?;\n\r" }
+    if (!contextHasWordBoundary(prior)) return emptyList()
+    val sentence = prior.trimEnd().takeLastWhile { it !in ".!?;,:\n\r" }
     return sentence.lowercase().replace('’', '\'').split(contextWhitespace).takeLast(maxWords)
         .takeLastWhile { it.isNotEmpty() && it.length <= 24 && it.all { c -> c.isLetter() || c == '\'' } }
 }

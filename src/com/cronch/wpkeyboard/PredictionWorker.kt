@@ -23,9 +23,9 @@ fun computePrediction(input: PredictionInput): PredictionResult {
         val canLearnContext = input.canLearnContext
         val contextWords = if (contextEnabled) mergeContextSuggestions(
             if (canLearnContext) input.localWords else emptyList(),
-            if (input.lang == KbLanguage.EN) input.corpus?.suggestions(before, word, 8).orEmpty() else emptyList(),
+            if (input.lang == KbLanguage.EN) input.corpus?.suggestions(before, word, 12).orEmpty() else emptyList(),
             Archaeology.contextWords(input.contextProfile, input.lang, before, word),
-            word, 5, Archaeology.specificContextWords(
+            word, 8, Archaeology.specificContextWords(
                 input.contextProfile, input.lang, before, word)) { Profanity.predictionAllowed(it, input.allowOffensive, input.allowSlurs) &&
                 MatureLexicon.manualAllowed(it,word,input.allowOffensive) }
         else emptyList()
@@ -51,8 +51,14 @@ fun computePrediction(input: PredictionInput): PredictionResult {
         val rawCorrections = if (mode == AutocorrectMode.OFF || list == null) emptyList()
             else list.corrections(word, learnedSet, 6, allowOffensive,
                 slangOn, techOn, allowSlurs, adjacency)
-        val preceding = if (before.endsWith(word)) before.dropLast(word.length) else ""
-        val correctionContext = if (contextEnabled && rawCorrections.size > 1 && preceding.isNotBlank())
+        val preceding = if (contextCanonical(before).endsWith(contextCanonical(word))) before.dropLast(word.length) else ""
+        val strong = if (contextEnabled && english && mode != AutocorrectMode.OFF && preceding.isNotBlank())
+            input.corpus?.strongContinuations(preceding).orEmpty() else emptyList()
+        val fallback = list?.contextualCorrectionCandidate(word, learnedSet, slangOn, techOn, adjacency,
+            strong, automatic = false)
+        val candidates = if (fallback != null && rawCorrections.none { it.equals(fallback,true) })
+            rawCorrections + fallback else rawCorrections
+        val correctionContext = if (contextEnabled && candidates.size > 1 && preceding.isNotBlank())
             mergeContextSuggestions(
                 if (canLearnContext) input.localPreceding else emptyList(),
                 if (english) input.corpus?.suggestions(preceding, "", 8).orEmpty() else emptyList(),
@@ -61,7 +67,15 @@ fun computePrediction(input: PredictionInput): PredictionResult {
                 Profanity.predictionAllowed(it, allowOffensive, allowSlurs) &&
                     !MatureLexicon.containsToken(it)
             } else emptyList()
-        val corrections = rankContextCorrections(word, rawCorrections, correctionContext, adjacency)
+        val rankedCorrections = rankContextCorrections(word, candidates, correctionContext, adjacency)
+        // A dominant phrase may move an original, familiar one-edit candidate
+        // ahead of a near tie. Keep explicit dictionary exceptions and valid
+        // frequency words out of this path (guarded by WordList).
+        val fallbackNear = fallback != null && (rawCorrections.isEmpty() ||
+            weightedEditDistance(contextCanonical(word), contextCanonical(fallback), adjacency) <=
+            weightedEditDistance(contextCanonical(word), contextCanonical(rawCorrections.first()), adjacency) + .5)
+        val corrections = if (fallbackNear) listOf(fallback!!) +
+            rankedCorrections.filterNot { it.equals(fallback,true) } else rankedCorrections
         val completions = if (list == null) emptyList()
             else list.suggest(word, learnedSet, learnedOrdered, MAX_STRIP_SUGGESTIONS,
                 allowOffensive, slangOn, techOn, allowSlurs,
@@ -99,7 +113,7 @@ fun computePrediction(input: PredictionInput): PredictionResult {
             .filter { n -> cronchText.none { it.equals(n, ignoreCase = true) } }
         // WP: corrected word tapped -> original shown first after it.
         // Manual mode: correction first, original second, swipe for more.
-        if (corrections.isNotEmpty() && list?.contains(word) != true &&
+        if (corrections.isNotEmpty() && (list?.contains(word) != true || fallbackNear) &&
             word !in learnedSet) {
             normal = (listOf(corrections.first(), word) +
                 normal.filter { it != corrections.first() && it != word })
