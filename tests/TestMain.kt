@@ -276,6 +276,19 @@ private fun roundTwoRegression() {
         spaceMoveOffsetDp(10,300f,260f,2f)==30)
     check("space movement clamps impossible values", spaceMoveOffsetDp(0,300f,900f,2f)==Adjust.BOTTOM_MIN &&
         spaceMoveOffsetDp(10,300f,300f,0f)==10)
+    check("W10 floating reaches well beyond normal padding",
+        w10FloatingMaxDp(800, 280) == 496 &&
+        w10FloatingOffsetDp(0, 1400f, 600f, 2f, 496) == 400)
+    check("W10 floating reverses and clamps without accumulating window movement",
+        w10FloatingOffsetDp(100, 1400f, 1000f, 2f, 496) == 300 &&
+        w10FloatingOffsetDp(100, 1400f, 1300f, 2f, 496) == 150 &&
+        w10FloatingOffsetDp(100, 1400f, 1900f, 2f, 496) == 0 &&
+        w10FloatingOffsetDp(100, 1400f, -100f, 2f, 496) == 496)
+    check("W10 floating fits keyboard and protects invalid samples",
+        w10FloatingMaxDp(300, 400) == 0 &&
+        w10FloatingOffsetDp(100, 300f, Float.NaN, 2f, 48) == 48 &&
+        w10FloatingOffsetDp(100, 300f, 200f, 0f, 496) == 100)
+
     check("actual 950 small medium large proportions", Archaeology.w10SizeFraction(0) in .82f.. .84f &&
         Archaeology.w10SizeFraction(1) in .90f.. .92f && Archaeology.w10SizeFraction(2)==1f)
     val (w,x)=Archaeology.w10GridGeometry(677f,0f,0)
@@ -520,15 +533,15 @@ private fun sound29Regression() {
         KbUiMode.WP81, KbUiMode.WP81U2, KbUiMode.W10M1511)
     check("era auto shares original warm variant for verified tap family only",
         KbUiMode.values().all { mode ->
-            eraSoundPack(mode, null) ==
+            eraSoundPack(mode, ERA_AUTO_SOUND_ID) ==
                 if (mode in verifiedTapProfiles) SoundPack.WP78_WARM else SoundPack.SOFT
-        } && KbUiMode.values().all { eraSoundPack(it, ERA_AUTO_SOUND_ID) == eraSoundPack(it, null) })
+        } && KbUiMode.values().all { eraSoundPack(it, null) == SoundPack.WP78_WARM })
     check("era auto never replaces explicitly chosen concrete pack",
         KbUiMode.values().all { mode ->
             SoundPack.values().all { pack -> eraSoundPack(mode, pack.id) == pack }
         } && eraSoundPack(KbUiMode.WP78, "legacy_invalid") == SoundPack.SOFT)
     check("sound policy settings index and ID roundtrip including Auto and None",
-        soundPackPreferenceIndex(null) == 0 &&
+        soundPackPreferenceId(soundPackPreferenceIndex(null)) == SoundPack.WP78_WARM.id &&
         soundPackPreferenceIndex(ERA_AUTO_SOUND_ID) == 0 &&
         soundPackPreferenceId(0) == ERA_AUTO_SOUND_ID &&
         soundPackPreferenceLabels().size == SoundPack.values().size + 1 &&
