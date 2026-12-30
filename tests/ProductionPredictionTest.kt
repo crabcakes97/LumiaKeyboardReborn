@@ -31,6 +31,24 @@ fun main() {
     check(tied.confidentCorrection("dat", adjacent=adjacent, strongContext=listOf("bat")) == "bat")
     check(tied.confidentCorrection("dat", adjacent=adjacent, strongContext=listOf("hat")) == null)
     check(tied.confidentCorrection("dat", adjacent=adjacent, strongContext=listOf("cat","bat")) == null)
+    // The first-character index omitted this familiar word. Strong context
+    // can recover it only with one edit and never rewrite a known literal.
+    val dropped = WordList(listOf("hello","world","yellow","fellow","allow"))
+    check(dropped.confidentCorrection("ello", strongContext=listOf("hello"))=="hello")
+    check(dropped.confidentCorrection("ello", learned=setOf("ello"), strongContext=listOf("hello"))==null)
+    check(dropped.confidentCorrection("ello", strongContext=listOf("world"))==null)
+    check(dropped.confidentCorrection("HELLO", strongContext=listOf("fellow"))==null)
+    check(dropped.confidentCorrection("hello", strongContext=listOf("fellow"))==null)
+    val conflicting = WordList(listOf("think", "hunk", "honk", "mink"))
+    check(conflicting.confidentCorrection("hink",strongContext=listOf("think"))==null)
+
+    check(dropped.contextualCorrectionCandidate("ello",emptySet(),true,true,KeyboardAdjacency::adjacent,
+        listOf("hello"),false)=="hello")
+    check(corpusContextTail("a big\n ",5).isEmpty())
+    check(!contextHasWordBoundary("first line\r  "))
+    val apostropheModel = CorpusContextModel.fromBuffer(ByteBuffer.wrap("you should\tdon't:50 do:5\n".toByteArray(Charsets.US_ASCII)))
+    check(apostropheModel.suggestions("you should don’","don’")==listOf("don't"))
+    check(mergeContextSuggestions(emptyList(),listOf("don't"),emptyList(),"don’",4){true}==listOf("don't"))
     val bytes = ("a\tcat:99 bat:1\n" +
         "a big\tcat:90 bat:15\n" +
         "a tiny\tbat:30 cat:20\n" +
