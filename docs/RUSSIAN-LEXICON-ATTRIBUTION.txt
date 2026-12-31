@@ -1,0 +1,5 @@
+Russian frequency wordlist (2018) from FrequencyWords by hermitdave and contributors.
+Source: https://github.com/hermitdave/FrequencyWords/blob/525f9b560de45753a5ea01069454e72e9aa541c6/content/2018/ru/ru_full.txt
+Upstream data: OpenSubtitles2018 via OPUS.
+License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0). https://creativecommons.org/licenses/by-sa/4.0/
+This adapted list removes counts, non-Cyrillic/nonword entries and duplicates and retains the first 100000 words by source order (50000 in Legacy). The adapted wordlist is provided under the same CC BY-SA 4.0 license.
