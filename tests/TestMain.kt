@@ -1595,9 +1595,9 @@ fun main(args: Array<String>) {
         KbLanguage.fromCode("fr") == KbLanguage.FR)
 
     // ---- voice logic
-    check("voice model bundled base multilingual",
-        VoiceModels.base.bundled && VoiceModels.base.fileName == "ggml-base-q5_1.bin" &&
-        VoiceModels.base.sizeBytes == 59_707_625L)
+    check("voice model bundled Small multilingual",
+        VoiceModels.small.bundled && VoiceModels.small.fileName == "ggml-small-q5_1.bin" &&
+        VoiceModels.small.sizeBytes == 190_085_487L)
     check("voice format bytes", formatBytes(59_707_625L) == "60 MB" &&
         formatBytes(32_152_673L) == "32 MB")
     check("voice engine selection",
@@ -3014,7 +3014,7 @@ fun main(args: Array<String>) {
         formatSpokenNumbers("twenty one pilots at seven") ==
             "21 pilots at 7")
     check("live partial schedule",
-        livePartialDue(16_000, 0, 1000) &&
+        livePartialDue(48_000, 0, 4000) &&
         !livePartialDue(8_000, 0, 1000) &&
         !livePartialDue(20_000, 19_000, 1000) &&
         !livePartialDue(32_000, 0, 100))
@@ -3024,14 +3024,14 @@ fun main(args: Array<String>) {
         "racial_slur_predictions" !in featureToggleDefaults &&
         "allow_offensive" !in featureToggleDefaults &&
         featureToggleDefaults["tts_readback"] == false &&
-        featureToggleDefaults["live_transcription"] == true &&
+        featureToggleDefaults["live_transcription"] == false &&
         featureToggleDefaults["unicode_panel"] == true)
     check("composing region math",
         composingRegion(5, 12) == (7 to 12) &&
         composingRegion(0, 12) == null &&
         composingRegion(5, 3) == null)
-    check("voice models bundled small base tiny",
-        VoiceModels.all.size == 3 &&
+    check("only Small is bundled",
+        VoiceModels.all.size == 1 &&
         VoiceModels.all.all { it.bundled } &&
         VoiceModels.byId(null) == VoiceModels.small &&
         VoiceModels.small.sizeBytes == 190_085_487L)
@@ -3203,8 +3203,9 @@ fun main(args: Array<String>) {
     // ---- 1.1.8 voice default migration
     check("voice base migrates to small",
         voiceModelMigration("base", false) == "small")
-    check("voice migration once only",
-        voiceModelMigration("base", true) == null)
+    check("retired choices migrate even after previous migration",
+        voiceModelMigration("base", true) == "small" && voiceModelMigration("tiny", true) == "small" &&
+        VoiceModels.byId("tiny") == VoiceModels.small && VoiceModels.byId("base") == VoiceModels.small)
     check("voice small stays", voiceModelMigration("small", false) == null)
     // ---- 1.1.9 Unfiltered dictionary migration
     check("unfiltered fresh install off",

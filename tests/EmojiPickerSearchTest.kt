@@ -1,0 +1,41 @@
+package com.cronch.wpkeyboard
+
+fun main() {
+    var checks = 0
+    fun expect(ok: Boolean, message: String) { check(ok) { message }; checks++ }
+    val chicken = EmojiPickerSearch.search("CHICKEN")
+    expect("🐔" in chicken, "case-insensitive CLDR name")
+    expect("🐔" in EmojiPickerSearch.search("chick"), "prefix")
+    expect("❤️" in EmojiPickerSearch.search("red heart"), "multiword name")
+    expect(EmojiPickerSearch.search("heart").size > 6, "shared keywords, not unique alias only")
+    expect("😂" in EmojiPickerSearch.search("laugh"), "CLDR shared keyword")
+    expect("👍" in EmojiPickerSearch.search("thumbs up"), "multiword names")
+    expect("👍🏽" in EmojiPickerSearch.search("thumbs up medium skin tone"), "skin tone")
+    expect("🇺🇸" in EmojiPickerSearch.search("united states"), "flag")
+    expect(EmojiPickerSearch.search(":)").first() == ":)", "literal ascii")
+    expect(":-)" in EmojiPickerSearch.search("happy face"), "ASCII descriptive alias")
+    expect("¯\\_(ツ)_/¯" in EmojiPickerSearch.search("shrug"), "kaomoji descriptive alias")
+    expect(EmojiPickerSearch.search("    ").isEmpty(), "empty query")
+    expect(EmojiPickerSearch.search("qqzzyyqq").isEmpty(), "no match")
+    expect(EmojiPickerSearch.search("heart", { it=="❤️" }) == listOf("❤️"), "font filter")
+    expect(EmojiPickerSearch.search("heart", limit=3).size==3, "bounded results")
+    // Session and paging tests simulate private, non-editor query behavior.
+    val state=EmojiSearchState()
+    state.input("ignored"); expect(state.query.isEmpty(),"closed search rejects input")
+    state.open()
+    state.input("heart"); state.page(1,12,28)
+    expect(state.visible(12,28).toList()== (12..23).toList(),"second page")
+    state.page(1,12,28)
+    expect(state.visible(12,28).toList()== (24..27).toList(),"last partial page")
+    state.page(1,12,28); expect(state.offset==24,"bounded page")
+    state.page(-1,12,28); expect(state.offset==12,"previous page")
+    state.input(" "); state.input("red")
+    expect(state.query=="heart red" && state.offset==0,"query resets page")
+    state.backspace()
+    expect(state.query=="heart re","query backspace")
+    state.clear(); state.input("👍🏽"); state.backspace()
+    expect(state.query.isEmpty(),"grapheme deletion")
+    state.toggleSymbols(); expect(state.symbols,"symbol mode")
+    state.close(); expect(!state.active && state.query.isEmpty() && !state.symbols,"close clears local state")
+    println("PASS: $checks offline emoji picker search and local query-state checks")
+}
