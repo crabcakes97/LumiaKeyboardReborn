@@ -1554,7 +1554,7 @@ fun main(args: Array<String>) {
     check("spanish ñ row", rowCodes(KbLanguage.ES, 1) == "asdfghjklñ")
     check("french azerty", rowCodes(KbLanguage.FR, 0) == "azertyuiop" &&
         rowCodes(KbLanguage.FR, 1) == "qsdfghjklm")
-    check("german qwertz", rowCodes(KbLanguage.DE, 0) == "qwertzuiop" &&
+    check("german qwertz", rowCodes(KbLanguage.DE, 0) == "qwertzuiopü" &&
         Layouts.alphaFor(KbLanguage.DE, true)[2].map { it.code }
             .contains("y"))
     check("portuguese ç key + long-press",
@@ -2178,8 +2178,8 @@ fun main(args: Array<String>) {
         frCenters['a'] == SwipePoint(0.5f, 0f) &&
         frCenters['z'] == SwipePoint(1.5f, 0f) &&
         frCenters['q'] == SwipePoint(0.5f, 1f) &&
-        deCenters['z'] == SwipePoint(5.5f, 0f) &&
-        deCenters['y'] == SwipePoint(2f, 2f) &&
+        kotlin.math.abs(deCenters['z']!!.x - 5f) < .001f &&
+        kotlin.math.abs(deCenters['y']!!.x - 20f/11f) < .001f &&
         esCenters.containsKey('ñ'))
     check("swipe key form accents and apostrophe",
         swipeKeyForm("café", enCenters) == "cafe" &&
@@ -2595,7 +2595,8 @@ fun main(args: Array<String>) {
         KbLanguage.EN to listOf("qwertyuiop", "asdfghjkl", "zxcvbnm"),
         KbLanguage.ES to listOf("qwertyuiop", "asdfghjklñ", "zxcvbnm"),
         KbLanguage.FR to listOf("azertyuiop", "qsdfghjklm", "wxcvbn'"),
-        KbLanguage.DE to listOf("qwertzuiop", "asdfghjkl", "yxcvbnm"),
+        KbLanguage.DE to listOf("qwertzuiopü", "asdfghjklöä", "yxcvbnmß"),
+        KbLanguage.RU to listOf("йцукенгшщзхъ", "фывапролджэ", "ячсмитьбю"),
         KbLanguage.PT to listOf("qwertyuiop", "asdfghjklç", "zxcvbnm"),
         KbLanguage.IT to listOf("qwertyuiop", "asdfghjkl", "zxcvbnm"))
     for ((lang, rows) in expectRows) {
@@ -2608,8 +2609,8 @@ fun main(args: Array<String>) {
             val sums = Layouts.alphaFor(lang, flat)
                 .map { r -> r.map { it.weight }.sum() }
             check("layout grid sums ${lang.code} flat=$flat",
-                sums[0] == 10f && sums[1] in listOf(9f, 10f) &&
-                sums[2] == 10f && sums[3] == 10f)
+                kotlin.math.abs(sums[0]-10f)<.001f && (kotlin.math.abs(sums[1]-9f)<.001f || kotlin.math.abs(sums[1]-10f)<.001f) &&
+                kotlin.math.abs(sums[2]-10f)<.001f && kotlin.math.abs(sums[3]-10f)<.001f)
         }
         // Bottom punctuation access per language.
         val bottom = Layouts.alphaFor(lang, true).last()
@@ -2959,7 +2960,7 @@ fun main(args: Array<String>) {
             .first { it.code == "i" }.longPress!!.contains("ı") &&
         turkishUpper("iı") == "İI")
     check("indonesian layout", rowCodes(KbLanguage.ID, 1) == "asdfghjkl")
-    check("eleven languages", KbLanguage.values().size == 11)
+    check("twelve languages", KbLanguage.values().size == 12)
 
     // ---- slang generations + tech 2026
     check("boomer slang groovy far out",
@@ -3718,7 +3719,7 @@ private fun runArchaeologyTests() {
         KbLanguage.values().all { lang -> listOf(false, true).all { multi ->
             listOf(false, true).all { email ->
                 val rows = Archaeology.alpha(lang, mode, multi, email, true)
-                rows.size == 4 && rows[0].size == 10 &&
+                rows.size == 4 && rows[0].size == when(lang) { KbLanguage.DE -> 11; KbLanguage.RU -> 12; else -> 10 } &&
                     kotlin.math.abs(rows.last().sumOf { it.weight.toDouble() } - 10.0) < 0.0001 &&
                     rows.last().all { it.weight > 0f } &&
                     rows.last().any { it.code == (if (email) Layouts.DOTCOM else Layouts.SYM) } &&
