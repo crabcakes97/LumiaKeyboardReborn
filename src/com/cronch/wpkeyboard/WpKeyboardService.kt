@@ -16,6 +16,7 @@ import android.os.Build
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.AudioFormat
@@ -52,6 +53,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private var view: KeyboardView? = null
     private var floatingRoot: FrameLayout? = null
     private var floatingRequestedDp = 0
+    private var floatingWindowSized = false
     private var floatingParentHeightPx: Int? = null
     private var floatingDisplayConfig: List<Int>? = null
     private var floatingCachedSafePx = 0
@@ -78,7 +80,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 val height = metrics.bounds.height() - safe.top - safe.bottom
                 if (height > 0) {
                     floatingDisplayConfig = key
-                    floatingCachedSafePx = minOf(configured,height)
+                    // IME-local Configuration height can describe the docked
+                    // window rather than the full usable display on OEM builds.
+                    floatingCachedSafePx = height
                     return floatingCachedSafePx
                 }
             }
@@ -90,8 +94,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun floatingLimitPx(boardPx: Int): Int {
         val density = resources.displayMetrics.density.coerceAtLeast(0.1f)
-        return w10FloatingMaxPx(floatingSafeDisplayPx(), floatingParentHeightPx,
-            boardPx, kotlin.math.ceil(24f*density).toInt())
+        val safe = w10FloatingMaxPx(floatingSafeDisplayPx(), null, boardPx,
+            kotlin.math.ceil(24f*density).toInt())
+        val host = floatingParentHeightPx?.let { (it-boardPx).coerceAtLeast(0) } ?: safe
+        return minOf(safe,host)
     }
 
     /** Keep the whole native-height keyboard visible. Only shrink its
@@ -102,13 +108,30 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val density = resources.displayMetrics.density.coerceAtLeast(0.1f)
         val supported = supportsW10Float(v)
         floatingRequestedDp = if (supported) requested.coerceIn(0, 4096) else 0
-        val limit = if (supported && v.measuredHeight > 0) floatingLimitPx(v.measuredHeight) else 0
-        val px = minOf((floatingRequestedDp*density).toInt(),limit).coerceAtLeast(0)
+        val board = v.measuredHeight
+        val margin = kotlin.math.ceil(24f*density).toInt()
+        val available = floatingSafeDisplayPx()
+        val limit = if (supported && board > 0) w10FloatingMaxPx(available,null,board,margin) else 0
+        val wanted = minOf((floatingRequestedDp*density).toInt(),limit).coerceAtLeast(0)
+        // A wrap-content IME can be constrained by its previous docked height on
+        // some OEMs. Request the exact safe total height while floating; the
+        // system may still apply a smaller real bound, handled onMeasure below.
+        if (board > 0 && (wanted > 0 || floatingWindowSized)) {
+            val w = window?.window
+            val target = if (wanted > 0) board + wanted else ViewGroup.LayoutParams.WRAP_CONTENT
+            try {
+                if (w != null && w.attributes.height != target)
+                    w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, target)
+                floatingWindowSized = wanted > 0
+            } catch (_: Exception) { /* host measurement remains the final bound */ }
+        }
+        val px = wanted
         if (root.paddingBottom != px) root.setPadding(0, 0, 0, px)
         val lift = (px/density).toInt()
         v.floatingPlacementAvailable = supported
         v.floatingLiftDp = lift
         if (persist && supported) {
+            Diag.log(this, "space placement: safe=$available board=$board host=$floatingParentHeightPx wanted=$wanted applied=$lift")
             floatingRequestedDp = lift
             Prefs.get(this).edit().putInt(Prefs.layoutWriteKey(Prefs.get(this), Prefs.W10_FLOAT_LIFT), lift).apply()
         }
@@ -498,7 +521,12 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 if (supportsW10Float(v) && View.MeasureSpec.getSize(widthSpec) > 0) {
                     v.measure(View.MeasureSpec.makeMeasureSpec(View.MeasureSpec.getSize(widthSpec),
                         View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
-                    applyFloatingPlacement(floatingRequestedDp)
+                    val density = resources.displayMetrics.density.coerceAtLeast(0.1f)
+                    val lift = minOf((floatingRequestedDp*density).toInt(),
+                        floatingLimitPx(v.measuredHeight)).coerceAtLeast(0)
+                    if (paddingBottom != lift) setPadding(0,0,0,lift)
+                    v.floatingLiftDp = (lift/density).toInt()
+                    v.floatingPlacementAvailable = true
                 } else if (paddingBottom != 0) setPadding(0,0,0,0)
                 super.onMeasure(widthSpec,heightSpec)
             }
@@ -514,6 +542,10 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             FrameLayout.LayoutParams.MATCH_PARENT, (52 * density).toInt()))
         floatingRequestedDp = if (supportsW10Float(v)) Prefs.w10FloatLift(Prefs.get(this)) else 0
         applyFloatingPlacement(floatingRequestedDp)
+        if (floatingRequestedDp > 0) root.post {
+            if (floatingRoot === root && !v.floatingMoveInProgress)
+                applyFloatingPlacement(floatingRequestedDp)
+        }
         return root
     }
 
@@ -883,6 +915,11 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         view?.cancelSpacePlacement()
+        if (floatingWindowSized) {
+            try { window?.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) }
+            catch (_: Exception) { }
+            floatingWindowSized = false
+        }
         cancelNumberReturn()
         clearGlideActions()
         invalidatePrediction()

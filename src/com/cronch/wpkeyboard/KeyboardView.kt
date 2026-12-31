@@ -869,6 +869,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var emojiSearchLoading = false
     private var emojiSearchDown: String? = null
     private var emojiSearchGesture = false
+    private var emojiSearchResultSwipe = false
+    private var emojiSearchStartX = 0f
+    private var emojiSearchStartY = 0f
+    private var emojiSearchMoved = false
     private var emojiCategory = 0
     // Continuous scroll across all sections; remembered for the
     // keyboard session (companion survives view recreation).
@@ -2502,7 +2506,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         pickerSearch.close(); emojiSearchGeneration++
         emojiSearchWorker?.clear()
         emojiSearchLoading = false; emojiSearchResults = emptyList()
-        emojiSearchDown = null; emojiSearchGesture = false
+        emojiSearchDown = null; emojiSearchGesture = false; emojiSearchResultSwipe = false
     }
     private fun updateEmojiSearchResults() {
         val query = pickerSearch.query
@@ -2531,25 +2535,28 @@ class KeyboardView(ctx: Context) : View(ctx) {
 
     /** All dimensions derive from current safe board bounds; rendering and hit-testing
      * use the same rects. This keyboard never enters characters into the editor. */
+    private data class SearchRows(val header: Float, val resultsBottom: Float)
+    private fun emojiSearchRows(): SearchRows {
+        val bottom = maxOf(1f, height.toFloat() - dp(adjBottomDp.toFloat()))
+        val header = minOf(dp(42f), bottom * .15f)
+        val end = header + (bottom - header) * .35f
+        return SearchRows(header, end)
+    }
     private fun emojiSearchKeys(): List<SearchKey> {
         val left = contentX
         val width = contentW.coerceAtLeast(1f)
         val bottom = maxOf(1f, height.toFloat() - dp(adjBottomDp.toFloat()))
-        val headerH = minOf(dp(42f), bottom * .15f)
-        val resultsBottom = headerH + (bottom - headerH) * .35f
-        val controlsH = minOf(dp(26f), (resultsBottom - headerH) * .28f)
-        val resultTop = headerH + controlsH
+        val (headerH,resultsBottom) = emojiSearchRows()
+        val resultTop = headerH
         val rowHeight = (bottom - resultsBottom) / 4f
         val list = ArrayList<SearchKey>()
         fun key(action: String, label: String, x: Float, y: Float, w: Float, h: Float) {
             val gap = minOf(dp(1.5f), minOf(w,h) * .07f)
             list.add(SearchKey(action,label,RectF(x+gap,y+gap,x+w-gap,y+h-gap)))
         }
-        val side = minOf(dp(36f), width*.16f)
-        key("close","←",left,0f,side,headerH)
+        val side = minOf(dp(48f), width*.18f)
+        key("close","Back",left,0f,side,headerH)
         key("clear","×",left+width-side,0f,side,headerH)
-        key("prev","←",left,headerH,side,controlsH)
-        key("next","→",left+width-side,headerH,side,controlsH)
         val cols = 6
         val rows = 2
         val cellH = (resultsBottom-resultTop)/rows
@@ -2588,23 +2595,20 @@ class KeyboardView(ctx: Context) : View(ctx) {
         canvas.drawText(ellipsize(queryLabel,clear.bounds.left-header.bounds.right-dp(8f)),
             (header.bounds.right + clear.bounds.left)/2,header.bounds.centerY() -
                 (textPaint.ascent()+textPaint.descent())/2,textPaint)
-        val prev = keys.first { it.action == "prev" }
-        val next = keys.first { it.action == "next" }
-        textPaint.color = pal.sub; textPaint.textSize = minOf(dp(12f),prev.bounds.height()*.65f)
-        val status = when {
-            emojiSearchLoading -> "Searching…"
-            pickerSearch.query.isBlank() -> "Recent / type to search"
-            emojiSearchResults.isEmpty() -> "No matches"
-            else -> "${pickerSearch.visible(12,emojiSearchResults.size).first+1}–${pickerSearch.visible(12,emojiSearchResults.size).last+1} of ${emojiSearchResults.size}"
-        }
-        canvas.drawText(ellipsize(status,next.bounds.left-prev.bounds.right-dp(4f)),
-            (prev.bounds.right+next.bounds.left)/2,prev.bounds.centerY() -
+        // No permanent instruction, count, or paging row. Only show an
+        // empty-state message when a nonempty query has no visible results.
+        if (pickerSearch.query.isNotBlank() && emojiSearchResults.isEmpty()) {
+            val (headerH,resultsBottom) = emojiSearchRows()
+            textPaint.color = pal.sub; textPaint.textSize = minOf(dp(12f),(resultsBottom-headerH)*.35f)
+            val status = if (emojiSearchLoading) "Searching…" else "No matches"
+            canvas.drawText(status,contentX+contentW/2,(headerH+resultsBottom)/2 -
                 (textPaint.ascent()+textPaint.descent())/2,textPaint)
+        }
         for (cell in keys) {
             val isResult = cell.action.startsWith("result:")
             paint.color = if (cell.action == emojiSearchDown) effectiveAccent()
                 else if (isResult || cell.action.startsWith("input:")) pal.key else pal.func
-            val tinyControl = cell.action in setOf("close","clear","prev","next")
+            val tinyControl = cell.action in setOf("close","clear")
             if (!tinyControl || cell.action == emojiSearchDown) canvas.drawRect(cell.bounds,paint)
             val center = cell.bounds.centerY()
             val p = if (isResult && !EmojiData.isAsciiFace(cell.label)) emojiPaint else keyLabelPaint
@@ -2624,26 +2628,39 @@ class KeyboardView(ctx: Context) : View(ctx) {
         when (action) {
             MotionEvent.ACTION_DOWN -> {
                 emojiSearchGesture = true; emojiSearchDown = hit
+                emojiSearchStartX = event.x; emojiSearchStartY = event.y
+                emojiSearchMoved = false
+                val band = emojiSearchRows()
+                emojiSearchResultSwipe = pickerSearch.active &&
+                    event.x >= contentX && event.x < contentX+contentW &&
+                    event.y >= band.header && event.y < band.resultsBottom
                 claimTouch(); invalidate()
             }
-            MotionEvent.ACTION_MOVE -> if (emojiSearchDown != hit) {
-                emojiSearchDown = null; invalidate()
+            MotionEvent.ACTION_MOVE -> {
+                if (emojiSearchResultSwipe &&
+                    (abs(event.x-emojiSearchStartX) > dp(8f) || abs(event.y-emojiSearchStartY) > dp(8f)))
+                    emojiSearchMoved = true
+                if (emojiSearchMoved || emojiSearchDown != hit) {
+                    emojiSearchDown = null; invalidate()
+                }
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                emojiSearchResultSwipe = false; emojiSearchMoved = true
                 emojiSearchDown = null; invalidate()
             }
             MotionEvent.ACTION_UP -> {
-                val picked = emojiSearchDown?.takeIf { it == hit }
-                emojiSearchGesture = false; emojiSearchDown = null
+                val direction = if (emojiSearchResultSwipe) emojiSearchSwipeDirection(
+                    event.x-emojiSearchStartX,event.y-emojiSearchStartY,dp(24f)) else 0
+                val picked = emojiSearchDown?.takeIf { !emojiSearchMoved && direction == 0 && it == hit }
+                emojiSearchGesture = false; emojiSearchDown = null; emojiSearchResultSwipe = false
                 releaseTouch()
                 when {
+                    direction != 0 -> pickerSearch.page(direction,12,emojiSearchResults.size)
                     picked == "open" -> openEmojiSearch()
                     picked == "close" -> closeEmojiSearch()
                     picked == "clear" -> { pickerSearch.clear(); updateEmojiSearchResults() }
                     picked == "backspace" -> { pickerSearch.backspace(); updateEmojiSearchResults() }
                     picked == "symbols" -> pickerSearch.toggleSymbols()
-                    picked == "prev" -> pickerSearch.page(-1,12,emojiSearchResults.size)
-                    picked == "next" -> pickerSearch.page(1,12,emojiSearchResults.size)
                     picked?.startsWith("input:") == true -> {
                         pickerSearch.input(picked.removePrefix("input:")); updateEmojiSearchResults()
                     }
@@ -2657,7 +2674,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 invalidate()
             }
             MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_OUTSIDE -> {
-                emojiSearchGesture = false; emojiSearchDown = null
+                emojiSearchGesture = false; emojiSearchDown = null; emojiSearchResultSwipe = false
                 releaseTouch(); invalidate()
             }
         }
@@ -4316,8 +4333,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
                             invalidate()
                         } else if ((spacebarMode == SpacebarMode.MOVE ||
                             (w10ReferenceActive && spacebarMode == SpacebarMode.LANGUAGE)) &&
-                            (!w10ReferenceActive || spaceHeld || elapsed >= longPressDelayMs) &&
-                            abs(dy) >= dp(10f) && abs(dy) > abs(dx)) {
+                            abs(dy) >= dp(if (w10ReferenceActive && !spaceHeld) 18f else 10f) &&
+                            abs(dy) > abs(dx)) {
                             // Move is absolute rather than accumulating local
                             // coordinates as the keyboard changes position.
                             longPressFired = true // no space commit
