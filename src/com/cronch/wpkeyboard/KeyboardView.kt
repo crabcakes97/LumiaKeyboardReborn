@@ -106,6 +106,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                     clipLongAction = null
                 }
             }
+            if (field == Page.EMOJI && v != Page.EMOJI) closeEmojiSearch()
             field = v; requestLayout(); updateVoiceAnim(); invalidate()
         }
     var shiftMode: ShiftMode = ShiftMode.OFF
@@ -861,6 +862,13 @@ class KeyboardView(ctx: Context) : View(ctx) {
     private var repeatDelay = 90L
     private var editRepeatAction: String? = null
 
+    private val pickerSearch = EmojiSearchState()
+    private var emojiSearchWorker: LatestPredictionWorker? = null
+    private var emojiSearchResults = emptyList<String>()
+    private var emojiSearchGeneration = 0
+    private var emojiSearchLoading = false
+    private var emojiSearchDown: String? = null
+    private var emojiSearchGesture = false
     private var emojiCategory = 0
     // Continuous scroll across all sections; remembered for the
     // keyboard session (companion survives view recreation).
@@ -1088,13 +1096,14 @@ class KeyboardView(ctx: Context) : View(ctx) {
     // ratios. The measured available view/one-hand width drives both drawing
     // and touch geometry. Respect user height/strip controls and landscape.
     private var measuredProfileWidthDp = 0f
+    private var landscapeScaleFactor = 1f
     private fun landscapeProfile(): Boolean =
         resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     private fun baseRowDp(): Float {
         val base = if (archaeologyActive && !isPanel)
             Archaeology.referenceRowDp(uiMode, measuredProfileWidthDp, landscapeProfile(), keyHeightDp.toFloat())
         else keyHeightDp.toFloat()
-        return Adjust.scaledRowDp(base, adjHeightPct)
+        return Adjust.scaledRowDp(base, adjHeightPct) * landscapeScaleFactor
     }
 
     // Number row on: rows compress slightly instead of ballooning.
@@ -1126,16 +1135,25 @@ class KeyboardView(ctx: Context) : View(ctx) {
 
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
         val w = MeasureSpec.getSize(widthSpec)
+        landscapeScaleFactor = 1f
         val activeW = oneHandGeometry(w.toFloat(), oneHand).first
         measuredProfileWidthDp = (if (w10ReferenceActive) activeW * Archaeology.w10SizeFraction(w10ReferenceSize) else activeW) / density
         stripHeight = dp(if (archaeologyActive && !isPanel)
             Archaeology.referenceStripDp(uiMode, if (w10ReferenceActive) activeW / density else measuredProfileWidthDp, landscapeProfile(), adjStripDp.toFloat())
             else adjStripDp.toFloat())
-        val keysH = if (isPanel) {
+        fun naturalKeyHeight(): Float = if (isPanel) {
             letterRowH() * 4f + if (effectiveNumberRow) numRowH() else 0f
         } else rows.indices.sumOf { rowHeight(it).toDouble() }.toFloat()
-        val naturalH = stripHeight + keysH + dp(6f) +
-            dp(adjBottomDp.toFloat())
+        val fixed = dp(6f) + dp(adjBottomDp.toFloat())
+        val landscape = landscapeProfile()
+        val available = resources.configuration.screenHeightDp.takeIf { it > 0 }
+            ?.let { dp(it.toFloat()) } ?: resources.displayMetrics.heightPixels.toFloat()
+        // Compact only the Windows 10 Mobile family in landscape, including
+        // its picker panels. Preserve the user's relative key/row adjustments.
+        landscapeScaleFactor = landscapeBoardScale(landscape && isW10Mobile(uiMode),
+            available, stripHeight + naturalKeyHeight(), fixed)
+        stripHeight *= landscapeScaleFactor
+        val naturalH = stripHeight + naturalKeyHeight() + fixed
         // Keep natural local coordinates for both drawing and touch routing.
         // Settings wraps this view in a uniformly scaled KeyboardPreviewHost.
         setMeasuredDimension(w, kotlin.math.ceil(naturalH).toInt())
@@ -1151,7 +1169,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
             "$archaeologyActive|$archaeologyComma|$commaChoice|$multipleLanguages|" +
             "$adjHeightPct|$adjGapDp|$adjGapExact|$w10ReferenceSize|$adjBottomDp|$adjStripDp|${landscapeProfile()}|" +
             "$adjSpaceWide|$nubSide|$stripHeight|" +
-            "${keyOverrides.hashCode()}|${rowHeightPcts.hashCode()}|${customLetters?.encoded}|$bottomEmojiKey"
+            "${keyOverrides.hashCode()}|${rowHeightPcts.hashCode()}|${customLetters?.encoded}|$bottomEmojiKey|$landscapeScaleFactor"
         if (sig == layoutCacheKey && keyRects.isNotEmpty()) return
         layoutCacheKey = sig
         val (cw0, ox0) = oneHandGeometry(width.toFloat(), oneHand)
@@ -1313,6 +1331,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
             }
         }
         canvas.drawColor(pal.bg)
+        if (page == Page.EMOJI && pickerSearch.active) {
+            drawEmojiSearch(canvas, pal)
+            return
+        }
         drawStrip(canvas, pal)
         when (page) {
             Page.EMOJI -> drawEmojiPanel(canvas, pal)
@@ -1339,7 +1361,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         if (nubShown && (page == Page.ALPHA || page == Page.SYM || page == Page.SYM2)) {
             // Contemporary W10M observation describes dimmed keys and compact arrows.
             if (nubDragging && isW10Mobile(uiMode)) {
-                paint.color = Color.BLACK; paint.alpha = 52
+                paint.color = Color.BLACK; paint.alpha = 112
                 canvas.drawRect(contentX, stripHeight, contentX + contentW, height.toFloat(), paint)
                 paint.alpha = 255
             }
@@ -1550,6 +1572,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 stripHeight - dp(8f), paint)
         }
 
+        if (page == Page.EMOJI) {
+            drawEmojiSearchIcon(canvas, pal)
+            return
+        }
         if (autofillActive) return // provider chips overlay the strip
         val chipPreview = clipChipPreview
         if (chipPreview != null && (clipChipScreenshot || revertWord == null)) {
@@ -1907,8 +1933,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
             val shiftActive = def.code == Layouts.SHIFT && shiftMode == ShiftMode.LOCK
             val shiftOnce = def.code == Layouts.SHIFT && shiftMode == ShiftMode.ONCE
             val enterPrimary = def.code == Layouts.ENTER && enterKind != EnterKind.RETURN
+            val nativeAction = enterPrimary && nativeW10ActionFace(w10ReferenceActive,enterKind,enterActionLabel)
             paint.color = when {
                 isPressed -> effectiveAccent()
+                nativeAction -> Color.WHITE
                 (spaceCursorMode || floatingMoveInProgress) && def.code == Layouts.SPACE -> effectiveAccent()
                 shiftActive -> effectiveAccent()
                 enterPrimary -> effectiveAccent()
@@ -1923,7 +1951,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 kr.rect.right - kr.rect.width() * 0.03f,
                 kr.rect.bottom - kr.rect.height() * 0.04f)
             else kr.rect
-            if (gradientKeyFace(gradientAccent, isPressed, shiftActive,
+            if (!nativeAction && gradientKeyFace(gradientAccent, isPressed, shiftActive,
                     (spaceCursorMode || floatingMoveInProgress) && def.code == Layouts.SPACE, enterPrimary)) {
                 paint.shader = android.graphics.LinearGradient(
                     face.left, face.top, face.right, face.bottom,
@@ -1932,7 +1960,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 drawStyledRect(canvas, face)
                 paint.shader = null
             } else {
-                paint.shader = if (isFunc(def.code)) functionShader else letterShader
+                paint.shader = if (nativeAction) null else if (isFunc(def.code)) functionShader else letterShader
                 drawStyledRect(canvas, face)
                 paint.shader = null
             }
@@ -1950,7 +1978,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 if (rad > 0f) drawRoundRectCompat(canvas, kr.rect, rad, rad, strokePaint)
                 else canvas.drawRect(kr.rect, strokePaint)
             }
-            val fg = if (isPressed || shiftActive || enterPrimary ||
+            val fg = if (nativeAction && !isPressed) Color.BLACK
+                else if (isPressed || shiftActive || enterPrimary ||
                 ((spaceCursorMode || floatingMoveInProgress) && def.code == Layouts.SPACE)) Color.WHITE
                 else if (shiftOnce) effectiveAccent() else pal.text
             if (w10ReferenceActive && def.code == Layouts.SYM2) {
@@ -2083,12 +2112,14 @@ class KeyboardView(ctx: Context) : View(ctx) {
      * low-right by the delete key). Dragging from it moves the text
      * cursor; the dot stays put and shows a pressed halo.
      */
+    private fun historicalNubUnit(): Float =
+        w10NubUnit(contentW / GRID_UNITS, nubRowH(), landscapeProfile())
     private fun drawNub(canvas: Canvas) {
         val r = dp(Adjust.nubRadiusDp(nubDragging, adjNubSizePct))
         val nubAlpha = Adjust.nubAlpha(adjNubOpacityPct)
         val historicalNub = isW10Mobile(uiMode)
         if (historicalNub) {
-            val g = Archaeology.nubGeometry(contentW / GRID_UNITS, adjNubSizePct)
+            val g = Archaeology.nubGeometry(historicalNubUnit(), adjNubSizePct)
             val pal = palette()
             paint.color = pal.bg; paint.alpha = nubAlpha
             canvas.drawCircle(nubCx, nubCy, g.outer, paint)
@@ -2122,26 +2153,41 @@ class KeyboardView(ctx: Context) : View(ctx) {
         // Four arrows while engaged. Normal drag direction and edge repeat
         // both highlight the active arrow, independently of cursor movement.
         if (nubDragging) {
-            val d = if (historicalNub) contentW / GRID_UNITS * 0.62f else dp(26f)
-            val a = if (historicalNub) contentW / GRID_UNITS * 0.105f else dp(6f)
+            val pitch = if (historicalNub) historicalNubUnit() else contentW / GRID_UNITS
+            val d = dp(26f)
+            val a = dp(6f)
             fun arrow(cx: Float, cy: Float, dx: Float, dy: Float,
                       dir: EdgeDir) {
                 val hot = nubArrowDir == dir
                 paint.color = if (hot) palette().text else effectiveAccent()
-                val aa = if (hot && !historicalNub) a * 1.5f else a
+                val aa = if (hot) a * 1.5f else a
                 if (historicalNub) {
-                    // Independent line arrow rendering, not firmware glyph extraction.
-                    strokePaint.color = if (hot) palette().text else effectiveAccent()
+                    val available = when(dir) {
+                        EdgeDir.LEFT -> nubCx-contentX
+                        EdgeDir.RIGHT -> contentX+contentW-nubCx
+                        EdgeDir.UP -> nubCy-stripHeight
+                        EdgeDir.DOWN -> height-dp(adjBottomDp.toFloat())-nubCy
+                        else -> 0f
+                    } - dp(2f)
+                    val g = w10NubArrowStyle(pitch,available)
+                    val tipX = nubCx + dx*g.tip; val tipY = nubCy + dy*g.tip
+                    val baseX = tipX - dx*g.head; val baseY = tipY - dy*g.head
+                    strokePaint.color = if (hot) effectiveAccent() else Color.WHITE
                     strokePaint.alpha = 255
-                    strokePaint.strokeWidth = maxOf(dp(1f), aa * 0.20f)
+                    strokePaint.strokeCap = Paint.Cap.SQUARE
                     strokePaint.style = Paint.Style.STROKE
-                    val tipX = cx + dx * aa; val tipY = cy + dy * aa
-                    canvas.drawLine(cx - dx * aa, cy - dy * aa, tipX, tipY, strokePaint)
+                    // Reference: inactive white V-heads only; active direction has
+                    // the accent stem beginning at the nub's center, not a floating shaft.
+                    if (hot) {
+                        strokePaint.strokeWidth = maxOf(dp(1.2f),g.shaftStroke)
+                        canvas.drawLine(nubCx,nubCy,tipX,tipY,strokePaint)
+                    }
+                    strokePaint.strokeWidth = maxOf(dp(1f),g.headStroke)
                     canvas.drawPath(Path().apply {
-                        moveTo(cx - dy * aa * 0.62f, cy + dx * aa * 0.62f)
-                        lineTo(tipX, tipY)
-                        lineTo(cx + dy * aa * 0.62f, cy - dx * aa * 0.62f)
-                    }, strokePaint)
+                        moveTo(baseX-dy*g.head,baseY+dx*g.head)
+                        lineTo(tipX,tipY)
+                        lineTo(baseX+dy*g.head,baseY-dx*g.head)
+                    },strokePaint)
                     return
                 }
                 val path = Path().apply {
@@ -2284,13 +2330,30 @@ class KeyboardView(ctx: Context) : View(ctx) {
             RectF(contentX, bottom - dp(44f), contentX + contentW, bottom)
         } else RectF(contentX, stripHeight, contentX + contentW,
             stripHeight + dp(42f))
+    // Emoji browsing keeps its original full grid. Search is a small,
+    // contextual icon inside the existing toolbar, never a permanent row.
+    private fun emojiSearchIconRect(): RectF {
+        val area = suggestionArea()
+        val w = minOf(dp(36f), area.width())
+        return RectF(area.left, 0f, area.left + w, stripHeight)
+    }
+    private fun drawEmojiSearchIcon(canvas: Canvas, pal: Palette) {
+        val rect = emojiSearchIconRect()
+        val r = minOf(dp(7f), rect.width() * .23f, rect.height() * .23f)
+        if (r <= 0f) return
+        val cx = rect.centerX() - r*.15f; val cy = rect.centerY() - r*.15f
+        strokePaint.style = Paint.Style.STROKE
+        strokePaint.strokeWidth = dp(1.5f)
+        strokePaint.color = if (emojiSearchDown == "open") effectiveAccent() else pal.text
+        canvas.drawCircle(cx,cy,r*.68f,strokePaint)
+        canvas.drawLine(cx+r*.48f,cy+r*.48f,cx+r*1.15f,cy+r*1.15f,strokePaint)
+    }
+
     private fun emojiGridRect(): RectF {
-        val bottomH = emojiBottomRowH()
-        return if (isWpReplica())
-            RectF(contentX, stripHeight, contentX + contentW,
-                emojiTabsRect().top)
-        else RectF(contentX, stripHeight + dp(42f), contentX + contentW,
-            height - bottomH - dp(6f))
+        val top = if (isWpReplica()) stripHeight else emojiTabsRect().bottom
+        val bottom = if (isWpReplica()) emojiTabsRect().top
+            else height - emojiBottomRowH() - dp(6f) - dp(adjBottomDp.toFloat())
+        return RectF(contentX, top, contentX + contentW, maxOf(top + 1f,bottom))
     }
 
     private fun drawEmojiPanel(canvas: Canvas, pal: Palette) {
@@ -2422,6 +2485,183 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 grid.right - dp(2f), thumbTop + thumbH, paint)
             paint.alpha = 255
         }
+    }
+
+    private data class SearchKey(val action: String, val label: String, val bounds: RectF)
+
+    private fun openEmojiSearch() {
+        stopEmojiMotion()
+        handler.removeCallbacks(longPressRunnable)
+        handler.removeCallbacks(stripLongRunnable)
+        pressed = null; pressedToolbar = null; panelDownItem = null
+        toolbarMenuOpen = false
+        pickerSearch.open(); emojiSearchResults = emptyList()
+        updateEmojiSearchResults(); invalidate()
+    }
+    private fun closeEmojiSearch() {
+        pickerSearch.close(); emojiSearchGeneration++
+        emojiSearchWorker?.clear()
+        emojiSearchLoading = false; emojiSearchResults = emptyList()
+        emojiSearchDown = null; emojiSearchGesture = false
+    }
+    private fun updateEmojiSearchResults() {
+        val query = pickerSearch.query
+        val generation = ++emojiSearchGeneration
+        val worker = emojiSearchWorker ?: LatestPredictionWorker().also { emojiSearchWorker = it }
+        emojiSearchResults = if (query.isBlank())
+            recentEmojis.distinct().filter { EmojiData.isAsciiFace(it) || supportsEmoji(it) }.take(64)
+            else emptyList()
+        emojiSearchLoading = query.isNotBlank()
+        // Prewarm the CLDR reverse index off the UI thread on entry.
+        worker.submit {
+            val raw = EmojiPickerSearch.search(if (query.isBlank()) "emoji" else query,
+                limit = if (query.isBlank()) 1 else 512)
+            handler.post {
+                if (pickerSearch.active && generation == emojiSearchGeneration) {
+                    emojiSearchResults = if (query.isBlank()) recentEmojis.distinct()
+                        .filter { EmojiData.isAsciiFace(it) || supportsEmoji(it) }.take(64)
+                        else raw.filter { EmojiData.isAsciiFace(it) || supportsEmoji(it) }
+                    emojiSearchLoading = false
+                    invalidate()
+                }
+            }
+        }
+        invalidate()
+    }
+
+    /** All dimensions derive from current safe board bounds; rendering and hit-testing
+     * use the same rects. This keyboard never enters characters into the editor. */
+    private fun emojiSearchKeys(): List<SearchKey> {
+        val left = contentX
+        val width = contentW.coerceAtLeast(1f)
+        val bottom = maxOf(1f, height.toFloat() - dp(adjBottomDp.toFloat()))
+        val headerH = minOf(dp(42f), bottom * .15f)
+        val resultsBottom = headerH + (bottom - headerH) * .35f
+        val controlsH = minOf(dp(26f), (resultsBottom - headerH) * .28f)
+        val resultTop = headerH + controlsH
+        val rowHeight = (bottom - resultsBottom) / 4f
+        val list = ArrayList<SearchKey>()
+        fun key(action: String, label: String, x: Float, y: Float, w: Float, h: Float) {
+            val gap = minOf(dp(1.5f), minOf(w,h) * .07f)
+            list.add(SearchKey(action,label,RectF(x+gap,y+gap,x+w-gap,y+h-gap)))
+        }
+        val side = minOf(dp(36f), width*.16f)
+        key("close","←",left,0f,side,headerH)
+        key("clear","×",left+width-side,0f,side,headerH)
+        key("prev","←",left,headerH,side,controlsH)
+        key("next","→",left+width-side,headerH,side,controlsH)
+        val cols = 6
+        val rows = 2
+        val cellH = (resultsBottom-resultTop)/rows
+        val cellW = width/cols
+        for ((slot,index) in pickerSearch.visible(cols*rows,emojiSearchResults.size).withIndex()) {
+            key("result:${emojiSearchResults[index]}",emojiSearchResults[index],
+                left+(slot%cols)*cellW,resultTop+(slot/cols)*cellH,cellW,cellH)
+        }
+        val rowsText = if (pickerSearch.symbols)
+            listOf("1234567890","!@#&*()_<>",";:.-/\\?=^'")
+            else listOf("qwertyuiop","asdfghjkl","zxcvbnm")
+        rowsText.forEachIndexed { index,row ->
+            val cell = width/10f
+            val start = left+(width-cell*row.length)/2
+            row.forEachIndexed { i,c ->
+                key("input:$c",c.toString(),start+i*cell,resultsBottom+index*rowHeight,cell,rowHeight)
+            }
+        }
+        val y = resultsBottom + 3*rowHeight
+        key("symbols",if (pickerSearch.symbols) "abc" else "&123",left,y,width*.21f,rowHeight)
+        key("input: ","space",left+width*.21f,y,width*.58f,rowHeight)
+        key("backspace","⌫",left+width*.79f,y,width*.21f,rowHeight)
+        return list
+    }
+    private fun drawEmojiSearch(canvas: Canvas,pal: Palette) {
+        val keys = emojiSearchKeys()
+        setKeyTypography()
+        val header = keys.firstOrNull { it.action == "close" } ?: return
+        val clear = keys.first { it.action == "clear" }
+        paint.color = pal.func
+        canvas.drawRect(header.bounds.right,header.bounds.top,clear.bounds.left,header.bounds.bottom,paint)
+        textPaint.color = if (pickerSearch.query.isBlank()) pal.sub else pal.text
+        textPaint.textSize = minOf(dp(16f),header.bounds.height()*.56f)
+        textPaint.textAlign = Paint.Align.CENTER
+        val queryLabel = pickerSearch.query.ifBlank { "Search emoji" }
+        canvas.drawText(ellipsize(queryLabel,clear.bounds.left-header.bounds.right-dp(8f)),
+            (header.bounds.right + clear.bounds.left)/2,header.bounds.centerY() -
+                (textPaint.ascent()+textPaint.descent())/2,textPaint)
+        val prev = keys.first { it.action == "prev" }
+        val next = keys.first { it.action == "next" }
+        textPaint.color = pal.sub; textPaint.textSize = minOf(dp(12f),prev.bounds.height()*.65f)
+        val status = when {
+            emojiSearchLoading -> "Searching…"
+            pickerSearch.query.isBlank() -> "Recent / type to search"
+            emojiSearchResults.isEmpty() -> "No matches"
+            else -> "${pickerSearch.visible(12,emojiSearchResults.size).first+1}–${pickerSearch.visible(12,emojiSearchResults.size).last+1} of ${emojiSearchResults.size}"
+        }
+        canvas.drawText(ellipsize(status,next.bounds.left-prev.bounds.right-dp(4f)),
+            (prev.bounds.right+next.bounds.left)/2,prev.bounds.centerY() -
+                (textPaint.ascent()+textPaint.descent())/2,textPaint)
+        for (cell in keys) {
+            val isResult = cell.action.startsWith("result:")
+            paint.color = if (cell.action == emojiSearchDown) effectiveAccent()
+                else if (isResult || cell.action.startsWith("input:")) pal.key else pal.func
+            val tinyControl = cell.action in setOf("close","clear","prev","next")
+            if (!tinyControl || cell.action == emojiSearchDown) canvas.drawRect(cell.bounds,paint)
+            val center = cell.bounds.centerY()
+            val p = if (isResult && !EmojiData.isAsciiFace(cell.label)) emojiPaint else keyLabelPaint
+            p.color = if (cell.action == emojiSearchDown) Color.WHITE else pal.text
+            p.textAlign = Paint.Align.CENTER
+            p.textSize = minOf(dp(if (isResult) 24f else if (tinyControl) 15f else 16f),cell.bounds.height()*.57f)
+            while (p.textSize > dp(8f) && p.measureText(cell.label) > cell.bounds.width()-dp(3f))
+                p.textSize -= dp(1f)
+            canvas.drawText(cell.label,cell.bounds.centerX(),center-(p.ascent()+p.descent())/2,p)
+        }
+    }
+    private fun handleEmojiSearchTouch(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        val hit = if (pickerSearch.active) emojiSearchKeys().firstOrNull {
+            it.bounds.contains(event.x,event.y)
+        }?.action else if (emojiSearchIconRect().contains(event.x,event.y)) "open" else null
+        when (action) {
+            MotionEvent.ACTION_DOWN -> {
+                emojiSearchGesture = true; emojiSearchDown = hit
+                claimTouch(); invalidate()
+            }
+            MotionEvent.ACTION_MOVE -> if (emojiSearchDown != hit) {
+                emojiSearchDown = null; invalidate()
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                emojiSearchDown = null; invalidate()
+            }
+            MotionEvent.ACTION_UP -> {
+                val picked = emojiSearchDown?.takeIf { it == hit }
+                emojiSearchGesture = false; emojiSearchDown = null
+                releaseTouch()
+                when {
+                    picked == "open" -> openEmojiSearch()
+                    picked == "close" -> closeEmojiSearch()
+                    picked == "clear" -> { pickerSearch.clear(); updateEmojiSearchResults() }
+                    picked == "backspace" -> { pickerSearch.backspace(); updateEmojiSearchResults() }
+                    picked == "symbols" -> pickerSearch.toggleSymbols()
+                    picked == "prev" -> pickerSearch.page(-1,12,emojiSearchResults.size)
+                    picked == "next" -> pickerSearch.page(1,12,emojiSearchResults.size)
+                    picked?.startsWith("input:") == true -> {
+                        pickerSearch.input(picked.removePrefix("input:")); updateEmojiSearchResults()
+                    }
+                    picked?.startsWith("result:") == true -> picked.removePrefix("result:")
+                        .takeIf { it in emojiSearchResults }?.let {
+                            listener?.onEmoji(it)
+                            if (pickerSearch.active && pickerSearch.query.isBlank()) updateEmojiSearchResults()
+                        }
+                }
+                if (picked != null) buzz()
+                invalidate()
+            }
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_OUTSIDE -> {
+                emojiSearchGesture = false; emojiSearchDown = null
+                releaseTouch(); invalidate()
+            }
+        }
+        return true
     }
 
     private fun drawEmojiHeader(canvas: Canvas, pal: Palette,
@@ -3135,8 +3375,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
     }
 
     private fun drawEnterIcon(canvas: Canvas, rect: RectF, color: Int) {
-        val cx = rect.centerX(); val cy = rect.centerY() - dp(3f)
-        iconStroke(color, if (isWpReplica()) 2.2f else 2.6f)
+        val nativeAction = nativeW10ActionFace(w10ReferenceActive,enterKind,enterActionLabel)
+        val cx = rect.centerX()
+        val cy = rect.centerY() - if (nativeAction) 0f else dp(3f)
+        iconStroke(color, if (nativeAction) 1.7f else if (isWpReplica()) 2.2f else 2.6f)
         when (enterKind) {
             EnterKind.RETURN -> {
                 canvas.drawPath(Path().apply {
@@ -3180,7 +3422,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 }, strokePaint)
             }
         }
-        if (enterKind != EnterKind.RETURN) {
+        if (enterKind != EnterKind.RETURN && !nativeAction) {
             textPaint.color = color; textPaint.textSize = dp(10f)
             textPaint.typeface = Typeface.SANS_SERIF
             val actionCaption = enterActionLabel ?: when (enterKind) {
@@ -3551,7 +3793,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     /** Return timer never flips the page during a key touch. */
     fun numberReturnGestureInProgress(): Boolean = pressed != null || nubPotential || spaceCursorMode || spaceMoveActive
     private fun nubGrabHit(x: Float, y: Float): Boolean {
-        val base = if (isW10Mobile(uiMode)) Archaeology.nubGeometry(contentW / GRID_UNITS, adjNubSizePct).grab
+        val base = if (isW10Mobile(uiMode)) Archaeology.nubGeometry(historicalNubUnit(), adjNubSizePct).grab
             else dp(Adjust.nubGrabRadiusDp(adjNubSizePct))
         // Most key touches are nowhere near the nub; no key-center scan in
         // the common path.
@@ -3562,6 +3804,11 @@ class KeyboardView(ctx: Context) : View(ctx) {
         return nubHit(x, y, nubCx, nubCy, nubSafeGrabRadius(base, dp(3.5f), nearest, dp(6f)))
     }
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (page == Page.EMOJI && (pickerSearch.active || emojiSearchGesture ||
+                event.actionMasked == MotionEvent.ACTION_DOWN &&
+                    emojiSearchIconRect().contains(event.x,event.y))) {
+            return handleEmojiSearchTouch(event)
+        }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) swipeIgnoreRest=false
         else if (swipeIgnoreRest) {
             if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
@@ -4596,6 +4843,8 @@ class KeyboardView(ctx: Context) : View(ctx) {
         handler.removeCallbacks(stripLongRunnable)
         handler.removeCallbacks(clipLongRunnable)
         stopClipFling()
+        closeEmojiSearch()
+        emojiSearchWorker?.close(); emojiSearchWorker = null
         backspaceRepeating = false
         editRepeatAction = null
         super.onDetachedFromWindow()

@@ -53,7 +53,7 @@ fun computePrediction(input: PredictionInput): PredictionResult {
                 slangOn, techOn, allowSlurs, adjacency)
         val preceding = if (contextCanonical(before).endsWith(contextCanonical(word))) before.dropLast(word.length) else ""
         val strong = if (contextEnabled && english && mode != AutocorrectMode.OFF && preceding.isNotBlank())
-            input.corpus?.strongContinuations(preceding).orEmpty() else emptyList()
+            input.corpus?.manualCorrectionContinuations(preceding,word).orEmpty() else emptyList()
         val fallback = list?.contextualCorrectionCandidate(word, learnedSet, slangOn, techOn, adjacency,
             strong, automatic = false)
         val candidates = if (fallback != null && rawCorrections.none { it.equals(fallback,true) })

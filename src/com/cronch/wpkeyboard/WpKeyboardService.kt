@@ -52,31 +52,65 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     private var view: KeyboardView? = null
     private var floatingRoot: FrameLayout? = null
     private var floatingRequestedDp = 0
+    private var floatingParentHeightPx: Int? = null
+    private var floatingDisplayConfig: List<Int>? = null
+    private var floatingCachedSafePx = 0
 
     private fun supportsW10Float(v: KeyboardView): Boolean =
         isW10Mobile(v.uiMode) && v.style == KbStyle.WP
 
-    /** The root grows a transparent spacer, but the keyboard child stays
-     * at its natural height and moves as one unit. Never resize individual keys. */
+    /** Use the actual usable display and the parent's measured constraint,
+     * not just Configuration.screenHeightDp (which can include system bars). */
+    private fun floatingSafeDisplayPx(): Int {
+        val density = resources.displayMetrics.density.coerceAtLeast(0.1f)
+        val config = resources.configuration
+        val key = listOf(config.screenWidthDp,config.screenHeightDp,config.orientation,
+            resources.displayMetrics.densityDpi,resources.displayMetrics.heightPixels)
+        if (floatingDisplayConfig == key && floatingCachedSafePx > 0) return floatingCachedSafePx
+        val configured = config.screenHeightDp.takeIf { it > 0 }
+            ?.let { (it * density).toInt() } ?: resources.displayMetrics.heightPixels
+        if (Build.VERSION.SDK_INT >= 30) try {
+            val manager = getSystemService(android.view.WindowManager::class.java)
+            val metrics = manager?.maximumWindowMetrics
+            if (metrics != null) {
+                val safe = metrics.windowInsets.getInsetsIgnoringVisibility(
+                    android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                val height = metrics.bounds.height() - safe.top - safe.bottom
+                if (height > 0) {
+                    floatingDisplayConfig = key
+                    floatingCachedSafePx = minOf(configured,height)
+                    return floatingCachedSafePx
+                }
+            }
+        } catch (_: Exception) { /* use conservative configuration fallback */ }
+        floatingDisplayConfig = key
+        floatingCachedSafePx = configured.coerceAtLeast(0)
+        return floatingCachedSafePx
+    }
+
+    private fun floatingLimitPx(boardPx: Int): Int {
+        val density = resources.displayMetrics.density.coerceAtLeast(0.1f)
+        return w10FloatingMaxPx(floatingSafeDisplayPx(), floatingParentHeightPx,
+            boardPx, kotlin.math.ceil(24f*density).toInt())
+    }
+
+    /** Keep the whole native-height keyboard visible. Only shrink its
+     * transparent lifting spacer; the actual key geometry stays unchanged. */
     private fun applyFloatingPlacement(requested: Int, persist: Boolean = false): Int {
         val v = view ?: return 0
         val root = floatingRoot ?: return 0
         val density = resources.displayMetrics.density.coerceAtLeast(0.1f)
         val supported = supportsW10Float(v)
-        val usableDp = resources.configuration.screenHeightDp.takeIf { it > 0 }
-            ?: (resources.displayMetrics.heightPixels / density).toInt()
-        val maximum = if (supported && v.measuredHeight > 0)
-            w10FloatingMaxDp(usableDp, kotlin.math.ceil(v.measuredHeight / density).toInt()) else 0
         floatingRequestedDp = if (supported) requested.coerceIn(0, 4096) else 0
-        val lift = floatingRequestedDp.coerceIn(0, maximum)
-        val px = (lift * density).toInt()
+        val limit = if (supported && v.measuredHeight > 0) floatingLimitPx(v.measuredHeight) else 0
+        val px = minOf((floatingRequestedDp*density).toInt(),limit).coerceAtLeast(0)
         if (root.paddingBottom != px) root.setPadding(0, 0, 0, px)
+        val lift = (px/density).toInt()
         v.floatingPlacementAvailable = supported
         v.floatingLiftDp = lift
         if (persist && supported) {
-            val p = Prefs.get(this)
             floatingRequestedDp = lift
-            p.edit().putInt(Prefs.layoutWriteKey(p, Prefs.W10_FLOAT_LIFT), lift).apply()
+            Prefs.get(this).edit().putInt(Prefs.layoutWriteKey(Prefs.get(this), Prefs.W10_FLOAT_LIFT), lift).apply()
         }
         return lift
     }
@@ -90,12 +124,16 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         // in the target application's layout. Only the board takes touches.
         val location = IntArray(2)
         v.getLocationInWindow(location)
-        val contentBottom = location[1] + v.height + root.paddingBottom
+        val rootLocation = IntArray(2)
+        root.getLocationInWindow(rootLocation)
+        val contentBottom = rootLocation[1] + root.height
         outInsets.contentTopInsets = contentBottom
         outInsets.visibleTopInsets = contentBottom
         outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION
         outInsets.touchableRegion.set(location[0], location[1],
             location[0] + v.width, location[1] + v.height)
+        outInsets.touchableRegion.op(rootLocation[0],rootLocation[1],
+            rootLocation[0]+root.width,contentBottom,android.graphics.Region.Op.INTERSECT)
     }
 
     override fun onW10FloatingMove(liftDp: Int, persist: Boolean): Int =
@@ -389,7 +427,11 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val p = Prefs.get(this)
         Prefs.ensureBlueMigration(p)
         Prefs.ensureNumRowMigration(p)
-        Prefs.ensureVoiceModelMigration(p)
+        if (Edition.MODERN) {
+            Prefs.ensureVoiceModelMigration(p)
+            // Only two retired, reproducible model cache files are removed.
+            Thread { try { VoiceModelsStore.pruneRetiredModelCache(this) } catch (_: Exception) {} }.start()
+        }
         Prefs.autocorrectMode(p) // one-time migration to suggest only
         activeLang = Prefs.activeLanguage(p)
         learnedReset = LearnedResetTracker(Prefs.learnedResetEpoch(p))
@@ -424,6 +466,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     override fun onCreateInputView(): View {
         cancelNumberReturn()
         floatingRoot = null
+        floatingParentHeightPx = null
+        floatingDisplayConfig = null
+        floatingCachedSafePx = 0
         val v = KeyboardView(this)
         v.listener = this
         view = v
@@ -442,7 +487,22 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
             addView(bar)
         }
         inlineScroll = scroll
-        val root = FrameLayout(this)
+        val root = object : FrameLayout(this) {
+            override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+                // Re-evaluate on every resize, orientation or editor-page change.
+                // Measuring the natural keyboard first prevents spacer-induced
+                // clipping even before the next layout callback.
+                val mode = View.MeasureSpec.getMode(heightSpec)
+                floatingParentHeightPx = if (mode == View.MeasureSpec.UNSPECIFIED) null
+                    else View.MeasureSpec.getSize(heightSpec).takeIf { it > 0 }
+                if (supportsW10Float(v) && View.MeasureSpec.getSize(widthSpec) > 0) {
+                    v.measure(View.MeasureSpec.makeMeasureSpec(View.MeasureSpec.getSize(widthSpec),
+                        View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
+                    applyFloatingPlacement(floatingRequestedDp)
+                } else if (paddingBottom != 0) setPadding(0,0,0,0)
+                super.onMeasure(widthSpec,heightSpec)
+            }
+        }
         floatingRoot = root
         root.setBackgroundColor(android.graphics.Color.TRANSPARENT)
         window?.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
@@ -452,10 +512,6 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         val density = resources.displayMetrics.density
         root.addView(scroll, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, (52 * density).toInt()))
-        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            if (root === floatingRoot && v === view && !v.floatingMoveInProgress)
-                applyFloatingPlacement(floatingRequestedDp)
-        }
         floatingRequestedDp = if (supportsW10Float(v)) Prefs.w10FloatLift(Prefs.get(this)) else 0
         applyFloatingPlacement(floatingRequestedDp)
         return root
@@ -588,6 +644,22 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         loadDictionary(lang)
         wordLists.get(lang)?.let { prewarmSwipe(lang, it) }
         shift.onLanguageChange(); autoShift = false
+    }
+
+    override fun onCurrentInputMethodSubtypeChanged(subtype: android.view.inputmethod.InputMethodSubtype?) {
+        super.onCurrentInputMethodSubtypeChanged(subtype)
+        val code=subtype?.locale?.substringBefore('_')?.substringBefore('-') ?: return
+        val lang=KbLanguage.values().firstOrNull{it.code==code} ?: return
+        // Android can explicitly select a registered language independently of
+        // the app's own language picker. Enable that selected subtype locally.
+        val p=Prefs.get(this)
+        val enabled=Prefs.enabledLanguages(p)
+        if(lang !in enabled) Prefs.setLanguages(p,enabled+lang,lang)
+        else if(lang!=Prefs.activeLanguage(p)) Prefs.setLanguages(p,enabled,lang)
+        if(lang!=activeLang) {
+            transitionLanguage(lang,writePrefs=false,finishExistingComposition=true)
+            applyPrefs();updateSuggestions()
+        }
     }
 
     private fun setLanguage(lang: KbLanguage) {
@@ -2387,22 +2459,47 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         onSuggestionInner(word)
     }
 
-    /** End the composing region in-place, then replace an exact editor suffix.
-     * Some apps accept setComposingText but subsequently drop the composing span. */
+    /** Use real editor offsets and verified selection, without ever deleting
+     * the old word first. Remote editors can acknowledge deletion but lag on
+     * readback (as in the .41 ChatGPT recording), leaving a vanished token. */
     private fun replaceEditorSuffix(ic: InputConnection, original: String, out: String): Boolean {
         val editor = currentEditorKey
         val window = maxOf(160, original.length + 1)
         fun ready() = currentInputConnection === ic && editor == currentEditorKey &&
-            !passwordField && !credentialField && view?.hasSelection != true &&
-            ic.getSelectedText(0).isNullOrEmpty()
-        ic.beginBatchEdit()
-        return try {
-            replaceVerifiedSuffix(original, out,
-                { ic.getTextBeforeCursor(window, 0)?.toString() }, { ready() },
-                { val ok = ic.finishComposingText(); if (ok) composingText = ""; ok },
-                { count -> ic.deleteSurroundingText(count, 0) },
-                { text -> ic.commitText(text, 1) })
-        } finally { ic.endBatchEdit() }
+            !passwordField && !credentialField
+        fun read():EditorSuffixReadback? {
+            if(Build.VERSION.SDK_INT>=31) try {
+                val v=ic.getSurroundingText(window,64,0)
+                if(v!=null && v.offset>=0) {
+                    val text=v.text.toString()
+                    val a=minOf(v.selectionStart,v.selectionEnd)
+                    val b=maxOf(v.selectionStart,v.selectionEnd)
+                    if(a>=0 && b<=text.length && v.offset.toLong()+b<=Int.MAX_VALUE)
+                        return EditorSuffixReadback(text.substring(0,a),text.substring(a,b),
+                            text.substring(b),v.offset+a,v.offset+b)
+                }
+            } catch (_:Exception) { }
+            return try {
+                val e=ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest()
+                    .apply{hintMaxChars=window+64},0)
+                val text=e?.text?.toString() ?: return null
+                val a=minOf(e.selectionStart,e.selectionEnd)
+                val b=maxOf(e.selectionStart,e.selectionEnd)
+                if(e.startOffset<0 || a<0 || b>text.length ||
+                    e.startOffset.toLong()+b>Int.MAX_VALUE) return null
+                EditorSuffixReadback(text.substring(maxOf(0,a-window),a),
+                    text.substring(a,b),text.substring(b,minOf(text.length,b+64)),
+                    e.startOffset+a,e.startOffset+b)
+            }catch(_:Exception){null}
+        }
+        if(!ready() || view?.hasSelection==true) return false
+        // Explicit readbacks, including selection readback, are needed before
+        // committing. Batch edit is deliberately avoided because remote editors
+        // may defer their visible selection updates until the batch closes.
+        return replaceEditorSuffixBySelection(original,out,::read,::ready,
+            { val ok=ic.finishComposingText(); if(ok) composingText=""; ok },
+            { a,b -> ic.setSelection(a,b) },
+            { text -> ic.commitText(text,1) })
     }
 
     private fun onSuggestionInner(word: String) {
@@ -3482,10 +3579,9 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     /**
-     * Live transcription: tiny model decodes the rolling audio
-     * about every second while speaking; partial text shows in
-     * the voice panel. Final pass on Stop uses the picked model
-     * (small by default). Audio stays in memory only.
+     * Optional slower live preview uses the only bundled Small model.
+     * Avoid a fast rolling decode loop with the larger model. Audio remains
+     * in memory; final pass on Stop uses the complete recording.
      */
     private fun startLivePartials(token: Long) {
         val p = Prefs.get(this)
@@ -3494,7 +3590,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         Thread {
             var decodedAt = 0
             var lastDecodeMs = 0L
-            var tinyFile: java.io.File? = null
+            var previewFile: java.io.File? = null
             while (recording && recordingToken == token) {
                 try { Thread.sleep(350) } catch (_: Exception) { break }
                 if (!recording || recordingToken != token) break
@@ -3502,22 +3598,22 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 val now = System.currentTimeMillis()
                 if (!livePartialDue(size, decodedAt, now - lastDecodeMs))
                     continue
-                if (tinyFile == null) {
-                    tinyFile = VoiceModelsStore
-                        .ensureModelFileResult(this, VoiceModels.tiny).file
-                    if (tinyFile == null) break
+                if (previewFile == null) {
+                    previewFile = VoiceModelsStore
+                        .ensureModelFileResult(this, VoiceModels.small).file
+                    if (previewFile == null) break
                 }
                 val samples = synchronized(pcmSamples) {
                     FloatArray(pcmSamples.size) { pcmSamples[it] / 32768f }
                 }
                 decodedAt = samples.size
-                lastDecodeMs = now
                 val raw = try {
-                    WhisperNative.transcribe(tinyFile!!.absolutePath,
+                    WhisperNative.transcribe(previewFile!!.absolutePath,
                         samples,
                         if (activeLang == KbLanguage.EN) whisperPrompt()
                         else "", activeLang.code)
                 } catch (_: Throwable) { null }
+                lastDecodeMs = System.currentTimeMillis()
                 val partial = cleanTranscript(raw, false)
                 if (partial.isNotEmpty() && recording && recordingToken == token) {
                     mainHandler.post {
@@ -3995,7 +4091,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         if ((pcCtrl || pcAlt) && code.length == 1) {
             // Sticky Ctrl/Alt + key as a real key event.
             val kc = when {
-                code[0].isLetter() -> KeyEvent.KEYCODE_A +
+                code[0].uppercaseChar() in 'A'..'Z' -> KeyEvent.KEYCODE_A +
                     (code[0].uppercaseChar() - 'A')
                 code[0].isDigit() -> KeyEvent.KEYCODE_0 +
                     (code[0] - '0')
@@ -4148,6 +4244,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 val out = if (code.length == 1 && code[0].isLetter() &&
                     shift.isShifted)
                     if (activeLang == KbLanguage.TR) turkishUpper(code)
+                    else if (activeLang == KbLanguage.DE && code == "ß") "ẞ"
                     else code.uppercase()
                 else code
                 val committed = typeChar(out)
@@ -4324,7 +4421,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         mainHandler.postDelayed(timeout, SPACE_CORRECTION_BUDGET_MS)
         spaceWorker.submit {
             val fix = try {
-                val context = corpus?.strongContinuations(before.dropLast(word.length)).orEmpty()
+                val context = corpus?.correctionContinuations(before.dropLast(word.length),word).orEmpty()
                 list.confidentCorrection(word, learnedSet, allowOffensive, slang, tech,
                     allowSlurs, adjacent, context)
             } catch (_: Exception) { null }

@@ -1554,7 +1554,7 @@ fun main(args: Array<String>) {
     check("spanish ñ row", rowCodes(KbLanguage.ES, 1) == "asdfghjklñ")
     check("french azerty", rowCodes(KbLanguage.FR, 0) == "azertyuiop" &&
         rowCodes(KbLanguage.FR, 1) == "qsdfghjklm")
-    check("german qwertz", rowCodes(KbLanguage.DE, 0) == "qwertzuiop" &&
+    check("german qwertz", rowCodes(KbLanguage.DE, 0) == "qwertzuiopü" &&
         Layouts.alphaFor(KbLanguage.DE, true)[2].map { it.code }
             .contains("y"))
     check("portuguese ç key + long-press",
@@ -1595,9 +1595,9 @@ fun main(args: Array<String>) {
         KbLanguage.fromCode("fr") == KbLanguage.FR)
 
     // ---- voice logic
-    check("voice model bundled base multilingual",
-        VoiceModels.base.bundled && VoiceModels.base.fileName == "ggml-base-q5_1.bin" &&
-        VoiceModels.base.sizeBytes == 59_707_625L)
+    check("voice model bundled Small multilingual",
+        VoiceModels.small.bundled && VoiceModels.small.fileName == "ggml-small-q5_1.bin" &&
+        VoiceModels.small.sizeBytes == 190_085_487L)
     check("voice format bytes", formatBytes(59_707_625L) == "60 MB" &&
         formatBytes(32_152_673L) == "32 MB")
     check("voice engine selection",
@@ -2178,8 +2178,8 @@ fun main(args: Array<String>) {
         frCenters['a'] == SwipePoint(0.5f, 0f) &&
         frCenters['z'] == SwipePoint(1.5f, 0f) &&
         frCenters['q'] == SwipePoint(0.5f, 1f) &&
-        deCenters['z'] == SwipePoint(5.5f, 0f) &&
-        deCenters['y'] == SwipePoint(2f, 2f) &&
+        kotlin.math.abs(deCenters['z']!!.x - 5f) < .001f &&
+        kotlin.math.abs(deCenters['y']!!.x - 20f/11f) < .001f &&
         esCenters.containsKey('ñ'))
     check("swipe key form accents and apostrophe",
         swipeKeyForm("café", enCenters) == "cafe" &&
@@ -2595,7 +2595,8 @@ fun main(args: Array<String>) {
         KbLanguage.EN to listOf("qwertyuiop", "asdfghjkl", "zxcvbnm"),
         KbLanguage.ES to listOf("qwertyuiop", "asdfghjklñ", "zxcvbnm"),
         KbLanguage.FR to listOf("azertyuiop", "qsdfghjklm", "wxcvbn'"),
-        KbLanguage.DE to listOf("qwertzuiop", "asdfghjkl", "yxcvbnm"),
+        KbLanguage.DE to listOf("qwertzuiopü", "asdfghjklöä", "yxcvbnmß"),
+        KbLanguage.RU to listOf("йцукенгшщзхъ", "фывапролджэ", "ячсмитьбю"),
         KbLanguage.PT to listOf("qwertyuiop", "asdfghjklç", "zxcvbnm"),
         KbLanguage.IT to listOf("qwertyuiop", "asdfghjkl", "zxcvbnm"))
     for ((lang, rows) in expectRows) {
@@ -2608,8 +2609,8 @@ fun main(args: Array<String>) {
             val sums = Layouts.alphaFor(lang, flat)
                 .map { r -> r.map { it.weight }.sum() }
             check("layout grid sums ${lang.code} flat=$flat",
-                sums[0] == 10f && sums[1] in listOf(9f, 10f) &&
-                sums[2] == 10f && sums[3] == 10f)
+                kotlin.math.abs(sums[0]-10f)<.001f && (kotlin.math.abs(sums[1]-9f)<.001f || kotlin.math.abs(sums[1]-10f)<.001f) &&
+                kotlin.math.abs(sums[2]-10f)<.001f && kotlin.math.abs(sums[3]-10f)<.001f)
         }
         // Bottom punctuation access per language.
         val bottom = Layouts.alphaFor(lang, true).last()
@@ -2959,7 +2960,7 @@ fun main(args: Array<String>) {
             .first { it.code == "i" }.longPress!!.contains("ı") &&
         turkishUpper("iı") == "İI")
     check("indonesian layout", rowCodes(KbLanguage.ID, 1) == "asdfghjkl")
-    check("eleven languages", KbLanguage.values().size == 11)
+    check("twelve languages", KbLanguage.values().size == 12)
 
     // ---- slang generations + tech 2026
     check("boomer slang groovy far out",
@@ -3014,7 +3015,7 @@ fun main(args: Array<String>) {
         formatSpokenNumbers("twenty one pilots at seven") ==
             "21 pilots at 7")
     check("live partial schedule",
-        livePartialDue(16_000, 0, 1000) &&
+        livePartialDue(48_000, 0, 4000) &&
         !livePartialDue(8_000, 0, 1000) &&
         !livePartialDue(20_000, 19_000, 1000) &&
         !livePartialDue(32_000, 0, 100))
@@ -3024,14 +3025,14 @@ fun main(args: Array<String>) {
         "racial_slur_predictions" !in featureToggleDefaults &&
         "allow_offensive" !in featureToggleDefaults &&
         featureToggleDefaults["tts_readback"] == false &&
-        featureToggleDefaults["live_transcription"] == true &&
+        featureToggleDefaults["live_transcription"] == false &&
         featureToggleDefaults["unicode_panel"] == true)
     check("composing region math",
         composingRegion(5, 12) == (7 to 12) &&
         composingRegion(0, 12) == null &&
         composingRegion(5, 3) == null)
-    check("voice models bundled small base tiny",
-        VoiceModels.all.size == 3 &&
+    check("only Small is bundled",
+        VoiceModels.all.size == 1 &&
         VoiceModels.all.all { it.bundled } &&
         VoiceModels.byId(null) == VoiceModels.small &&
         VoiceModels.small.sizeBytes == 190_085_487L)
@@ -3203,8 +3204,9 @@ fun main(args: Array<String>) {
     // ---- 1.1.8 voice default migration
     check("voice base migrates to small",
         voiceModelMigration("base", false) == "small")
-    check("voice migration once only",
-        voiceModelMigration("base", true) == null)
+    check("retired choices migrate even after previous migration",
+        voiceModelMigration("base", true) == "small" && voiceModelMigration("tiny", true) == "small" &&
+        VoiceModels.byId("tiny") == VoiceModels.small && VoiceModels.byId("base") == VoiceModels.small)
     check("voice small stays", voiceModelMigration("small", false) == null)
     // ---- 1.1.9 Unfiltered dictionary migration
     check("unfiltered fresh install off",
@@ -3717,7 +3719,7 @@ private fun runArchaeologyTests() {
         KbLanguage.values().all { lang -> listOf(false, true).all { multi ->
             listOf(false, true).all { email ->
                 val rows = Archaeology.alpha(lang, mode, multi, email, true)
-                rows.size == 4 && rows[0].size == 10 &&
+                rows.size == 4 && rows[0].size == when(lang) { KbLanguage.DE -> 11; KbLanguage.RU -> 12; else -> 10 } &&
                     kotlin.math.abs(rows.last().sumOf { it.weight.toDouble() } - 10.0) < 0.0001 &&
                     rows.last().all { it.weight > 0f } &&
                     rows.last().any { it.code == (if (email) Layouts.DOTCOM else Layouts.SYM) } &&

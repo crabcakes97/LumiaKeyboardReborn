@@ -4189,6 +4189,10 @@ object EmojiAnnotations {
     private val records by lazy {
         rows.flatMap { it.trim().lineSequence().map { row -> row.trim().split('\t') }.toList() }
     }
+    /** Search needs every keyword, including aliases shared by multiple emoji. */
+    val searchWordsByGlyph: Map<String, List<String>> by lazy {
+        records.associate { it[0] to it.drop(1) }
+    }
     val namesByGlyph: Map<String, String> by lazy {
         records.associate { it[0] to it[1] }
     }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lumia Keyboard Reborn build. No Gradle. Two editions, shared source:
-#   ./build.sh modern   Android 8+  Whisper small/base/tiny bundled,
+#   ./build.sh modern   Android 8+  Whisper Small bundled,
 #                       inline autofill, image paste, Material You,
 #                       2,000,000 core English + optional supplemental lexicon, 100k language packs
 #   ./build.sh legacy   Android 4.0+ lightweight, no model/native,
@@ -30,12 +30,12 @@ build_edition() {
     local ed="$1" pkg label minsdk outfile
     if [ "$ed" = modern ]; then
         pkg="com.cronch.wpkeyboard"; label="Lumia Keyboard Reborn"
-        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.40.apk"
+        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.42.apk"
 
     else
         pkg="com.cronch.wpkeyboard.legacy"
         label="Lumia Keyboard Reborn Legacy"
-        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.40.apk"
+        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.42.apk"
     fi
     echo "== $ed edition ($pkg, minSdk $minsdk) =="
     local B="build/$ed"
@@ -163,7 +163,9 @@ PYEOF
     elif [ "$ed" = modern ]; then
         ASSETS="$B/assets"; mkdir -p "$ASSETS"
         cp -r assets/. "$ASSETS/"
-        for model in ggml-small-q5_1.bin ggml-base-q5_1.bin ggml-tiny-q5_1.bin; do
+        # Only Small is included in the staged Modern payload.
+        rm -f "$ASSETS/ggml-base-q5_1.bin" "$ASSETS/ggml-tiny-q5_1.bin"
+        for model in ggml-small-q5_1.bin; do
             if [ -n "${LUMIA_MODEL_ASSETS:-}" ]; then cp "$LUMIA_MODEL_ASSETS/$model" "$ASSETS/$model"; fi
             test -s "$ASSETS/$model" || { echo "Missing licensed offline model $model"; exit 1; }
         done
@@ -188,6 +190,14 @@ PYEOF
         done
     fi
 
+    # New Russian data is a separate CC-BY-SA 4.0 licensed wordlist.
+    # Stage it even when reproducibly importing the unchanged baseline.
+    if [ "$ed" = legacy ]; then
+        head -n 50000 assets/words_ru.txt > "$ASSETS/words_ru.txt"
+    else
+        cp assets/words_ru.txt "$ASSETS/words_ru.txt"
+    fi
+    cp docs/RUSSIAN-LEXICON-ATTRIBUTION.txt "$ASSETS/russian-lexicon-attribution.txt"
     cp docs/UNICODE-CLDR-LICENSE.txt "$ASSETS/unicode-cldr-license.txt"
     cp docs/UNICODE-GRAPHEME-LICENSE.txt "$ASSETS/unicode-grapheme-license.txt"
     if [ -f docs/UNICODE-EMOJI-LICENSE.txt ]; then
@@ -273,6 +283,8 @@ with zipfile.ZipFile(base) as old, zipfile.ZipFile(target, 'a', allowZip64=False
         name = info.filename
         if not name.startswith(('assets/', 'lib/')) or info.is_dir():
             continue
+        if name in {'assets/ggml-base-q5_1.bin','assets/ggml-tiny-q5_1.bin'}:
+            continue
         assert not name.startswith('/') and '..' not in pathlib.PurePosixPath(name).parts
         if name in names:
             # .24 has no new models, corpora, native or source attribution
@@ -319,27 +331,35 @@ with zipfile.ZipFile(apk) as z:
     if edition == 'modern':
         assert pathlib.Path(apk).stat().st_size <= 450_000_000
         for name in ('assets/context_en.ctx','assets/supplemental_blob.lxs',
-            'assets/supplemental_offsets.lxs','assets/ggml-base-q5_1.bin',
-            'assets/ggml-small-q5_1.bin','assets/ggml-tiny-q5_1.bin',
+            'assets/supplemental_offsets.lxs','assets/ggml-small-q5_1.bin',
             'lib/arm64-v8a/libcronchwhisper.so','lib/armeabi-v7a/libcronchwhisper.so'):
             assert z.getinfo(name).compress_type == zipfile.ZIP_STORED, name
         assert z.getinfo('assets/supplemental_offsets.lxs').file_size == 12_000_004
+        assert z.getinfo('assets/ggml-small-q5_1.bin').file_size == 190_085_487
+        assert digest(z,'assets/ggml-small-q5_1.bin') == 'ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb'
+    retired = {'assets/ggml-base-q5_1.bin','assets/ggml-tiny-q5_1.bin'}
+    assert not retired & set(z.namelist()), 'Retired Whisper payload present'
     if base:
         with zipfile.ZipFile(base) as old:
             count=0
             for info in old.infolist():
                 if not info.is_dir() and info.filename.startswith(('assets/','lib/')):
                     n=info.filename
+                    if n in retired: continue
                     assert z.getinfo(n).compress_type == info.compress_type, n
                     assert digest(z,n)==digest(old,n), n
                     count+=1
             old_assets = {i.filename for i in old.infolist() if not i.is_dir() and i.filename.startswith(('assets/','lib/'))}
             new_assets = {i.filename for i in z.infolist() if not i.is_dir() and i.filename.startswith(('assets/','lib/'))}
             import os
-            expected_extra = {'lib/arm64-v8a/libcronchwhispervk.so'} if edition == 'modern' else set()
-            assert old_assets | expected_extra == new_assets, "Unexpected asset/library set change"
-            for name in expected_extra:
-                assert z.getinfo(name).compress_type == zipfile.ZIP_STORED
+            expected_extra = {'assets/words_ru.txt','assets/russian-lexicon-attribution.txt'} | ({'lib/arm64-v8a/libcronchwhispervk.so'} if edition == 'modern' else set())
+            assert (old_assets - retired) | expected_extra == new_assets, "Unexpected asset/library set change"
+            if edition == 'modern':
+                assert z.getinfo('lib/arm64-v8a/libcronchwhispervk.so').compress_type == zipfile.ZIP_STORED
+            expected_ru = pathlib.Path('assets/words_ru.txt').read_bytes().splitlines(keepends=True)
+            expected_ru = expected_ru if edition == 'modern' else expected_ru[:50000]
+            assert z.read('assets/words_ru.txt') == b''.join(expected_ru)
+            assert z.read('assets/russian-lexicon-attribution.txt') == pathlib.Path('docs/RUSSIAN-LEXICON-ATTRIBUTION.txt').read_bytes()
             print(f"Verified {count} exact baseline asset/library SHA-256, compression and set matches")
     assert not any(n.startswith('META-INF/') and n.upper().endswith(('.RSA','.DSA','.EC','.SF')) for n in z.namelist())
 PYEOF
@@ -398,7 +418,7 @@ case "${1:-all}" in
     legacy) build_edition legacy ;;
     all) build_edition modern; build_edition legacy
          if [ "${LUMIA_UNSIGNED_ONLY:-0}" != 1 ]; then
-             cp -f LumiaKeyboardReborn-Modern-1.1.40.apk LumiaKeyboardReborn-1.1.40.apk
+             cp -f LumiaKeyboardReborn-Modern-1.1.42.apk LumiaKeyboardReborn-1.1.42.apk
          fi ;;
     *) echo "usage: $0 [modern|legacy|all]"; exit 1 ;;
 esac
