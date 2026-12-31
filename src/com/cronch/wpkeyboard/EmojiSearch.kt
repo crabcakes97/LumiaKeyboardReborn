@@ -38,6 +38,15 @@ class EmojiSearchState {
     }
 }
 
+/** Swipe only inside the results band. A tap or mostly vertical motion
+ * never pages accidentally; a release after a horizontal swipe never
+ * inserts an emoji. The threshold is expressed in pixels by the view. */
+fun emojiSearchSwipeDirection(dx: Float, dy: Float, threshold: Float): Int {
+    if (!dx.isFinite() || !dy.isFinite() || !threshold.isFinite() || threshold <= 0f) return 0
+    if (kotlin.math.abs(dx) < threshold || kotlin.math.abs(dx) <= kotlin.math.abs(dy)) return 0
+    return if (dx < 0f) 1 else -1
+}
+
 /** Reverse index keeps all CLDR matches rather than the unique-only suggestion aliases. */
 object EmojiPickerSearch {
     private fun normalize(s: String): String = s.lowercase(Locale.ROOT)

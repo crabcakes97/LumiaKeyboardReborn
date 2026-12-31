@@ -19,6 +19,11 @@ fun main() {
     expect(EmojiPickerSearch.search("qqzzyyqq").isEmpty(), "no match")
     expect(EmojiPickerSearch.search("heart", { it=="❤️" }) == listOf("❤️"), "font filter")
     expect(EmojiPickerSearch.search("heart", limit=3).size==3, "bounded results")
+    expect(emojiSearchSwipeDirection(-60f,5f,24f)==1,"swipe left advances")
+    expect(emojiSearchSwipeDirection(60f,5f,24f)==-1,"swipe right returns")
+    expect(emojiSearchSwipeDirection(8f,0f,24f)==0,"tap does not page")
+    expect(emojiSearchSwipeDirection(35f,60f,24f)==0,"vertical drag does not page")
+    expect(emojiSearchSwipeDirection(Float.NaN,0f,24f)==0,"invalid motion rejected")
     // Session and paging tests simulate private, non-editor query behavior.
     val state=EmojiSearchState()
     state.input("ignored"); expect(state.query.isEmpty(),"closed search rejects input")

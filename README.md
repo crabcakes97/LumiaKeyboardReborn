@@ -13,7 +13,11 @@ No account. No cloud typing. Neither edition requests INTERNET. Automatic cloud 
 
 **Latest release — 1.1.40:** [Release notes and checksums](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.40) · [Modern APK (Android 8.0+)](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/download/v1.1.40/LumiaKeyboardReborn-Modern-1.1.40.apk) · [Legacy APK (Android 4.0+)](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/download/v1.1.40/LumiaKeyboardReborn-Legacy-1.1.40.apk)
 
-## 1.1.42 — Language and interaction QA (source in progress)
+## 1.1.43 — Emoji search and keyboard placement QA
+
+Removed every arrow button and the permanent search instruction row from emoji search: swipe horizontally through results, use Back to return to browsing, and × to clear. Windows Phone cursor nub arrows remain unchanged. W10 Mobile spacebar accepts a deliberate vertical drag without waiting for long press, and floating placement uses the full safe display bounds instead of the docked IME configuration; the measured keyboard stays intact within the host bound. Physical device validation still pending.
+
+## 1.1.42 — Language and interaction QA
 
 Russian (Русский) ЙЦУКЕН with ё/Ё via long-press е, offline Russian frequency lexicon, and language-specific correction geometry; German QWERTZ now has dedicated ä/ö/ü/ß keys. Choose **Settings → Typing → Languages**, tap to enable and hold to make current. Language preferences and learned words remain separate. Russian frequency data is licensed CC BY-SA 4.0; see [attribution](docs/RUSSIAN-LEXICON-ATTRIBUTION.txt).
 
