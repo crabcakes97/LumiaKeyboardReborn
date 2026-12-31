@@ -646,6 +646,22 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         shift.onLanguageChange(); autoShift = false
     }
 
+    override fun onCurrentInputMethodSubtypeChanged(subtype: android.view.inputmethod.InputMethodSubtype?) {
+        super.onCurrentInputMethodSubtypeChanged(subtype)
+        val code=subtype?.locale?.substringBefore('_')?.substringBefore('-') ?: return
+        val lang=KbLanguage.values().firstOrNull{it.code==code} ?: return
+        // Android can explicitly select a registered language independently of
+        // the app's own language picker. Enable that selected subtype locally.
+        val p=Prefs.get(this)
+        val enabled=Prefs.enabledLanguages(p)
+        if(lang !in enabled) Prefs.setLanguages(p,enabled+lang,lang)
+        else if(lang!=Prefs.activeLanguage(p)) Prefs.setLanguages(p,enabled,lang)
+        if(lang!=activeLang) {
+            transitionLanguage(lang,writePrefs=false,finishExistingComposition=true)
+            applyPrefs();updateSuggestions()
+        }
+    }
+
     private fun setLanguage(lang: KbLanguage) {
         if (lang == activeLang) return
         if (lang !in Prefs.enabledLanguages(Prefs.get(this))) return
@@ -2443,22 +2459,47 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         onSuggestionInner(word)
     }
 
-    /** End the composing region in-place, then replace an exact editor suffix.
-     * Some apps accept setComposingText but subsequently drop the composing span. */
+    /** Use real editor offsets and verified selection, without ever deleting
+     * the old word first. Remote editors can acknowledge deletion but lag on
+     * readback (as in the .41 ChatGPT recording), leaving a vanished token. */
     private fun replaceEditorSuffix(ic: InputConnection, original: String, out: String): Boolean {
         val editor = currentEditorKey
         val window = maxOf(160, original.length + 1)
         fun ready() = currentInputConnection === ic && editor == currentEditorKey &&
-            !passwordField && !credentialField && view?.hasSelection != true &&
-            ic.getSelectedText(0).isNullOrEmpty()
-        ic.beginBatchEdit()
-        return try {
-            replaceVerifiedSuffix(original, out,
-                { ic.getTextBeforeCursor(window, 0)?.toString() }, { ready() },
-                { val ok = ic.finishComposingText(); if (ok) composingText = ""; ok },
-                { count -> ic.deleteSurroundingText(count, 0) },
-                { text -> ic.commitText(text, 1) })
-        } finally { ic.endBatchEdit() }
+            !passwordField && !credentialField
+        fun read():EditorSuffixReadback? {
+            if(Build.VERSION.SDK_INT>=31) try {
+                val v=ic.getSurroundingText(window,64,0)
+                if(v!=null && v.offset>=0) {
+                    val text=v.text.toString()
+                    val a=minOf(v.selectionStart,v.selectionEnd)
+                    val b=maxOf(v.selectionStart,v.selectionEnd)
+                    if(a>=0 && b<=text.length && v.offset.toLong()+b<=Int.MAX_VALUE)
+                        return EditorSuffixReadback(text.substring(0,a),text.substring(a,b),
+                            text.substring(b),v.offset+a,v.offset+b)
+                }
+            } catch (_:Exception) { }
+            return try {
+                val e=ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest()
+                    .apply{hintMaxChars=window+64},0)
+                val text=e?.text?.toString() ?: return null
+                val a=minOf(e.selectionStart,e.selectionEnd)
+                val b=maxOf(e.selectionStart,e.selectionEnd)
+                if(e.startOffset<0 || a<0 || b>text.length ||
+                    e.startOffset.toLong()+b>Int.MAX_VALUE) return null
+                EditorSuffixReadback(text.substring(maxOf(0,a-window),a),
+                    text.substring(a,b),text.substring(b,minOf(text.length,b+64)),
+                    e.startOffset+a,e.startOffset+b)
+            }catch(_:Exception){null}
+        }
+        if(!ready() || view?.hasSelection==true) return false
+        // Explicit readbacks, including selection readback, are needed before
+        // committing. Batch edit is deliberately avoided because remote editors
+        // may defer their visible selection updates until the batch closes.
+        return replaceEditorSuffixBySelection(original,out,::read,::ready,
+            { val ok=ic.finishComposingText(); if(ok) composingText=""; ok },
+            { a,b -> ic.setSelection(a,b) },
+            { text -> ic.commitText(text,1) })
     }
 
     private fun onSuggestionInner(word: String) {
@@ -4050,7 +4091,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         if ((pcCtrl || pcAlt) && code.length == 1) {
             // Sticky Ctrl/Alt + key as a real key event.
             val kc = when {
-                code[0].isLetter() -> KeyEvent.KEYCODE_A +
+                code[0].uppercaseChar() in 'A'..'Z' -> KeyEvent.KEYCODE_A +
                     (code[0].uppercaseChar() - 'A')
                 code[0].isDigit() -> KeyEvent.KEYCODE_0 +
                     (code[0] - '0')
@@ -4203,6 +4244,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
                 val out = if (code.length == 1 && code[0].isLetter() &&
                     shift.isShifted)
                     if (activeLang == KbLanguage.TR) turkishUpper(code)
+                    else if (activeLang == KbLanguage.DE && code == "ß") "ẞ"
                     else code.uppercase()
                 else code
                 val committed = typeChar(out)
@@ -4379,7 +4421,7 @@ class WpKeyboardService : InputMethodService(), KeyboardView.Listener {
         mainHandler.postDelayed(timeout, SPACE_CORRECTION_BUDGET_MS)
         spaceWorker.submit {
             val fix = try {
-                val context = corpus?.strongContinuations(before.dropLast(word.length)).orEmpty()
+                val context = corpus?.correctionContinuations(before.dropLast(word.length),word).orEmpty()
                 list.confidentCorrection(word, learnedSet, allowOffensive, slang, tech,
                     allowSlurs, adjacent, context)
             } catch (_: Exception) { null }

@@ -1361,7 +1361,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         if (nubShown && (page == Page.ALPHA || page == Page.SYM || page == Page.SYM2)) {
             // Contemporary W10M observation describes dimmed keys and compact arrows.
             if (nubDragging && isW10Mobile(uiMode)) {
-                paint.color = Color.BLACK; paint.alpha = 52
+                paint.color = Color.BLACK; paint.alpha = 112
                 canvas.drawRect(contentX, stripHeight, contentX + contentW, height.toFloat(), paint)
                 paint.alpha = 255
             }
@@ -1572,6 +1572,10 @@ class KeyboardView(ctx: Context) : View(ctx) {
                 stripHeight - dp(8f), paint)
         }
 
+        if (page == Page.EMOJI) {
+            drawEmojiSearchIcon(canvas, pal)
+            return
+        }
         if (autofillActive) return // provider chips overlay the strip
         val chipPreview = clipChipPreview
         if (chipPreview != null && (clipChipScreenshot || revertWord == null)) {
@@ -2150,29 +2154,40 @@ class KeyboardView(ctx: Context) : View(ctx) {
         // both highlight the active arrow, independently of cursor movement.
         if (nubDragging) {
             val pitch = if (historicalNub) historicalNubUnit() else contentW / GRID_UNITS
-            val d = if (historicalNub) maxOf(pitch * 0.59f,
-                Archaeology.nubGeometry(pitch,adjNubSizePct).outer + pitch * 0.24f) else dp(26f)
-            val a = if (historicalNub) (pitch * 0.14f).coerceIn(dp(3f),dp(8f)) else dp(6f)
+            val d = dp(26f)
+            val a = dp(6f)
             fun arrow(cx: Float, cy: Float, dx: Float, dy: Float,
                       dir: EdgeDir) {
                 val hot = nubArrowDir == dir
                 paint.color = if (hot) palette().text else effectiveAccent()
-                val aa = if (hot && !historicalNub) a * 1.5f else a
+                val aa = if (hot) a * 1.5f else a
                 if (historicalNub) {
-                    // Independent line arrow rendering, not firmware glyph extraction.
-                    strokePaint.color = if (hot) effectiveAccent() else palette().text
-                    strokePaint.alpha = if (hot) 255 else 185
-                    strokePaint.strokeWidth = maxOf(dp(1.2f), aa * 0.20f)
+                    val available = when(dir) {
+                        EdgeDir.LEFT -> nubCx-contentX
+                        EdgeDir.RIGHT -> contentX+contentW-nubCx
+                        EdgeDir.UP -> nubCy-stripHeight
+                        EdgeDir.DOWN -> height-dp(adjBottomDp.toFloat())-nubCy
+                        else -> 0f
+                    } - dp(2f)
+                    val g = w10NubArrowStyle(pitch,available)
+                    val tipX = nubCx + dx*g.tip; val tipY = nubCy + dy*g.tip
+                    val baseX = tipX - dx*g.head; val baseY = tipY - dy*g.head
+                    strokePaint.color = if (hot) effectiveAccent() else Color.WHITE
+                    strokePaint.alpha = 255
                     strokePaint.strokeCap = Paint.Cap.SQUARE
                     strokePaint.style = Paint.Style.STROKE
-                    val tipX = cx + dx * aa; val tipY = cy + dy * aa
-                    canvas.drawLine(cx - dx * aa, cy - dy * aa, tipX, tipY, strokePaint)
+                    // Reference: inactive white V-heads only; active direction has
+                    // the accent stem beginning at the nub's center, not a floating shaft.
+                    if (hot) {
+                        strokePaint.strokeWidth = maxOf(dp(1.2f),g.shaftStroke)
+                        canvas.drawLine(nubCx,nubCy,tipX,tipY,strokePaint)
+                    }
+                    strokePaint.strokeWidth = maxOf(dp(1f),g.headStroke)
                     canvas.drawPath(Path().apply {
-                        moveTo(cx - dy * aa * 0.62f, cy + dx * aa * 0.62f)
-                        lineTo(tipX, tipY)
-                        lineTo(cx + dy * aa * 0.62f, cy - dx * aa * 0.62f)
-                    }, strokePaint)
-                    strokePaint.alpha = 255
+                        moveTo(baseX-dy*g.head,baseY+dx*g.head)
+                        lineTo(tipX,tipY)
+                        lineTo(baseX+dy*g.head,baseY-dx*g.head)
+                    },strokePaint)
                     return
                 }
                 val path = Path().apply {
@@ -2315,15 +2330,27 @@ class KeyboardView(ctx: Context) : View(ctx) {
             RectF(contentX, bottom - dp(44f), contentX + contentW, bottom)
         } else RectF(contentX, stripHeight, contentX + contentW,
             stripHeight + dp(42f))
-    private fun emojiSearchBarRect(): RectF {
-        val top = if (isWpReplica()) stripHeight else emojiTabsRect().bottom
-        val bottom = if (isWpReplica()) emojiTabsRect().top else height - emojiBottomRowH() - dp(6f)
-        return RectF(contentX, top, contentX + contentW,
-            top + minOf(dp(36f), maxOf(0f, (bottom - top) * 0.25f)))
+    // Emoji browsing keeps its original full grid. Search is a small,
+    // contextual icon inside the existing toolbar, never a permanent row.
+    private fun emojiSearchIconRect(): RectF {
+        val area = suggestionArea()
+        val w = minOf(dp(36f), area.width())
+        return RectF(area.left, 0f, area.left + w, stripHeight)
+    }
+    private fun drawEmojiSearchIcon(canvas: Canvas, pal: Palette) {
+        val rect = emojiSearchIconRect()
+        val r = minOf(dp(7f), rect.width() * .23f, rect.height() * .23f)
+        if (r <= 0f) return
+        val cx = rect.centerX() - r*.15f; val cy = rect.centerY() - r*.15f
+        strokePaint.style = Paint.Style.STROKE
+        strokePaint.strokeWidth = dp(1.5f)
+        strokePaint.color = if (emojiSearchDown == "open") effectiveAccent() else pal.text
+        canvas.drawCircle(cx,cy,r*.68f,strokePaint)
+        canvas.drawLine(cx+r*.48f,cy+r*.48f,cx+r*1.15f,cy+r*1.15f,strokePaint)
     }
 
     private fun emojiGridRect(): RectF {
-        val top = emojiSearchBarRect().bottom
+        val top = if (isWpReplica()) stripHeight else emojiTabsRect().bottom
         val bottom = if (isWpReplica()) emojiTabsRect().top
             else height - emojiBottomRowH() - dp(6f) - dp(adjBottomDp.toFloat())
         return RectF(contentX, top, contentX + contentW, maxOf(top + 1f,bottom))
@@ -2372,15 +2399,6 @@ class KeyboardView(ctx: Context) : View(ctx) {
             canvas.drawRect(tabs.left, tabs.bottom, tabs.right, tabs.bottom + dp(1f), paint)
         }
 
-        // Search has its own local query screen; categories and recents remain intact.
-        val search = emojiSearchBarRect()
-        paint.color = pal.func
-        canvas.drawRect(search.left + dp(2f), search.top + dp(2f),
-            search.right - dp(2f), search.bottom - dp(2f), paint)
-        textPaint.color = pal.sub; textPaint.textSize = minOf(dp(14f), search.height() * .56f)
-        textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText("Search emoji", search.centerX(), search.centerY() -
-            (textPaint.ascent() + textPaint.descent()) / 2, textPaint)
         // Continuous sections; only visible rows draw.
         canvas.save(); canvas.clipRect(grid)
         paint.color = pal.bg; canvas.drawRect(grid, paint)
@@ -2527,11 +2545,11 @@ class KeyboardView(ctx: Context) : View(ctx) {
             val gap = minOf(dp(1.5f), minOf(w,h) * .07f)
             list.add(SearchKey(action,label,RectF(x+gap,y+gap,x+w-gap,y+h-gap)))
         }
-        val side = minOf(dp(42f), width*.18f)
-        key("close","‹",left,0f,side,headerH)
+        val side = minOf(dp(36f), width*.16f)
+        key("close","←",left,0f,side,headerH)
         key("clear","×",left+width-side,0f,side,headerH)
-        key("prev","‹",left,headerH,side,controlsH)
-        key("next","›",left+width-side,headerH,side,controlsH)
+        key("prev","←",left,headerH,side,controlsH)
+        key("next","→",left+width-side,headerH,side,controlsH)
         val cols = 6
         val rows = 2
         val cellH = (resultsBottom-resultTop)/rows
@@ -2586,12 +2604,13 @@ class KeyboardView(ctx: Context) : View(ctx) {
             val isResult = cell.action.startsWith("result:")
             paint.color = if (cell.action == emojiSearchDown) effectiveAccent()
                 else if (isResult || cell.action.startsWith("input:")) pal.key else pal.func
-            canvas.drawRect(cell.bounds,paint)
+            val tinyControl = cell.action in setOf("close","clear","prev","next")
+            if (!tinyControl || cell.action == emojiSearchDown) canvas.drawRect(cell.bounds,paint)
             val center = cell.bounds.centerY()
             val p = if (isResult && !EmojiData.isAsciiFace(cell.label)) emojiPaint else keyLabelPaint
             p.color = if (cell.action == emojiSearchDown) Color.WHITE else pal.text
             p.textAlign = Paint.Align.CENTER
-            p.textSize = minOf(dp(if (isResult) 24f else 16f),cell.bounds.height()*.57f)
+            p.textSize = minOf(dp(if (isResult) 24f else if (tinyControl) 15f else 16f),cell.bounds.height()*.57f)
             while (p.textSize > dp(8f) && p.measureText(cell.label) > cell.bounds.width()-dp(3f))
                 p.textSize -= dp(1f)
             canvas.drawText(cell.label,cell.bounds.centerX(),center-(p.ascent()+p.descent())/2,p)
@@ -2601,7 +2620,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
         val action = event.actionMasked
         val hit = if (pickerSearch.active) emojiSearchKeys().firstOrNull {
             it.bounds.contains(event.x,event.y)
-        }?.action else if (emojiSearchBarRect().contains(event.x,event.y)) "open" else null
+        }?.action else if (emojiSearchIconRect().contains(event.x,event.y)) "open" else null
         when (action) {
             MotionEvent.ACTION_DOWN -> {
                 emojiSearchGesture = true; emojiSearchDown = hit
@@ -3787,7 +3806,7 @@ class KeyboardView(ctx: Context) : View(ctx) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (page == Page.EMOJI && (pickerSearch.active || emojiSearchGesture ||
                 event.actionMasked == MotionEvent.ACTION_DOWN &&
-                    emojiSearchBarRect().contains(event.x,event.y))) {
+                    emojiSearchIconRect().contains(event.x,event.y))) {
             return handleEmojiSearchTouch(event)
         }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) swipeIgnoreRest=false

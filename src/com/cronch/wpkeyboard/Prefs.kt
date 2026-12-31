@@ -434,7 +434,7 @@ object Prefs {
     }
     fun correctionAdjacency(p: SharedPreferences, lang: KbLanguage): (Char, Char) -> Boolean {
         val custom = if (lang == KbLanguage.EN && uiMode(p) != KbUiMode.PC) customLetters(p) else null
-        return custom?.let { it::adjacent } ?: KeyboardAdjacency::adjacent
+        return custom?.let { it::adjacent } ?: if (lang == KbLanguage.RU || lang == KbLanguage.DE) nationalLayoutAdjacency(lang) else KeyboardAdjacency::adjacent
     }
 
     // Size adjustments (see Adjust for ranges/defaults).

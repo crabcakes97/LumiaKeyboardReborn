@@ -71,6 +71,7 @@ fun keyLabelCase(label: String, code: String, shiftMode: ShiftMode,
     if (code.length == 1 && code[0].isLetter() &&
         shiftMode != ShiftMode.OFF)
         if (lang == KbLanguage.TR) turkishUpper(label)
+        else if (lang == KbLanguage.DE && code == "ß") "ẞ"
         else label.uppercase()
     else if (code.length == 1 && code[0].isLetter() &&
         lowercaseLabels(mode)) label.lowercase()
@@ -722,6 +723,7 @@ object Layouts {
 
     /** Per-language long-press accents, first = most common. */
     private val langAlternates: Map<KbLanguage, Map<Char, String>> = mapOf(
+        KbLanguage.RU to mapOf('е' to "ё", 'ь' to "ъ"),
         KbLanguage.ES to mapOf(
             'a' to "áàäâ", 'e' to "éèëê", 'i' to "íìïî", 'o' to "óòöô",
             'u' to "úùüû", 'n' to "ñ", 'c' to "ç", 'y' to "ýÿ"),
@@ -794,8 +796,7 @@ object Layouts {
      * except 9-letter home rows centered with half-unit margins):
      * ES QWERTY + ñ home-row end; FR AZERTY (A/Z and Q/W swapped,
      * M home-row end, apostrophe key fills the W row to 10 units,
-     * ù on U/M/comma long-press); DE QWERTZ (Y/Z swapped, ä ö ü ß
-     * long-press); PT QWERTY + ç home-row end; IT QWERTY with
+     * ù on U/M/comma long-press); DE QWERTZ (dedicated ä ö ü ß); RU ЙЦУКЕН (ё on е hold); PT QWERTY + ç home-row end; IT QWERTY with
      * à è é ì ò ù long-press and apostrophe first on comma.
      */
     fun alphaFor(lang: KbLanguage, flat: Boolean,
@@ -806,7 +807,8 @@ object Layouts {
         val (r1, r2, r3) = when (lang) {
             KbLanguage.ES -> Triple("qwertyuiop", "asdfghjklñ", "zxcvbnm")
             KbLanguage.FR -> Triple("azertyuiop", "qsdfghjklm", "wxcvbn")
-            KbLanguage.DE -> Triple("qwertzuiop", "asdfghjkl", "yxcvbnm")
+            KbLanguage.DE -> Triple("qwertzuiopü", "asdfghjklöä", "yxcvbnmß")
+            KbLanguage.RU -> Triple("йцукенгшщзхъ", "фывапролджэ", "ячсмитьбю")
             KbLanguage.PT -> Triple("qwertyuiop", "asdfghjklç", "zxcvbnm")
             KbLanguage.SV -> Triple("qwertyuiop", "asdfghjklö", "zxcvbnm")
             KbLanguage.TR -> Triple("qwertyuiop", "asdfghjklş", "zxcvbnm")
@@ -819,10 +821,16 @@ object Layouts {
         val row3 = listOf(KeyDef("⇧", SHIFT, 1.5f)) +
             letterRow(r3, alt = alt) + extra +
             listOf(KeyDef("⌫", BACK, 1.5f))
+        // Preserve the ten-unit grid on wider national alphabets so
+        // render, hit-testing, swipe and split layouts share the same centers.
+        fun fit(row: List<KeyDef>): List<KeyDef> {
+            val sum = row.sumOf { it.weight.toDouble() }.toFloat()
+            return if (sum > GRID_UNITS) row.map { it.copy(weight = it.weight * GRID_UNITS / sum) } else row
+        }
         return listOf(
-            letterRow(r1, "1234567890", alt),
-            letterRow(r2, alt = alt),
-            row3,
+            fit(letterRow(r1, "1234567890", alt)),
+            fit(letterRow(r2, alt = alt)),
+            fit(row3),
             langBottomRow(lang, flat, email)
         )
     }
@@ -1060,6 +1068,41 @@ fun replaceVerifiedSuffix(original: String, replacement: String,
     if (commit(replacement)) return true
     // Restore only when deletion is confirmed and the same editor has not moved.
     if (ready() && readBefore() == after) commit(original)
+    return false
+}
+
+/** A readback with real editor-relative absolute selection coordinates.
+ * Unlike delete-then-commit, selecting cannot remove text if the editor's
+ * acknowledgement/readback is delayed. All coordinates are UTF-16 offsets. */
+data class EditorSuffixReadback(val before:String,val selected:String,val after:String,
+                               val start:Int,val end:Int)
+fun replaceEditorSuffixBySelection(original:String,replacement:String,
+    read:()->EditorSuffixReadback?, ready:()->Boolean, finish:()->Boolean,
+    select:(Int,Int)->Boolean, commit:(String)->Boolean):Boolean {
+    if(original.isEmpty() || !ready()) return false
+    val initial=read() ?: return false
+    if(initial.start!=initial.end || initial.start<original.length ||
+        initial.selected.isNotEmpty() || !initial.before.endsWith(original)) return false
+    if(!finish() || !ready() || read()!=initial) return false
+    val start=initial.start-original.length
+    if(!select(start,initial.end) || !ready()) return false
+    // Verify the selection itself, not the boolean result of setSelection.
+    // No deletion or insertion is attempted after an ignored/delayed request.
+    val selected=read() ?: return false
+    val prefix=initial.before.dropLast(original.length)
+    if(selected.start!=start || selected.end!=initial.end ||
+       selected.selected!=original || !selected.before.endsWith(prefix) ||
+       selected.after!=initial.after) {
+        // If still reporting exactly the old caret, queue a collapse at that
+        // same caret to cancel a pending delayed selection, not a moved editor.
+        if(ready() && selected==initial) select(initial.end,initial.end)
+        return false
+    }
+    if(!ready()) return false
+    if(commit(replacement)) return true
+    // A failed commit leaves original selected. Collapse only an exactly
+    // unchanged selection; never insert a speculative rollback or duplicate.
+    if(ready() && read()==selected) select(initial.end,initial.end)
     return false
 }
 
@@ -1617,7 +1660,7 @@ class WordList(words: List<String>, freqTierSize: Int = FREQ_TIER,
         if (word.length < 3) return out.take(limit)
         val threshold = if (word.length <= 3) 1.0 else 1.6
         val scored = ArrayList<Pair<Double, String>>()
-        val bucketChars = ('a'..'z').filter {
+        val bucketChars = (('a'..'z').toList() + freqByFirst.keys + word.first()).distinct().sorted().filter {
             it == word.first() || adjacent(it, word.first())
         }
         // Frequency tier always; extended tier only near-length on
@@ -4709,7 +4752,8 @@ enum class KbLanguage(
     SV("sv", "Svenska", "SVE", "words_sv.txt"),
     PL("pl", "Polski", "POL", "words_pl.txt"),
     TR("tr", "Türkçe", "TUR", "words_tr.txt"),
-    ID("id", "Bahasa Indonesia", "IND", "words_id.txt");
+    ID("id", "Bahasa Indonesia", "IND", "words_id.txt"),
+    RU("ru", "Русский", "РУС", "words_ru.txt");
 
     companion object {
         fun fromCode(code: String?): KbLanguage =
@@ -5731,6 +5775,18 @@ fun swipeKeyCenters(lang: KbLanguage, custom: CustomLetters? = null): Map<Char, 
     return out
 }
 
+fun nationalLayoutAdjacency(lang: KbLanguage): (Char, Char) -> Boolean {
+    val centers = swipeKeyCenters(lang)
+    return { a, b ->
+        if (a == b) true else {
+            val x = centers[if (lang == KbLanguage.RU && a == 'ё') 'е' else a]
+            val y = centers[if (lang == KbLanguage.RU && b == 'ё') 'е' else b]
+            x != null && y != null && kotlin.math.abs(x.x - y.x) <= 1.15f &&
+                kotlin.math.abs(x.y - y.y) <= 1f
+        }
+    }
+}
+
 private val swipeAccentBase: Map<Char, Char> = mapOf(
     'à' to 'a', 'á' to 'a', 'â' to 'a', 'ä' to 'a', 'ã' to 'a', 'å' to 'a',
     'æ' to 'a', 'ā' to 'a', 'ç' to 'c', 'ć' to 'c', 'č' to 'c',
@@ -5741,7 +5797,7 @@ private val swipeAccentBase: Map<Char, Char> = mapOf(
     'ø' to 'o', 'œ' to 'o', 'ō' to 'o', 'ř' to 'r', 'ß' to 's',
     'ś' to 's', 'š' to 's', 'ş' to 's', 'ť' to 't', 'ţ' to 't',
     'ù' to 'u', 'ú' to 'u', 'û' to 'u', 'ü' to 'u', 'ū' to 'u',
-    'ý' to 'y', 'ÿ' to 'y', 'ž' to 'z', 'ź' to 'z', 'ż' to 'z'
+    'ý' to 'y', 'ÿ' to 'y', 'ž' to 'z', 'ź' to 'z', 'ż' to 'z', 'ё' to 'е'
 )
 
 /**
@@ -6699,6 +6755,16 @@ fun pageAfterClipboardReopen(saved: String?, inputClass: Int, sameEditor: Boolea
  * is never a need to drag outside. Release stops. Pure logic.
  */
 enum class EdgeDir { NONE, LEFT, RIGHT, UP, DOWN }
+
+/** Independently drawn from Kyle's active WinDroid reference screenshots.
+ * Tip distance ~1.13 key pitches, head half-width/length ~0.23 pitch.
+ * Only the selected direction has a full center-to-tip shaft. */
+data class W10NubArrowStyle(val tip:Float,val head:Float,val headStroke:Float,val shaftStroke:Float)
+fun w10NubArrowStyle(pitch:Float, available:Float):W10NubArrowStyle {
+    val p=pitch.coerceAtLeast(1f)
+    val tip=minOf(p*1.13f,available.coerceAtLeast(0f))
+    return W10NubArrowStyle(tip,minOf(p*.23f,tip*.40f),p*.034f,p*.065f)
+}
 
 /** Visual highlight only: report deliberate dominant-axis finger motion. */
 fun nubArrowDirection(dx: Float, dy: Float, deadZonePx: Float, previous: EdgeDir = EdgeDir.NONE): EdgeDir {

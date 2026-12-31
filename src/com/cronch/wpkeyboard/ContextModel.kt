@@ -94,6 +94,38 @@ class CorpusContextModel private constructor(private val data: ByteBuffer,
         }
         return emptyList()
     }
+    /** Condition multiword evidence on the observed typo instead of demanding
+     * dominance over unrelated next words. Only genuine single edits qualify.
+     * Automatic use retains a high corpus support threshold and abstains on
+     * close competitors. The caller's WordList still guards known/learned words,
+     * sensitive candidates and a closer competing lexical correction. */
+    fun correctionContinuations(prior: String, typed: String): List<String> =
+        typedContinuations(prior, typed, minimumCount = 20)
+
+    /** Manual strip choices may use lower-count evidence; never auto-commit. */
+    fun manualCorrectionContinuations(prior: String, typed: String): List<String> =
+        typedContinuations(prior, typed, minimumCount = 8)
+
+    private fun typedContinuations(prior: String, typed: String, minimumCount: Int): List<String> {
+        val word = contextCanonical(typed)
+        if (word.length !in 4..32 || !trustedContextToken(word)) return strongContinuations(prior)
+        val history = corpusContextTail(prior, 5)
+        for (n in history.size downTo 2) {
+            val candidates = row(history.takeLast(n).joinToString(" "))
+            if (candidates.isEmpty()) continue
+            // Respect the most specific available row; weak/conflicting evidence
+            // must not be promoted by cherry-picking a shorter history.
+            val plausible = candidates.filter { singleContextTypo(word, it.word) }
+                .sortedByDescending { it.count }
+            val top = plausible.firstOrNull() ?: return emptyList()
+            val runner = plausible.getOrNull(1)?.count ?: 0
+            val global = candidates.maxOf { it.count }
+            return if (top.count >= minimumCount && top.count.toLong() >= 3L * runner &&
+                top.count.toLong() * 8L >= global) listOf(top.word) else emptyList()
+        }
+        return emptyList()
+    }
+
     companion object {
         fun fromBuffer(input: ByteBuffer): CorpusContextModel {
             val bytes = input.asReadOnlyBuffer()
@@ -129,6 +161,23 @@ class CorpusContextModel private constructor(private val data: ByteBuffer,
             return CorpusContextModel(bytes, found.toIntArray())
         }
     }
+}
+
+/** Exactly one insertion, deletion, substitution or adjacent transposition.
+ * Linear and bounded by the corpus token length; ordinary weighted edit
+ * distance alone can admit two cheap adjacent substitutions/transpositions. */
+internal fun singleContextTypo(a: String, b: String): Boolean {
+    if (a == b || kotlin.math.abs(a.length - b.length) > 1) return false
+    val first = (0 until minOf(a.length, b.length)).firstOrNull { a[it] != b[it] }
+        ?: minOf(a.length, b.length)
+    if (a.length == b.length) {
+        if (a.regionMatches(first + 1, b, first + 1, a.length - first - 1)) return true
+        return first + 1 < a.length && a[first] == b[first+1] && a[first+1] == b[first] &&
+            a.regionMatches(first+2,b,first+2,a.length-first-2)
+    }
+    val short = if (a.length < b.length) a else b
+    val long = if (a.length < b.length) b else a
+    return short.regionMatches(first,long,first+1,short.length-first)
 }
 
 private fun trustedContextToken(word: String): Boolean =
