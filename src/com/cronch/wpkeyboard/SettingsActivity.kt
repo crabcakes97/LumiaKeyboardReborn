@@ -863,9 +863,9 @@ class SettingsActivity : Activity() {
             prefs.edit().putInt(Prefs.LONG_PRESS, i).apply()
         })
         root.addView(section("Features"))
-        root.addView(settingRow("Live transcription",
-            "Words appear while you speak. Tiny model, on this phone.",
-            Prefs.LIVE_TRANSCRIPTION, true))
+        if (Edition.MODERN) root.addView(settingRow("Live transcription",
+            "Optional Small-model preview while speaking; may increase CPU use.",
+            Prefs.LIVE_TRANSCRIPTION, false))
         root.addView(settingRow("Voice formatting",
             "Spoken period, comma, new line, delete that, numbers.",
             Prefs.VOICE_FORMATTING, true))
@@ -1681,11 +1681,11 @@ class SettingsActivity : Activity() {
 
         if (Edition.MODERN) {
             root.addView(section("Voice"))
-            val baseVerified =
+            val smallVerified =
                 VoiceModelsStore.bundledVerified(this, VoiceModels.small)
             root.addView(bodyText(
                 "Offline voice. Audio is not saved or sent. Transcription may take a moment. " +
-                if (baseVerified) "Tiny provides live text; choose a model below for final transcription."
+                if (smallVerified) "Whisper Small multilingual is included. Optional live preview uses the same model."
                 else "Bundled models unavailable."))
             val engines = listOf(
                 VoiceEnginePref.AUTO to "Auto",
@@ -1699,7 +1699,7 @@ class SettingsActivity : Activity() {
             })
             // GPU-SETTINGS-BEGIN
             if (WhisperGpu.eligible(this)) {
-                root.addView(bodyText("Vulkan GPU: experimental final transcription, with CPU fallback. Live text stays on CPU."))
+                root.addView(bodyText("Vulkan GPU: experimental final transcription, with CPU fallback. Optional live preview stays on CPU."))
                 root.addView(bodyText("Last final decode: ${WhisperGpu.lastRoute} · ${WhisperGpu.lastElapsedMs} ms" +
                     if (WhisperGpu.failedThisProcess()) " · GPU disabled for this process after a failed attempt." else ""))
                 root.addView(radioList(listOf("CPU (recommended)", "Try Vulkan GPU"),
@@ -1712,13 +1712,7 @@ class SettingsActivity : Activity() {
             root.addView(bodyText(
                 voiceAvailabilityText(
                     VoiceModelsStore.availability(this, model))))
-            val models = VoiceModels.all
-            root.addView(radioList(models.map {
-                it.label + " · " + formatBytes(it.sizeBytes)
-            }, models.indexOf(model).coerceAtLeast(0)) { i ->
-                prefs.edit().putString(Prefs.VOICE_MODEL, models[i].id).apply()
-                recreateWithPage(3)
-            })
+            root.addView(bodyText(model.label + " · " + formatBytes(model.sizeBytes)))
         } else {
             root.addView(section("Voice"))
             root.addView(bodyText(

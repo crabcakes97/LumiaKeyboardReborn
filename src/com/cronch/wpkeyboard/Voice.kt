@@ -45,6 +45,18 @@ object VoiceModelsStore {
     fun anyPresent(ctx: Context): Boolean =
         VoiceModels.all.any { it.bundled || presentFile(ctx, it) != null }
 
+    /** Clean only our retired, reproducible model cache entries. */
+    fun pruneRetiredModelCache(ctx: Context) {
+        val root = dir(ctx)
+        for (name in listOf("ggml-base-q5_1.bin", "ggml-tiny-q5_1.bin")) {
+            for (suffix in listOf("", ".tmp")) {
+                val cached = File(root,name+suffix)
+                if (cached.isFile && cached.canonicalFile.parentFile == root.canonicalFile)
+                    cached.delete()
+            }
+        }
+    }
+
     /** Bundled asset present in the APK at the expected path. */
     fun bundledAssetPresent(ctx: Context, model: VoiceModel): Boolean =
         try {
@@ -166,7 +178,7 @@ object VoiceModelsStore {
     /** Plain panel text for an ensure failure. */
     fun ensureErrorMessage(error: String?): String = when (error) {
         "low_storage" ->
-            "Not enough free space to prepare the voice model. Free about 70 MB and retry."
+            "Not enough free space to prepare the voice model. Free about 200 MB and retry."
         "bundled_missing" -> voiceModelMessage(VoiceModelState.BUNDLED_MISSING)
         "not_bundled" ->
             voiceModelMessage(VoiceModelState.TINY_NOT_DOWNLOADED)

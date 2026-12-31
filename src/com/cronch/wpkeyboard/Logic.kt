@@ -4318,12 +4318,9 @@ object Adjust {
 // ---------- Voice: Whisper on-device (pure logic) ----------
 
 /**
- * Voice models, all bundled (450 MB budget): small q5_1 final
- * transcription (most accurate), base balanced, tiny live
- * partial text while speaking. Hashes are the HuggingFace LFS
- * SHA-256 of ggerganov/whisper.cpp files, verified at build
- * time and on extraction. Whisper model weights MIT (OpenAI),
- * whisper.cpp MIT. No runtime model downloads.
+ * Whisper Small q5_1 is bundled for final transcription and optional
+ * slower live previews. The SHA-256 is verified at build and extraction.
+ * Whisper model weights MIT (OpenAI), whisper.cpp MIT. No runtime downloads.
  */
 data class VoiceModel(
     val id: String, val label: String, val fileName: String,
@@ -4337,21 +4334,9 @@ object VoiceModels {
         190_085_487L,
         "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
         bundled = true)
-    val base = VoiceModel(
-        "base", "Base multilingual (bundled, balanced)",
-        "ggml-base-q5_1.bin",
-        59_707_625L,
-        "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
-        bundled = true)
-    val tiny = VoiceModel(
-        "tiny", "Tiny multilingual (bundled, fastest, live text)",
-        "ggml-tiny-q5_1.bin",
-        32_152_673L,
-        "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
-        bundled = true)
-    val all: List<VoiceModel> = listOf(small, base, tiny)
-    fun byId(id: String?): VoiceModel =
-        all.firstOrNull { it.id == id } ?: small
+    // Small is the only shipped model. Retired choices resolve to it.
+    val all: List<VoiceModel> = listOf(small)
+    fun byId(id: String?): VoiceModel = all.firstOrNull { it.id == id } ?: small
 }
 
 /** Plain size text: "57 MB", "31 MB", "512 KB". */
@@ -6454,9 +6439,9 @@ fun formatSpokenNumbers(raw: String): String {
 fun livePartialDue(samplesNow: Int, samplesAtLastDecode: Int,
                    msSinceLastDecode: Long,
                    sampleRate: Int = 16_000): Boolean =
-    samplesNow >= sampleRate && // at least 1s of speech
-        samplesNow - samplesAtLastDecode >= sampleRate * 4 / 5 &&
-        msSinceLastDecode >= 900
+    samplesNow >= sampleRate * 3 &&
+        samplesNow - samplesAtLastDecode >= sampleRate * 3 &&
+        msSinceLastDecode >= 4_000
 
 /** Composing region for the current word, or null. Pure. */
 fun composingRegion(wordLength: Int, cursorPos: Int): Pair<Int, Int>? =
@@ -6465,7 +6450,7 @@ fun composingRegion(wordLength: Int, cursorPos: Int): Pair<Int, Int>? =
 
 /** Feature toggle defaults audit (plain copy in settings). */
 val featureToggleDefaults: Map<String, Boolean> = mapOf(
-    "live_transcription" to true,
+    "live_transcription" to false,
     "unicode_panel" to true,
     "voice_formatting" to true,
     "silence_auto_stop" to false,
@@ -6922,9 +6907,9 @@ fun cursorHomeEnd(text: String, pos: Int, home: Boolean): Int =
  * migration: stored base -> small, once, flagged; a user who
  * re-picks base in settings afterwards keeps base.
  */
+@Suppress("UNUSED_PARAMETER")
 fun voiceModelMigration(storedId: String?, migrated: Boolean): String? =
-    if (!migrated && storedId == VoiceModels.base.id)
-        VoiceModels.small.id else null
+    if (storedId == "base" || storedId == "tiny") VoiceModels.small.id else null
 
 /**
  * Unfiltered dictionary migration (1.1.9): profanity and slur
@@ -6972,6 +6957,35 @@ fun spaceMoveOffsetDp(startBottom: Int, downRawY: Float, rawY: Float, density: F
  * Coordinates are screen-relative while the IME window itself moves. */
 fun w10FloatingMaxDp(usableScreenDp: Int, keyboardDp: Int): Int =
     (usableScreenDp.toLong() - keyboardDp.coerceAtLeast(0) - 24L).coerceIn(0L, 4096L).toInt()
+
+/** An ultra-wide screen must not make the keyboard or nub taller.
+ * Landscape allows up to 56% of usable height, preserving user geometry
+ * proportions. Portrait never changes. */
+fun landscapeBoardScale(landscape: Boolean, usablePx: Float, contentPx: Float,
+                        fixedPx: Float): Float {
+    if (!landscape || !usablePx.isFinite() || !contentPx.isFinite() ||
+        !fixedPx.isFinite() || usablePx <= 0f || contentPx <= 0f) return 1f
+    return ((usablePx * .56f - fixedPx.coerceAtLeast(0f))/contentPx)
+        .coerceIn(.15f,1f)
+}
+fun w10NubUnit(pitchPx: Float, rowHeightPx: Float, landscape: Boolean): Float =
+    if (landscape) minOf(pitchPx,rowHeightPx).coerceAtLeast(1f) else pitchPx.coerceAtLeast(1f)
+
+/** The platform's actual height constraint may be smaller than the
+ * orientation's nominal display size. Make room for the entire natural board. */
+fun w10FloatingMaxPx(safeDisplayPx: Int, parentHeightPx: Int?, keyboardPx: Int,
+                    marginPx: Int): Int {
+    val usable = if (parentHeightPx != null && parentHeightPx > 0)
+        minOf(safeDisplayPx,parentHeightPx) else safeDisplayPx
+    return (usable.toLong()-keyboardPx.coerceAtLeast(0)-marginPx.coerceAtLeast(0))
+        .coerceIn(0L,Int.MAX_VALUE.toLong()).toInt()
+}
+
+/** The reference uses a high-contrast, icon-only action key for ordinary
+ * browser Go/Search; custom editor captions remain available. */
+fun nativeW10ActionFace(reference: Boolean, action: EnterKind, customLabel: String?): Boolean =
+    reference && customLabel.isNullOrBlank() &&
+        (action == EnterKind.GO || action == EnterKind.SEARCH)
 
 fun w10FloatingOffsetDp(startDp: Int, downRawY: Float, rawY: Float, density: Float, maxDp: Int): Int {
     val limit = maxDp.coerceIn(0, 4096)

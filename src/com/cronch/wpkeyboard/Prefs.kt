@@ -79,7 +79,7 @@ object Prefs {
     const val ROW_HEIGHTS = "row_heights"
     const val VOICE_GPU = "voice_gpu_experimental" // default false, Modern ARM64 only
     const val VOICE_ENGINE = "voice_engine" // auto | whisper | android
-    const val VOICE_MODEL = "voice_model" // small | base | tiny
+    const val VOICE_MODEL = "voice_model" // small; retired base/tiny migrate
     const val VOICE_MODEL_MIGRATED = "voice_model_migrated_118"
     const val SLANG_DICT = "slang_dict"
     const val TECH_DICT = "tech_dict"
@@ -568,7 +568,7 @@ object Prefs {
     fun ttsReadback(p: SharedPreferences) =
         p.getBoolean(TTS_READBACK, false)
     fun liveTranscription(p: SharedPreferences) =
-        p.getBoolean(LIVE_TRANSCRIPTION, true)
+        p.getBoolean(LIVE_TRANSCRIPTION, false)
     fun unicodePanel(p: SharedPreferences) =
         p.getBoolean(UNICODE_PANEL, true)
     fun voiceFormatting(p: SharedPreferences) =
@@ -596,9 +596,11 @@ object Prefs {
         val target = voiceModelMigration(
             p.getString(VOICE_MODEL, null),
             p.getBoolean(VOICE_MODEL_MIGRATED, false))
-        val e = p.edit().putBoolean(VOICE_MODEL_MIGRATED, true)
-        if (target != null) e.putString(VOICE_MODEL, target)
-        e.apply()
+        if (target != null || !p.getBoolean(VOICE_MODEL_MIGRATED, false)) {
+            val e = p.edit().putBoolean(VOICE_MODEL_MIGRATED, true)
+            if (target != null) e.putString(VOICE_MODEL, target)
+            e.apply()
+        }
     }
     fun voiceModel(p: SharedPreferences): VoiceModel {
         ensureVoiceModelMigration(p)
