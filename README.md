@@ -13,6 +13,16 @@ No account. No cloud typing. Neither edition requests INTERNET. Automatic cloud 
 
 **Latest release — 1.1.40:** [Release notes and checksums](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.40) · [Modern APK (Android 8.0+)](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/download/v1.1.40/LumiaKeyboardReborn-Modern-1.1.40.apk) · [Legacy APK (Android 4.0+)](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/download/v1.1.40/LumiaKeyboardReborn-Legacy-1.1.40.apk)
 
+## 1.1.42 — Language and interaction QA (source in progress)
+
+Russian (Русский) ЙЦУКЕН with ё/Ё via long-press е, offline Russian frequency lexicon, and language-specific correction geometry; German QWERTZ now has dedicated ä/ö/ü/ß keys. Choose **Settings → Typing → Languages**, tap to enable and hold to make current. Language preferences and learned words remain separate. Russian frequency data is licensed CC BY-SA 4.0; see [attribution](docs/RUSSIAN-LEXICON-ATTRIBUTION.txt).
+
+Original emoji browsing grid restored; search is a contextual toolbar icon, with compact arrows and clear control in the search view. W10M nub feedback uses white inactive arrowheads and an accent shaft from the center for active movement. Suggestion replacement uses verified selection rather than deleting the old word first. Physical-device testing remains pending.
+
+English context evidence now ranks genuine single-edit typos using the plausible corpus continuations rather than unrelated next words. Two seeded synthetic replays (480 cases, exact .41 corpus) improved manual top-1 from 297 to 431 and top-3 from 318 to 445. Unknown-word correct autocorrections increased 162 to 172 of 234; incorrect autocorrections fell 24 to 14. All 246 known typo-like literals and 480 clean words remained unmodified. This is synthetic corpus-derived evidence, not measured real-world typing accuracy.
+
+**Previous QA:** [1.1.41 signed Modern and Legacy APKs, changelog and checksums](https://github.com/crabcakes97/LumiaKeyboardReborn/releases/tag/v1.1.41-qa). The stable release remains 1.1.40.
+
 ## 1.1.40 — Typing reliability and dictionary polish
 
 Autocorrect, suggestion taps, glide replacements and undo now use a verified editor-suffix replacement rather than assuming a composing region still exists. ASCII emoticon return preserves the selected preference and synchronizes the visible and pending keyboard page. ChatGPT, Gemini, Claude, Grok, DeepSeek and Copilot are ordinary English dictionary entries in both editions without an extra toggle. Two-letter frequency indexing limits completion scans while preserving rank; redundant page and shift redraws are avoided. Both original offline payloads and the existing signing certificate remain unchanged.
