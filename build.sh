@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lumia Keyboard Reborn build. No Gradle. Two editions, shared source:
-#   ./build.sh modern   Android 8+  Whisper small/base/tiny bundled,
+#   ./build.sh modern   Android 8+  Whisper Small bundled,
 #                       inline autofill, image paste, Material You,
 #                       2,000,000 core English + optional supplemental lexicon, 100k language packs
 #   ./build.sh legacy   Android 4.0+ lightweight, no model/native,
@@ -30,12 +30,12 @@ build_edition() {
     local ed="$1" pkg label minsdk outfile
     if [ "$ed" = modern ]; then
         pkg="com.cronch.wpkeyboard"; label="Lumia Keyboard Reborn"
-        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.41.apk"
+        minsdk=26; outfile="LumiaKeyboardReborn-Modern-1.1.42.apk"
 
     else
         pkg="com.cronch.wpkeyboard.legacy"
         label="Lumia Keyboard Reborn Legacy"
-        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.41.apk"
+        minsdk=14; outfile="LumiaKeyboardReborn-Legacy-1.1.42.apk"
     fi
     echo "== $ed edition ($pkg, minSdk $minsdk) =="
     local B="build/$ed"
@@ -190,6 +190,14 @@ PYEOF
         done
     fi
 
+    # New Russian data is a separate CC-BY-SA 4.0 licensed wordlist.
+    # Stage it even when reproducibly importing the unchanged baseline.
+    if [ "$ed" = legacy ]; then
+        head -n 50000 assets/words_ru.txt > "$ASSETS/words_ru.txt"
+    else
+        cp assets/words_ru.txt "$ASSETS/words_ru.txt"
+    fi
+    cp docs/RUSSIAN-LEXICON-ATTRIBUTION.txt "$ASSETS/russian-lexicon-attribution.txt"
     cp docs/UNICODE-CLDR-LICENSE.txt "$ASSETS/unicode-cldr-license.txt"
     cp docs/UNICODE-GRAPHEME-LICENSE.txt "$ASSETS/unicode-grapheme-license.txt"
     if [ -f docs/UNICODE-EMOJI-LICENSE.txt ]; then
@@ -344,10 +352,14 @@ with zipfile.ZipFile(apk) as z:
             old_assets = {i.filename for i in old.infolist() if not i.is_dir() and i.filename.startswith(('assets/','lib/'))}
             new_assets = {i.filename for i in z.infolist() if not i.is_dir() and i.filename.startswith(('assets/','lib/'))}
             import os
-            expected_extra = {'lib/arm64-v8a/libcronchwhispervk.so'} if edition == 'modern' else set()
+            expected_extra = {'assets/words_ru.txt','assets/russian-lexicon-attribution.txt'} | ({'lib/arm64-v8a/libcronchwhispervk.so'} if edition == 'modern' else set())
             assert (old_assets - retired) | expected_extra == new_assets, "Unexpected asset/library set change"
-            for name in expected_extra:
-                assert z.getinfo(name).compress_type == zipfile.ZIP_STORED
+            if edition == 'modern':
+                assert z.getinfo('lib/arm64-v8a/libcronchwhispervk.so').compress_type == zipfile.ZIP_STORED
+            expected_ru = pathlib.Path('assets/words_ru.txt').read_bytes().splitlines(keepends=True)
+            expected_ru = expected_ru if edition == 'modern' else expected_ru[:50000]
+            assert z.read('assets/words_ru.txt') == b''.join(expected_ru)
+            assert z.read('assets/russian-lexicon-attribution.txt') == pathlib.Path('docs/RUSSIAN-LEXICON-ATTRIBUTION.txt').read_bytes()
             print(f"Verified {count} exact baseline asset/library SHA-256, compression and set matches")
     assert not any(n.startswith('META-INF/') and n.upper().endswith(('.RSA','.DSA','.EC','.SF')) for n in z.namelist())
 PYEOF
@@ -406,7 +418,7 @@ case "${1:-all}" in
     legacy) build_edition legacy ;;
     all) build_edition modern; build_edition legacy
          if [ "${LUMIA_UNSIGNED_ONLY:-0}" != 1 ]; then
-             cp -f LumiaKeyboardReborn-Modern-1.1.41.apk LumiaKeyboardReborn-1.1.41.apk
+             cp -f LumiaKeyboardReborn-Modern-1.1.42.apk LumiaKeyboardReborn-1.1.42.apk
          fi ;;
     *) echo "usage: $0 [modern|legacy|all]"; exit 1 ;;
 esac
