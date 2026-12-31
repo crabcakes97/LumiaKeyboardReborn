@@ -27,4 +27,8 @@
         android:label="Italiano"
         android:imeSubtypeLocale="it_IT"
         android:imeSubtypeMode="keyboard" />
+    <subtype
+        android:label="Русский"
+        android:imeSubtypeLocale="ru_RU"
+        android:imeSubtypeMode="keyboard" />
 </input-method>
