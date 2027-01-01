@@ -1,0 +1,18 @@
+✔ flat keyboard shift, literal symbols, and reset (1.423106ms)
+✔ direct user edits are serialized in the active editor (1.324051ms)
+✔ pending edits discarded on editor switch and hide (0.524534ms)
+✔ queue is bounded and clears on unbind (0.406181ms)
+✔ asynchronous failure never retries or blocks next key (0.499853ms)
+✔ real .43 German and Russian layout and language rotation (0.313165ms)
+✔ caps lock is deliberate double shift, releases correctly (0.247863ms)
+✔ landscape height capped independently of width and original key ratios (0.320804ms)
+✔ original 3972 RGI catalog preserved and pages bounded (0.821368ms)
+✔ emoji mode is picker-only and literal multi-character insertion explicit (0.3312ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 10
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 301.042922

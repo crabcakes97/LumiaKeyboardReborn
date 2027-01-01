@@ -1,0 +1,14 @@
+{
+  "name": "LumiaInputMethod",
+  "srcEntry": "./ets/ime/Service.ets",
+  "label": "$string:lumia_ime_title",
+  "description": "$string:lumia_ime_description",
+  "type": "inputMethod",
+  "exported": true,
+  "metadata": [
+    {
+      "name": "ohos.extension.input_method",
+      "resource": "$profile:lumia_input_method"
+    }
+  ]
+}

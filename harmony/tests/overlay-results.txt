@@ -1,0 +1,7 @@
+test_conflict_fail_closed (__main__.OverlayTest.test_conflict_fail_closed) ... ok
+test_dry_apply_and_idempotence (__main__.OverlayTest.test_dry_apply_and_idempotence) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.165s
+
+OK
